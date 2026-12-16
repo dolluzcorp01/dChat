@@ -1,23 +1,107 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+# ---------------------------------------------------------------------------
+# dChat — .gitignore
+# Same house style as the other dApps (dAdmin, dSlip, dBug ...):
+# one folder holds both the React front end and the Express server.
+# Keep source in git. Keep dependencies, builds, secrets and user-uploaded
+# files out of it.
+# ---------------------------------------------------------------------------
 
-# dependencies
-/node_modules
+# --- dependencies ----------------------------------------------------------
+node_modules/
 /.pnp
 .pnp.js
+.yarn/
+.pnpm-store/
 
-# testing
-/coverage
-
-# production
+# --- build output ----------------------------------------------------------
 /build
+/dist
+.cache/
+.parcel-cache/
 
-# misc
-.DS_Store
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+# --- testing ---------------------------------------------------------------
+/coverage
+*.lcov
+.nyc_output/
 
+# --- secrets / environment -------------------------------------------------
+# Never commit real credentials: DB password, SendGrid key, JWT secret,
+# socket/session secrets. Commit a `.env.example` with empty values instead.
+.env
+.env.*
+!.env.example
+config/secrets.js
+*.pem
+*.key
+*.p12
+*.pfx
+serviceAccount*.json
+
+# --- logs ------------------------------------------------------------------
+logs/
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# --- runtime / process managers --------------------------------------------
+pids/
+*.pid
+*.pid.lock
+*.seed
+.pm2/
+
+# --- editor & tooling ------------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*.sublime-workspace
+.eslintcache
+.history/
+
+# Claude Code local permission/config (machine-local, not source)
+.claude/
+
+# --- OS junk ---------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+
+# --- database --------------------------------------------------------------
+# The committed schema under `sql/` IS source and must stay tracked.
+# Local dumps, backups and migration scratch files are not.
+*.sqlite
+*.sqlite3
+*.db
+*.sql.gz
+*.dump
+sql/backups/
+sql/local/
+
+# --- user-uploaded chat content --------------------------------------------
+# Per-environment user data, not source. The folders must exist at runtime for
+# multer to write into them, so create them once per environment, or let the
+# upload routes create them on demand.
+dChat_attachments/
+dChat_file_uploads/
+dChat_image_uploads/
+dChat_voice_notes/
+dChat_group_avatars/
+uploads/
+tmp/
+temp/
+
+# --- misc ------------------------------------------------------------------
+*.tgz
+*.zip
+*.bak
+*.orig
+*.rej
