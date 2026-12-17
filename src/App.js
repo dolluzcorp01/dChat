@@ -1,21 +1,54 @@
-// Routes.
+// Routes, and the gate in front of them.
 //
-// Phase 1 step 2: the shell and its destinations. Every destination renders a
-// placeholder saying what it will hold and when, so the shell can be walked
-// end to end and judged against the frozen screens before any screen exists.
+// Nothing below the gate renders until the server has said who is signed in.
+// That is a convenience, not a security control: the real check happens on
+// the server on every single request, and a person who forced this component
+// to render would see empty screens and get 401s.
 //
-// There is no sign-in yet, so nothing here is protected. Step 5 adds the
-// sign-in route and wraps these in a guard. The guard will be a formality on
-// top of the real check, which happens on the server on every request.
+// Three states, and they are genuinely different. While the answer is being
+// fetched the app shows a quiet holding screen; collapsing that into "signed
+// out" would flash the sign-in card at somebody who is already signed in,
+// every time they opened the app.
+//
+// Signing out does not navigate. The address stays where it was, so somebody
+// who was sent a link to a conversation, signs in, and lands on that
+// conversation rather than on the home screen.
 
 import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import AppShell from "./AppShell";
 import Placeholder from "./Placeholder";
+import SignIn from "./SignIn";
+import { SessionProvider, useSession } from "./session";
+
+function Holding() {
+    return (
+        <div className="dz-holding" role="status">
+            <span className="dz-holding-mark" aria-hidden="true">
+                d<span className="dz-holding-dot">.</span>
+            </span>
+            <span className="dz-visually-hidden">Opening dChat</span>
+        </div>
+    );
+}
 
 export default function App() {
     return (
-        <BrowserRouter>
+        <SessionProvider>
+            <BrowserRouter>
+                <Gate />
+            </BrowserRouter>
+        </SessionProvider>
+    );
+}
+
+function Gate() {
+    const { status } = useSession();
+
+    if (status === "loading") return <Holding />;
+    if (status === "out") return <SignIn />;
+
+    return (
             <Routes>
                 <Route element={<AppShell />}>
                     <Route index element={<Navigate to="/chats" replace />} />
@@ -97,13 +130,13 @@ export default function App() {
                         }
                     />
 
-                    {/* An address nobody recognises goes to Chats rather than a
-                        dead end. There is nothing secret behind any of these
-                        yet, so there is nothing to be careful about here; step
-                        5 changes that and this becomes a sign-in redirect. */}
+                    {/* An address nobody recognises goes to Chats rather than
+                        a dead end. Somebody who is not signed in never reaches
+                        this at all: the gate above shows them the sign-in card
+                        instead, whatever address they arrived at, and brings
+                        them back to that address once they are in. */}
                     <Route path="*" element={<Navigate to="/chats" replace />} />
                 </Route>
             </Routes>
-        </BrowserRouter>
     );
 }

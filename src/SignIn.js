@@ -1,0 +1,357 @@
+// The sign-in screen, built to F1 page 1.
+//
+// Two steps on one card. The password step never signs anybody in by itself:
+// it comes back with a challenge, and the emailed code step is what actually
+// starts a session. The card swaps its contents rather than navigating, so a
+// person who mistypes the code can go back without losing their place.
+//
+// THE ONE-TIME CODE TAB IS DRAWN AND DISABLED, and that is a deliberate,
+// flagged difference from the frozen screen. Two-factor is switched on for
+// dChat, so the password door asks for two things: something known and
+// something delivered to the work address. A code-only door asks for one,
+// and a low wall beside a high one sets the height of both. The server has
+// the switch (staff_code_only_signin) and it defaults to off, so turning the
+// tab on is a setting rather than a rebuild. Disabled here means no request
+// is made at all, which also means the tab cannot be used to find out which
+// addresses have accounts.
+//
+// Nothing on this screen ever tells you WHY a sign-in failed. No such
+// address, deleted, deactivated, dChat switched off and wrong password all
+// produce one message, which names the possibilities out loud so that being
+// shown it reveals nothing.
+
+import React, { useEffect, useRef, useState } from "react";
+import { FiEye, FiEyeOff, FiArrowLeft } from "react-icons/fi";
+import { api } from "./api";
+import { useSession } from "./session";
+import "./SignIn.css";
+
+const RESEND_SECONDS = 30;
+
+export default function SignIn() {
+    const { refresh, notice } = useSession();
+
+    // "password" or "code". The challenge is held in memory only, never in
+    // storage: it is a short-lived credential and a tab that is closed
+    // should not leave one behind.
+    const [step, setStep] = useState("password");
+    const [challenge, setChallenge] = useState(null);
+    const [sentTo, setSentTo] = useState("");
+    const [expiresInMinutes, setExpiresIn] = useState(5);
+    const [trustDays, setTrustDays] = useState(0);
+
+    const [email, setEmail] = useState("");
+    const [password, setPassword] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
+    const [remember, setRemember] = useState(true);
+
+    const [code, setCode] = useState("");
+    const [trustDevice, setTrustDevice] = useState(false);
+
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const [said, setSaid] = useState("");
+    const [resendIn, setResendIn] = useState(0);
+
+    const codeRef = useRef(null);
+
+    // A problem the session provider already knows about, such as being
+    // signed out by an administrator, is shown once on arrival.
+    useEffect(() => {
+        if (notice) setError(notice);
+    }, [notice]);
+
+    useEffect(() => {
+        if (step === "code" && codeRef.current) codeRef.current.focus();
+    }, [step]);
+
+    useEffect(() => {
+        if (resendIn <= 0) return undefined;
+        const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
+        return () => clearTimeout(t);
+    }, [resendIn]);
+
+    const emailLooksLikeOne = /.+@.+\..+/.test(email.trim());
+    const canSubmitPassword = emailLooksLikeOne && password.length > 0 && !busy;
+    const canSubmitCode = /^\d{6}$/.test(code) && !busy;
+
+    // What a disabled button is waiting for. CLAUDE.md: a disabled control
+    // says what is missing rather than sitting there inert.
+    let passwordHint = "";
+    if (!email.trim()) passwordHint = "Enter your work email.";
+    else if (!emailLooksLikeOne) passwordHint = "That does not look like an email address.";
+    else if (!password) passwordHint = "Enter your password.";
+
+    async function submitPassword(e) {
+        e.preventDefault();
+        if (!canSubmitPassword) return;
+        setBusy(true);
+        setError("");
+        setSaid("");
+        try {
+            const answer = await api.post("/api/v1/login/password", {
+                email: email.trim(),
+                password,
+                remember,
+            });
+            if (answer.stage === "signed-in") {
+                await refresh();
+                return;
+            }
+            setChallenge(answer.challenge);
+            setSentTo(answer.sentTo || "your work address");
+            setExpiresIn(answer.expiresInMinutes || 5);
+            setTrustDays(answer.trustDays || 0);
+            setPassword("");
+            setResendIn(RESEND_SECONDS);
+            setStep("code");
+            setSaid(`We sent a code to ${answer.sentTo}.`);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function submitCode(e) {
+        e.preventDefault();
+        if (!canSubmitCode) return;
+        setBusy(true);
+        setError("");
+        try {
+            await api.post("/api/v1/login/code/verify", { challenge, code, trustDevice });
+            await refresh();
+        } catch (err) {
+            setError(err.message);
+            setCode("");
+            if (codeRef.current) codeRef.current.focus();
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    async function resend() {
+        if (resendIn > 0 || busy) return;
+        setBusy(true);
+        setError("");
+        try {
+            const answer = await api.post("/api/v1/login/code/resend", { challenge });
+            setSentTo(answer.sentTo || sentTo);
+            setResendIn(RESEND_SECONDS);
+            setSaid(`We sent another code to ${answer.sentTo || sentTo}.`);
+        } catch (err) {
+            setError(err.message);
+            if (err.body && err.body.retryAfterSeconds) setResendIn(err.body.retryAfterSeconds);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    function startOver() {
+        setStep("password");
+        setChallenge(null);
+        setCode("");
+        setError("");
+        setSaid("");
+        setTrustDevice(false);
+    }
+
+    return (
+        <div className="dz-signin">
+            <section className="dz-signin-brand">
+                <div className="dz-signin-wordmark">
+                    Dolluz Corp<span className="dz-signin-dot">.</span>
+                </div>
+
+                <div className="dz-signin-pitch">
+                    <h1 className="dz-signin-title">dChat</h1>
+                    <p className="dz-signin-lede">
+                        One place for you and your Dolluz team. Chat, share files and
+                        raise escalations, privately.
+                    </p>
+                </div>
+
+                <ul className="dz-signin-facts">
+                    <li>Invite-only. Access is approved by your Dolluz admin.</li>
+                    <li>You only see the people working with you.</li>
+                    <li>Every message and file stays inside dChat.</li>
+                </ul>
+            </section>
+
+            <section className="dz-signin-panel">
+                <div className="dz-signin-card">
+                    {step === "password" ? (
+                        <form onSubmit={submitPassword} noValidate>
+                            <h2 className="dz-signin-heading">Sign in</h2>
+                            <p className="dz-signin-sub">
+                                Use your company email. Same sign-in as other Dolluz apps.
+                            </p>
+
+                            <div className="dz-segmented" role="group" aria-label="How to sign in">
+                                <button
+                                    type="button"
+                                    className="dz-segment is-active"
+                                    aria-pressed="true"
+                                >
+                                    Password
+                                </button>
+                                <button
+                                    type="button"
+                                    className="dz-segment"
+                                    disabled
+                                    aria-pressed="false"
+                                    aria-describedby="dz-otp-why"
+                                >
+                                    One-time code (OTP)
+                                </button>
+                            </div>
+                            <p id="dz-otp-why" className="dz-signin-whynot">
+                                A code on its own is switched off for Dolluz staff. Sign in
+                                with your password and we will email you a code after.
+                            </p>
+
+                            <label className="dz-label" htmlFor="dz-email">Work email</label>
+                            <input
+                                id="dz-email"
+                                className="dz-input"
+                                type="email"
+                                autoComplete="username"
+                                autoFocus
+                                spellCheck="false"
+                                value={email}
+                                onChange={(e) => setEmail(e.target.value)}
+                                placeholder="you@dolluzcorp.com"
+                            />
+
+                            <label className="dz-label" htmlFor="dz-password">Password</label>
+                            <div className="dz-input-wrap">
+                                <input
+                                    id="dz-password"
+                                    className="dz-input dz-input--withbutton"
+                                    type={showPassword ? "text" : "password"}
+                                    autoComplete="current-password"
+                                    value={password}
+                                    onChange={(e) => setPassword(e.target.value)}
+                                />
+                                <button
+                                    type="button"
+                                    className="dz-input-button"
+                                    onClick={() => setShowPassword((v) => !v)}
+                                    aria-label={showPassword ? "Hide password" : "Show password"}
+                                >
+                                    {showPassword ? <FiEyeOff /> : <FiEye />}
+                                </button>
+                            </div>
+
+                            <div className="dz-signin-row">
+                                <label className="dz-check">
+                                    <input
+                                        type="checkbox"
+                                        checked={remember}
+                                        onChange={(e) => setRemember(e.target.checked)}
+                                    />
+                                    <span>Keep me signed in</span>
+                                </label>
+                                {/* Out to the Dolluz portal, not a second
+                                    reset of its own. dChat can read the
+                                    password hash and cannot change it, which
+                                    is deliberate: one shared password should
+                                    have one place to reset it, and that place
+                                    should not be the app that takes messages
+                                    from outside the company. Hardcoded rather
+                                    than read from the server, because this
+                                    screen is shown to people who have no
+                                    session to read anything with. */}
+                                <a
+                                    className="dz-link"
+                                    href="https://inside.dolluzcorp.com/login"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                >
+                                    Forgot password?
+                                </a>
+                            </div>
+
+                            {error && <p className="dz-signin-error" role="alert">{error}</p>}
+
+                            <button type="submit" className="dz-button" disabled={!canSubmitPassword}>
+                                {busy ? "Checking..." : "Sign in"}
+                            </button>
+                            {passwordHint && !busy && (
+                                <p className="dz-signin-hint">{passwordHint}</p>
+                            )}
+
+                            <p className="dz-signin-note">
+                                New here? Use the invite link from your email. It expires in 72
+                                hours. No invite? Ask your Dolluz contact.
+                            </p>
+                        </form>
+                    ) : (
+                        <form onSubmit={submitCode} noValidate>
+                            <button type="button" className="dz-back" onClick={startOver}>
+                                <FiArrowLeft aria-hidden="true" />
+                                <span>Use a different account</span>
+                            </button>
+
+                            <h2 className="dz-signin-heading">Check your email</h2>
+                            <p className="dz-signin-sub">
+                                We sent a six digit code to <strong>{sentTo}</strong>. It expires
+                                in {expiresInMinutes} minutes.
+                            </p>
+
+                            <label className="dz-label" htmlFor="dz-code">Sign-in code</label>
+                            <input
+                                id="dz-code"
+                                ref={codeRef}
+                                className="dz-input dz-input--code"
+                                inputMode="numeric"
+                                autoComplete="one-time-code"
+                                maxLength={6}
+                                value={code}
+                                onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                            />
+
+                            {trustDays > 0 && (
+                                <label className="dz-check dz-check--block">
+                                    <input
+                                        type="checkbox"
+                                        checked={trustDevice}
+                                        onChange={(e) => setTrustDevice(e.target.checked)}
+                                    />
+                                    <span>
+                                        Do not ask for a code again for {trustDays} days.
+                                        This applies to any browser you sign in from, not just this one.
+                                    </span>
+                                </label>
+                            )}
+
+                            {error && <p className="dz-signin-error" role="alert">{error}</p>}
+
+                            <button type="submit" className="dz-button" disabled={!canSubmitCode}>
+                                {busy ? "Checking..." : "Sign in"}
+                            </button>
+                            {!canSubmitCode && !busy && (
+                                <p className="dz-signin-hint">Enter the six digit code from your email.</p>
+                            )}
+
+                            <div className="dz-signin-resend">
+                                {resendIn > 0 ? (
+                                    <span className="dz-signin-muted">
+                                        You can ask for another code in {resendIn} seconds.
+                                    </span>
+                                ) : (
+                                    <button type="button" className="dz-link dz-link--button" onClick={resend}>
+                                        Send another code
+                                    </button>
+                                )}
+                            </div>
+                        </form>
+                    )}
+                </div>
+
+                {/* Announced to screen readers without taking space on screen. */}
+                <p className="dz-visually-hidden" role="status">{said}</p>
+            </section>
+        </div>
+    );
+}

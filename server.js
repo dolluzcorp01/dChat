@@ -65,9 +65,15 @@ process.on("unhandledRejection", (reason) => {
 // as long as nobody looks. dAdmin refuses to start without its signing key
 // for the same reason.
 //
-// The list grows as steps land: JWT_SECRET and CLIENT_JWT_SECRET are checked
-// from step 5, the shared setup key from step 8.
-const REQUIRED_ENV = ["DB_HOST", "DB_USER", "DB_NAME"];
+// The list grows as steps land. JWT_SECRET arrives with staff sign-in in
+// step 5; CLIENT_JWT_SECRET with client sign-in; the shared setup key with
+// the dAdmin proxy in step 8.
+//
+// JWT_SECRET is the shared suite key, on purpose and as the one exception to
+// "generate new secrets for dChat". Without it the portal cookie dChat
+// writes could not be read by any sibling app, and single sign-on would
+// quietly stop working rather than fail loudly.
+const REQUIRED_ENV = ["DB_HOST", "DB_USER", "DB_NAME", "JWT_SECRET"];
 
 // Production also needs the CA file the database certificate is checked
 // against. config/db.js throws without it rather than accepting any
@@ -296,9 +302,29 @@ app.get("/api/health", async (req, res) => {
 });
 
 // ── Routes ───────────────────────────────────────────────────────────────
-// None yet. Step 5 mounts sign-in, step 8 mounts the setup API. Everything
-// goes under /api/v1 except the health check above, which has no version
-// because it is about the process rather than the contract.
+// Everything goes under /api/v1 except the health check above, which has no
+// version because it is about the process rather than the contract.
+//
+// Step 8 mounts the setup API, called only by dAdmin's backend with the
+// shared key. Everything else arrives with its own step.
+app.use("/api/v1/login", require("./src/backend_routes/Login_server"));
+
+// ── Housekeeping ─────────────────────────────────────────────────────────
+// The lockout table should be the size of "who is having trouble right now",
+// not a growing list of every address anybody has ever typed at the sign-in
+// screen. Rows that are neither locked nor recently failed say nothing, so
+// they go. Once at start-up and every six hours after.
+//
+// unref so this timer never holds the process open on its own: a server
+// waiting to shut down should not sit through six hours of nothing.
+{
+    const attempts = require("./src/backend_routes/utils/login_attempts");
+    const sweep = () => attempts.prune().then((n) => {
+        if (n) console.log(`🧹 pruned ${n} stale sign-in attempt rows`);
+    });
+    setTimeout(sweep, 30 * 1000).unref();
+    setInterval(sweep, 6 * 60 * 60 * 1000).unref();
+}
 
 // ── Serving the built front end ──────────────────────────────────────────
 // Production only. In development the React dev server serves itself on 3000

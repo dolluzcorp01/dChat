@@ -229,11 +229,30 @@
     color: var(--dz-faint);
 }
 
-.dz-avatar-menu-note {
+/* The sign-out confirmation, which replaces the menu's contents rather
+   than opening a dialog on top of it. A dialog would be one more thing to
+   dismiss, and the question is small enough to answer in place. */
+.dz-avatar-menu-confirm {
+    display: flex;
+    flex-direction: column;
+}
+
+.dz-avatar-menu-warn {
     margin: 0;
-    padding: 0 var(--dz-space-4) var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-4) var(--dz-space-3);
     font-size: var(--dz-text-xs);
+    line-height: 1.6;
     color: var(--dz-muted);
+}
+
+.dz-avatar-menu-item--danger {
+    color: var(--dz-red);
+    font-weight: 600;
+}
+
+.dz-avatar-menu-item--danger:hover:not(:disabled) {
+    background: var(--dz-red-bg);
+    color: var(--dz-red);
 }
 
 /* ===========================================================================

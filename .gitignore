@@ -115,3 +115,8 @@ temp/
 # and gaps in sibling apps. This repository is public, so the plan stays local
 # until that changes. Remove this rule once the repo is private.
 docs/PLAN.md
+
+# Local development mail sink. When no SendGrid key is set, emails are
+# written here instead of being sent, so sign-in can be tested without a
+# mail provider. They contain live sign-in codes. Never commit one.
+.mail-dev/

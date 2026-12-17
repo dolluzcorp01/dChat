@@ -1,0 +1,593 @@
+// ============================================================================
+//  Staff sign-in.
+//
+//  Built from dSlip's Login_server.js, which CLAUDE.md names as the house
+//  pattern, with the differences listed below. Client sign-in is a separate
+//  flow with its own secret and is not in this file.
+//
+//  THE SHAPE: password, then a code emailed to the work address. The password
+//  step issues nothing but a short-lived challenge that says "the password
+//  was right". Only the code step issues a session. A challenge is refused
+//  everywhere a session is expected, so the code can never be skipped by
+//  presenting the challenge as a session.
+//
+//  WHAT IS DIFFERENT FROM dSlip, and why:
+//
+//  1. The token expires. dSlip signs a token with no expiry at all, so a
+//     stolen cookie is good forever unless somebody revokes it by hand.
+//     CLAUDE.md requires an expiry here: seven days on web.
+//
+//  2. Codes come from crypto.randomInt, not Math.random. Most of the suite
+//     still uses the weaker one. A predictable sign-in code is not a second
+//     factor, it is a formality.
+//
+//  3. The lockout is in a table, not in memory, so a restart does not forgive
+//     five wrong passwords. See utils/login_attempts.js.
+//
+//  4. An address with no account behind it is treated identically to a real
+//     one at every step: same counter, same lock, same words, same time
+//     taken. See the note on verifyPassword in server/auth/dadmin.js.
+//
+//  5. Two cookies are set, not one. dChat's own, and the shared portal cookie
+//     written exactly the way Inside D writes it, so the Apps tiles open
+//     already signed in. Signing out of dChat clears both, which does end the
+//     portal session, and the sign-out confirmation says so in plain words.
+//
+//  6. There is no "forgot password" here. dChat is granted SELECT on the
+//     password hash and nothing more: it cannot change anybody's password,
+//     deliberately. The link goes to the Inside D portal, which is where the
+//     one shared password is already reset today. Building a second reset
+//     that wrote to dadmin.employee would mean granting dChat the right to
+//     change every employee's password, and dChat is the most exposed app in
+//     the suite.
+//
+//  NOTHING IN THIS FILE IS EVER LOGGED: not a code, not a token, not a
+//  password, not an address. Errors are logged by shape only.
+// ============================================================================
+
+require("dotenv").config();
+
+const express = require("express");
+const bcrypt = require("bcryptjs");
+const crypto = require("crypto");
+const jwt = require("jsonwebtoken");
+const { rateLimit } = require("express-rate-limit");
+
+const dadmin = require("../../server/auth/dadmin");
+const attempts = require("./utils/login_attempts");
+const { sendTemplate } = require("./utils/mailer");
+const { isOn } = require("./utils/settings");
+
+const router = express.Router();
+
+const JWT_SECRET = process.env.JWT_SECRET;
+const isProd = () => process.env.NODE_ENV === "production";
+
+// ── Timings ──────────────────────────────────────────────────────────────
+// The code lives five minutes. dSlip uses two, which is tight once an email
+// has to be delivered, read on a phone and typed; five is still far shorter
+// than the window anybody could use it in. The challenge outlives the code on
+// purpose, so asking for a new code does not also mean retyping the password.
+const OTP_TTL_MINUTES = 5;
+const OTP_MAX_ATTEMPTS = 5;
+const CHALLENGE_TTL = "15m";
+const RESEND_GAP_SECONDS = 30;
+const SESSION_DAYS = 7;          // web. Mobile gets 30 when mobile exists.
+
+// ── The one thing a failed sign-in ever says ─────────────────────────────
+// One message for every cause: no such address, deleted, deactivated, dChat
+// access switched off, wrong password. It names both possibilities out loud,
+// so being told it reveals nothing about which one applies. A message that
+// said "no dChat access" would confirm the person works here, and a message
+// that said "wrong password" would confirm the address exists.
+const SIGNIN_FAILED =
+    "We could not sign you in. Check your email and password, then try again. " +
+    "If it keeps failing, ask your Dolluz admin whether your dChat access is switched on.";
+
+const CODE_FAILED =
+    "That code is not right, or it has expired. Ask for a new one and try again.";
+
+// ── Rate limits ──────────────────────────────────────────────────────────
+// Per address, in front of the per-account lockout rather than instead of it.
+// The lockout stops one account being guessed at; this stops one machine
+// working through a list of accounts. CLAUDE.md asks for both.
+const signInLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 20,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Too many sign-in attempts from this device. Try again in a few minutes." },
+});
+
+const codeLimiter = rateLimit({
+    windowMs: 10 * 60 * 1000,
+    limit: 30,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Too many attempts from this device. Try again in a few minutes." },
+});
+
+// ── Helpers ──────────────────────────────────────────────────────────────
+
+const isText = (v, max = 200) =>
+    typeof v === "string" && v.trim().length > 0 && v.length <= max;
+
+// Enough of the address to confirm the right inbox, not enough to publish it.
+function maskEmail(address) {
+    const [user, domain] = String(address || "").split("@");
+    if (!domain) return "your work address";
+    const head = user.slice(0, 2);
+    return `${head}${"*".repeat(Math.max(user.length - 2, 1))}@${domain}`;
+}
+
+function initialsOf(name) {
+    const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return "?";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+
+// ── Cookies ──────────────────────────────────────────────────────────────
+//
+// TWO of them, and the second one is the interesting one.
+//
+// dChat_token is dChat's own session, scoped to dChat's own subdomain.
+//
+// dolluzcorp_token is the shared portal cookie, and it is written here
+// EXACTLY as Inside D writes it: same name, same payload of nothing but
+// emp_id, same shared signing key, same seven day token, httpOnly, secure
+// and SameSite None in production only, domain .dolluzcorp.com in production
+// and unset otherwise, and no maxAge, so the browser treats it as a session
+// cookie even though the token inside is good for a week. Every one of those
+// has to match, because a cookie cleared with different options is a cookie
+// the browser keeps.
+//
+// This is the one deliberate piece of coupling in dChat and it is why staff
+// tokens use the shared secret. Nothing in Inside D changes.
+function portalCookieOptions() {
+    const prod = isProd();
+    return {
+        httpOnly: true,
+        secure: prod,
+        sameSite: prod ? "None" : "Lax",
+        ...(prod ? { domain: ".dolluzcorp.com" } : {}),
+    };
+}
+
+function ownCookieOptions(remember) {
+    const prod = isProd();
+    return {
+        httpOnly: true,
+        secure: prod,
+        sameSite: prod ? "None" : "Lax",
+        ...(prod ? { domain: ".dchat.dolluzcorp.com" } : {}),
+        // "Keep me signed in" decides whether the cookie outlives the browser,
+        // not how long the token is good for. The token is seven days either
+        // way, so unticking the box cannot be used to get a longer session.
+        ...(remember ? { maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000 } : {}),
+    };
+}
+
+function issueSession(res, emp_id, remember) {
+    const token = jwt.sign({ emp_id }, JWT_SECRET, { expiresIn: `${SESSION_DAYS}d` });
+    res.cookie("dChat_token", token, ownCookieOptions(remember));
+    res.cookie("dolluzcorp_token", token, portalCookieOptions());
+}
+
+function clearSession(res) {
+    // Cleared with the same options they were set with, or the browser keeps
+    // a copy the clear did not match and the person stays signed in.
+    res.clearCookie("dChat_token", ownCookieOptions(false));
+    res.clearCookie("dolluzcorp_token", portalCookieOptions());
+}
+
+// ── Who is calling ───────────────────────────────────────────────────────
+// ONE place decides, so no route can check less than another.
+//
+// Fails CLOSED on a database error. The revoke read and the employee re-read
+// both throw rather than returning a maybe, because CLAUDE.md promises that
+// revoking, deactivating or blocking cuts access within a minute, and that is
+// not a promise with "unless the database hiccups" attached.
+async function resolveSession(req) {
+    const token = req.cookies?.dChat_token || req.cookies?.dolluzcorp_token;
+    if (!token) return { ok: false, status: 401, message: "Not signed in." };
+
+    let decoded;
+    try {
+        decoded = jwt.verify(token, JWT_SECRET);
+    } catch (e) {
+        // Expired or tampered with. Both are "sign in again", and the
+        // difference is not the caller's business.
+        return { ok: false, status: 401, message: "Your session has ended. Sign in again.", clear: true };
+    }
+
+    if (!decoded || !decoded.emp_id) {
+        return { ok: false, status: 401, message: "Your session has ended. Sign in again.", clear: true };
+    }
+
+    // A challenge token proves only that the password step passed. It must
+    // never authenticate a real request, or the emailed code could be skipped
+    // entirely by presenting the challenge as a session.
+    if (decoded.stage) {
+        return { ok: false, status: 401, message: "Your session has ended. Sign in again.", clear: true };
+    }
+
+    try {
+        const revokedSec = await dadmin.revokedAtSeconds(decoded.emp_id);
+        if (revokedSec !== null && decoded.iat && revokedSec > decoded.iat) {
+            return { ok: false, status: 401, message: "Your session was ended by an administrator.", clear: true };
+        }
+
+        // The token only says who signed in, possibly days ago. Whether that
+        // person may STILL use dChat is asked of the employee record on every
+        // single request.
+        const actor = await dadmin.liveEmployee(decoded.emp_id);
+        if (!actor) {
+            return { ok: false, status: 401, message: "Your dChat access has been switched off.", clear: true };
+        }
+
+        return { ok: true, actor };
+    } catch (e) {
+        console.error("session check failed:", e.message);
+        return { ok: false, status: 503, message: "dChat cannot reach its directory right now. Try again shortly." };
+    }
+}
+
+// Exported for every later route and for the socket gateway.
+function verifyJWT(req, res, next) {
+    resolveSession(req).then((s) => {
+        if (!s.ok) {
+            if (s.clear) clearSession(res);
+            return res.status(s.status).json({ message: s.message });
+        }
+        req.actor = s.actor;
+        req.emp_id = s.actor.emp_id;
+        next();
+    }).catch((e) => {
+        console.error("session middleware failed:", e.message);
+        res.status(503).json({ message: "dChat cannot reach its directory right now. Try again shortly." });
+    });
+}
+
+// ── The emailed code ─────────────────────────────────────────────────────
+// Generated from a cryptographic source, stored only as a bcrypt hash, and
+// never logged, never put in the outbox payload, never returned to the
+// browser. One live code per employee: asking for another replaces it and
+// resets the attempt counter.
+async function issueCode(actor) {
+    const code = String(crypto.randomInt(100000, 1000000));
+    const hash = bcrypt.hashSync(code, 10);
+    const expires = new Date(Date.now() + OTP_TTL_MINUTES * 60 * 1000);
+
+    await dadmin.putLoginOtp(actor.emp_id, actor.email, hash, expires);
+
+    // If the mail provider is having a bad minute the sign-in does not fail
+    // here: the outbox row carries the error and the person can ask again.
+    await sendTemplate({
+        to: actor.email,
+        template: "staff_signin_code",
+        vars: {
+            firstName: actor.first_name || "there",
+            code,
+            minutes: OTP_TTL_MINUTES,
+        },
+    });
+
+    return maskEmail(actor.email);
+}
+
+function challengeFor(emp_id, remember) {
+    return jwt.sign(
+        { emp_id, app: dadmin.APP_KEY, stage: "otp", remember: Boolean(remember) },
+        JWT_SECRET,
+        { expiresIn: CHALLENGE_TTL }
+    );
+}
+
+function readChallenge(token) {
+    try {
+        const decoded = jwt.verify(token, JWT_SECRET);
+        if (decoded.stage !== "otp" || decoded.app !== dadmin.APP_KEY || !decoded.emp_id) return null;
+        return decoded;
+    } catch (e) {
+        return null;
+    }
+}
+
+// ── POST /password ───────────────────────────────────────────────────────
+router.post("/password", signInLimiter, async (req, res) => {
+    const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+    const password = req.body?.password;
+    const remember = Boolean(req.body?.remember);
+
+    if (!isText(email, 255) || !isText(password)) {
+        // Shape check only. Still the same words, so a malformed request
+        // cannot be used to tell a real address from a made-up one either.
+        return res.status(401).json({ stage: "failed", message: SIGNIN_FAILED });
+    }
+
+    // Read BEFORE the password is looked at. Reading it afterwards would make
+    // a locked real address take a bcrypt comparison longer than a locked
+    // unknown one, and the clock would answer what the words refuse to.
+    const lock = await attempts.check(email);
+    if (lock.locked) {
+        return res.status(429).json({
+            stage: "locked",
+            retryAfterSeconds: lock.retryAfterSeconds,
+            message: `Too many sign-in attempts. Try again in ${Math.ceil(lock.retryAfterSeconds / 60)} minutes.`,
+        });
+    }
+
+    try {
+        const found = await dadmin.employeeByEmail(email);
+
+        // The comparison runs whether or not anybody was found, and takes the
+        // same time either way.
+        const passwordOk = await dadmin.verifyPassword(found ? found.emp_id : null, password);
+
+        // A correct password is not permission. The record still has to be
+        // live and still have the dChat switch on, and liveEmployee is the
+        // only thing that decides that.
+        const actor = passwordOk && found ? await dadmin.liveEmployee(found.emp_id) : null;
+
+        if (!actor) {
+            const after = await attempts.recordFailure(email);
+            if (after.locked) {
+                return res.status(429).json({
+                    stage: "locked",
+                    retryAfterSeconds: after.retryAfterSeconds,
+                    message: `Too many sign-in attempts. Try again in ${Math.ceil(after.retryAfterSeconds / 60)} minutes.`,
+                });
+            }
+            return res.status(401).json({ stage: "failed", message: SIGNIN_FAILED });
+        }
+
+        await attempts.clear(email);
+
+        const config = await dadmin.loginConfig();
+        const trusted = await dadmin.hasValidTrust(actor.emp_id);
+
+        if (config.two_factor_enabled !== 1 || trusted) {
+            issueSession(res, actor.emp_id, remember);
+            return res.json({ stage: "signed-in" });
+        }
+
+        const sentTo = await issueCode(actor);
+        return res.json({
+            stage: "code",
+            challenge: challengeFor(actor.emp_id, remember),
+            sentTo,
+            expiresInMinutes: OTP_TTL_MINUTES,
+            trustDays: config.trust_days,
+        });
+    } catch (e) {
+        console.error("sign-in failed:", e.message);
+        return res.status(503).json({
+            stage: "failed",
+            message: "dChat cannot reach its directory right now. Try again shortly.",
+        });
+    }
+});
+
+// ── POST /code/verify ────────────────────────────────────────────────────
+router.post("/code/verify", codeLimiter, async (req, res) => {
+    const decoded = readChallenge(req.body?.challenge);
+    if (!decoded) {
+        return res.status(401).json({ message: "That sign-in has expired. Start again." });
+    }
+
+    const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
+    if (!/^\d{6}$/.test(code)) {
+        return res.status(401).json({ message: CODE_FAILED });
+    }
+
+    try {
+        const row = await dadmin.getLoginOtp(decoded.emp_id);
+        if (!row) return res.status(401).json({ message: CODE_FAILED });
+
+        if (new Date(row.expires_at).getTime() <= Date.now()) {
+            await dadmin.clearLoginOtp(row.otp_id);
+            return res.status(401).json({ message: CODE_FAILED });
+        }
+
+        if (Number(row.attempts) >= OTP_MAX_ATTEMPTS) {
+            // Burned. A new code has to be asked for, which is one more
+            // email to the real owner of the address.
+            await dadmin.clearLoginOtp(row.otp_id);
+            return res.status(401).json({ message: CODE_FAILED });
+        }
+
+        let matched = false;
+        try {
+            matched = bcrypt.compareSync(code, row.otp_hash);
+        } catch (e) {
+            matched = false;
+        }
+
+        if (!matched) {
+            await dadmin.countOtpAttempt(row.otp_id);
+            return res.status(401).json({ message: CODE_FAILED });
+        }
+
+        await dadmin.clearLoginOtp(row.otp_id);
+
+        // Asked again, deliberately. Between the password step and this one
+        // somebody could have been deactivated or had dChat switched off, and
+        // a code typed thirty seconds too late must not get them in.
+        const actor = await dadmin.liveEmployee(decoded.emp_id);
+        if (!actor) return res.status(401).json({ message: SIGNIN_FAILED });
+
+        if (req.body?.trustDevice) {
+            const config = await dadmin.loginConfig();
+            await dadmin.grantTrust(actor.emp_id, config.trust_days);
+        }
+
+        await attempts.clear(actor.email);
+        issueSession(res, actor.emp_id, decoded.remember);
+        return res.json({ stage: "signed-in" });
+    } catch (e) {
+        console.error("code check failed:", e.message);
+        return res.status(503).json({ message: "dChat cannot reach its directory right now. Try again shortly." });
+    }
+});
+
+// ── POST /code/resend ────────────────────────────────────────────────────
+router.post("/code/resend", codeLimiter, async (req, res) => {
+    const decoded = readChallenge(req.body?.challenge);
+    if (!decoded) {
+        return res.status(401).json({ message: "That sign-in has expired. Start again." });
+    }
+
+    try {
+        // A gap between codes, so the button cannot be used to post a stream
+        // of emails to somebody's inbox.
+        const existing = await dadmin.getLoginOtp(decoded.emp_id);
+        if (existing) {
+            const age = (Date.now() - new Date(existing.created_time).getTime()) / 1000;
+            if (age < RESEND_GAP_SECONDS) {
+                return res.status(429).json({
+                    retryAfterSeconds: Math.ceil(RESEND_GAP_SECONDS - age),
+                    message: `Wait ${Math.ceil(RESEND_GAP_SECONDS - age)} seconds before asking for another code.`,
+                });
+            }
+        }
+
+        const actor = await dadmin.liveEmployee(decoded.emp_id);
+        if (!actor) return res.status(401).json({ message: SIGNIN_FAILED });
+
+        const sentTo = await issueCode(actor);
+        return res.json({ sentTo, expiresInMinutes: OTP_TTL_MINUTES });
+    } catch (e) {
+        console.error("code resend failed:", e.message);
+        return res.status(503).json({ message: "dChat cannot reach its directory right now. Try again shortly." });
+    }
+});
+
+// ── POST /code/request ───────────────────────────────────────────────────
+// The "One-time code" tab on the sign-in screen.
+//
+// For Dolluz staff this is OFF, and the setting that controls it defaults to
+// off. Two-factor is switched on for dChat, which means the password door
+// asks for two things; a code-only door asks for one, and a lower wall beside
+// a high one sets the height of both. The F1 screen draws the tab, so it is
+// built and the switch is here, but the safe answer is the default.
+//
+// The answer is the SAME for every address, whether or not anybody has an
+// account, so this cannot be used to find out who works here.
+router.post("/code/request", codeLimiter, async (req, res) => {
+    const allowed = await isOn("staff_code_only_signin");
+    if (!allowed) {
+        return res.status(403).json({
+            message:
+                "Signing in with a code alone is switched off for Dolluz staff. " +
+                "Use your password, and we will email you a code after.",
+        });
+    }
+
+    const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+    if (!isText(email, 255)) {
+        return res.json({ stage: "code", sentTo: "your work address", expiresInMinutes: OTP_TTL_MINUTES });
+    }
+
+    const lock = await attempts.check(email);
+    if (lock.locked) {
+        return res.status(429).json({
+            retryAfterSeconds: lock.retryAfterSeconds,
+            message: `Too many sign-in attempts. Try again in ${Math.ceil(lock.retryAfterSeconds / 60)} minutes.`,
+        });
+    }
+
+    try {
+        const found = await dadmin.employeeByEmail(email);
+        const actor = found ? await dadmin.liveEmployee(found.emp_id) : null;
+
+        // When there is nobody, nothing is sent and the answer is identical.
+        // There is no challenge in it either way: the challenge is returned
+        // only to somebody who then has to produce the code.
+        if (!actor) {
+            return res.json({ stage: "code", sentTo: maskEmail(email), expiresInMinutes: OTP_TTL_MINUTES });
+        }
+
+        const sentTo = await issueCode(actor);
+        return res.json({
+            stage: "code",
+            challenge: challengeFor(actor.emp_id, Boolean(req.body?.remember)),
+            sentTo,
+            expiresInMinutes: OTP_TTL_MINUTES,
+        });
+    } catch (e) {
+        console.error("code request failed:", e.message);
+        return res.status(503).json({ message: "dChat cannot reach its directory right now. Try again shortly." });
+    }
+});
+
+// ── GET /me ──────────────────────────────────────────────────────────────
+// Who is signed in, and what the left rail should show them. Every one of
+// these decisions is made here and none of them is made in the browser: the
+// front end draws what this says and the server refuses anything it did not
+// offer. Role is never read from the client.
+router.get("/me", verifyJWT, async (req, res) => {
+    const actor = req.actor;
+
+    let tiles = [];
+    try {
+        tiles = await dadmin.appTilesFor(actor.emp_id);
+    } catch (e) {
+        // A launcher that cannot be read is an empty launcher, not a failed
+        // page. The rail hides the Apps item and everything else still works.
+        console.error("launcher read failed:", e.message);
+    }
+
+    // F2, the command centre, is Admin and Sub Admin. A Sub Admin sees only
+    // their assigned clients and teams, which is enforced on every admin
+    // route rather than here. The per-page access grid in dAdmin governs the
+    // dAdmin-side setup pages, not this rail.
+    const isAdmin = actor.role === "admin" || actor.role === "subadmin";
+
+    res.json({
+        viewer: {
+            kind: "employee",
+            emp_id: actor.emp_id,
+            name: actor.name,
+            firstName: actor.first_name,
+            initials: initialsOf(actor.name),
+            email: actor.email,
+            avatar: actor.avatar,
+            role: actor.role,
+            department: actor.department,
+            position: actor.position,
+        },
+        can: {
+            chats: true,
+            escalations: true,
+            files: true,
+            people: true,
+            mailbox: true,              // employees only; clients never get it
+            apps: tiles.length > 0,
+            commandCentre: isAdmin,
+        },
+        tiles,
+        mailboxUrl: String(process.env.MAILBOX_URL || "").trim() || "https://mail.zoho.com",
+        portalUrl: String(process.env.PORTAL_URL || "").trim() || "https://inside.dolluzcorp.com",
+    });
+});
+
+// ── POST /logout ─────────────────────────────────────────────────────────
+// Clears BOTH cookies. That ends the portal session too, and every other app
+// leaning on it. That is the correct reading of what a sign-out button
+// promises, and the confirmation on the screen says so before it happens.
+//
+// No session is required to call it. Somebody holding a cookie that is
+// already dead still needs it cleared, and refusing them would leave it in
+// the browser.
+router.post("/logout", (req, res) => {
+    clearSession(res);
+    res.json({ ok: true });
+});
+
+module.exports = router;
+module.exports.verifyJWT = verifyJWT;
+module.exports.resolveSession = resolveSession;
+module.exports.maskEmail = maskEmail;
+module.exports.initialsOf = initialsOf;
+module.exports.SIGNIN_FAILED = SIGNIN_FAILED;

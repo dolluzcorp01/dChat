@@ -25,7 +25,7 @@ import {
     FiSliders,
     FiLogOut,
 } from "react-icons/fi";
-import { getViewer, capabilities } from "./viewer";
+import { useSession } from "./session";
 import "./AppShell.css";
 
 // The destinations, in the order CLAUDE.md lists them. `key` matches a field
@@ -63,31 +63,32 @@ function RailLink({ item, variant }) {
     );
 }
 
-export default function AppShell() {
-    const viewer = useMemo(() => getViewer(), []);
-    const can = useMemo(() => capabilities(viewer), [viewer]);
+// The account button and its menu.
+//
+// A COMPONENT, rendered twice, rather than one element placed twice. That
+// distinction caused a real bug and is worth the paragraph. The rail and the
+// phone tab bar both carry an avatar, and both are in the document at every
+// width: CSS decides which one is seen. When the two shared a single ref,
+// the "click outside closes the menu" check pointed at whichever had
+// mounted last, so on a wide screen clicking an item INSIDE the rail's menu
+// counted as clicking outside and the menu shut before the click landed.
+// Two components, two refs, two pieces of open state, and each menu answers
+// only for itself.
+function AccountMenu({ viewer, overflow, onSignOut }) {
+    const [open, setOpen] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+    const wrapRef = useRef(null);
     const location = useLocation();
 
-    const visible = useMemo(
-        () => DESTINATIONS.filter((d) => can[d.key]),
-        [can]
-    );
-
-    const phonePrimary = visible.slice(0, PHONE_TABS);
-    const phoneOverflow = visible.slice(PHONE_TABS);
-
-    const [menuOpen, setMenuOpen] = useState(false);
-    const menuRef = useRef(null);
-
-    // Close the avatar menu on a click outside it, and on Escape, which
-    // CLAUDE.md asks for across the app.
+    // Close on a click outside, and on Escape, which CLAUDE.md asks for
+    // across the app.
     useEffect(() => {
-        if (!menuOpen) return undefined;
+        if (!open) return undefined;
         const onDown = (e) => {
-            if (menuRef.current && !menuRef.current.contains(e.target)) setMenuOpen(false);
+            if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
         };
         const onKey = (e) => {
-            if (e.key === "Escape") setMenuOpen(false);
+            if (e.key === "Escape") setOpen(false);
         };
         document.addEventListener("mousedown", onDown);
         document.addEventListener("keydown", onKey);
@@ -95,19 +96,34 @@ export default function AppShell() {
             document.removeEventListener("mousedown", onDown);
             document.removeEventListener("keydown", onKey);
         };
-    }, [menuOpen]);
+    }, [open]);
 
     // A route change should not leave a menu hanging open over the new page.
-    useEffect(() => setMenuOpen(false), [location.pathname]);
+    //
+    // Only a real change, though. The app opens on "/" and redirects to
+    // "/chats", so a naive effect on pathname fires once just after the
+    // first paint and closes a menu nobody has had time to open yet.
+    const lastPath = useRef(location.pathname);
+    useEffect(() => {
+        if (lastPath.current === location.pathname) return;
+        lastPath.current = location.pathname;
+        setOpen(false);
+    }, [location.pathname]);
 
-    const avatar = (
-        <div className="dz-avatar-wrap" ref={menuRef}>
+    // Closing forgets a half-made decision, so reopening never starts on
+    // the confirmation step.
+    useEffect(() => {
+        if (!open) setConfirming(false);
+    }, [open]);
+
+    return (
+        <div className="dz-avatar-wrap" ref={wrapRef}>
             <button
                 type="button"
                 className="dz-avatar-button"
                 aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((v) => !v)}
+                aria-expanded={open}
+                onClick={() => setOpen((v) => !v)}
             >
                 <span className="dz-avatar" aria-hidden="true">{viewer.initials}</span>
                 <span className="dz-visually-hidden">
@@ -115,19 +131,19 @@ export default function AppShell() {
                 </span>
             </button>
 
-            {menuOpen && (
+            {open && (
                 <div className="dz-avatar-menu" role="menu">
                     <div className="dz-avatar-menu-head">
                         <div className="dz-avatar-menu-name">{viewer.name}</div>
-                        <div className="dz-avatar-menu-org">{viewer.org}</div>
+                        <div className="dz-avatar-menu-org">{viewer.email}</div>
                     </div>
 
                     {/* Destinations that did not fit the phone tab bar. On a
                         wide screen this list is empty, because the rail shows
                         everything. */}
-                    {phoneOverflow.length > 0 && (
+                    {overflow.length > 0 && !confirming && (
                         <div className="dz-avatar-menu-overflow">
-                            {phoneOverflow.map((item) => (
+                            {overflow.map((item) => (
                                 <NavLink
                                     key={item.key}
                                     to={item.to}
@@ -141,17 +157,66 @@ export default function AppShell() {
                         </div>
                     )}
 
-                    <button type="button" className="dz-avatar-menu-item" role="menuitem" disabled>
-                        <FiLogOut aria-hidden="true" />
-                        <span>Sign out</span>
-                    </button>
-                    <p className="dz-avatar-menu-note">
-                        Sign out works from step 5, once there is a session to end.
-                    </p>
+                    {confirming ? (
+                        // Said before it happens, not after. Signing out of
+                        // dChat clears the shared portal cookie as well, which
+                        // ends the session for Inside D and every other dApp
+                        // leaning on it. That is the correct reading of what a
+                        // sign-out button promises, and it is not the sort of
+                        // thing somebody should discover by finding themselves
+                        // signed out of dSlip.
+                        <div className="dz-avatar-menu-confirm">
+                            <p className="dz-avatar-menu-warn">
+                                This signs you out of dChat and of the other Dolluz
+                                apps on this browser.
+                            </p>
+                            <button
+                                type="button"
+                                className="dz-avatar-menu-item dz-avatar-menu-item--danger"
+                                role="menuitem"
+                                onClick={onSignOut}
+                            >
+                                <FiLogOut aria-hidden="true" />
+                                <span>Sign out of everything</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="dz-avatar-menu-item"
+                                role="menuitem"
+                                onClick={() => setConfirming(false)}
+                            >
+                                <span>Stay signed in</span>
+                            </button>
+                        </div>
+                    ) : (
+                        <button
+                            type="button"
+                            className="dz-avatar-menu-item"
+                            role="menuitem"
+                            onClick={() => setConfirming(true)}
+                        >
+                            <FiLogOut aria-hidden="true" />
+                            <span>Sign out</span>
+                        </button>
+                    )}
                 </div>
             )}
         </div>
     );
+}
+
+export default function AppShell() {
+    // Who is signed in, and what they may see, both decided by the server.
+    // The rail draws what it is given and works nothing out for itself.
+    const { viewer, can, signOut } = useSession();
+
+    const visible = useMemo(
+        () => DESTINATIONS.filter((d) => can[d.key]),
+        [can]
+    );
+
+    const phonePrimary = visible.slice(0, PHONE_TABS);
+    const phoneOverflow = visible.slice(PHONE_TABS);
 
     return (
         <div className="dz-shell">
@@ -173,7 +238,13 @@ export default function AppShell() {
                     ))}
                 </div>
 
-                <div className="dz-rail-foot">{avatar}</div>
+                <div className="dz-rail-foot">
+                    <AccountMenu
+                        viewer={viewer}
+                        overflow={phoneOverflow}
+                        onSignOut={signOut}
+                    />
+                </div>
             </nav>
 
             {/* ---- the page ---- */}
@@ -186,7 +257,11 @@ export default function AppShell() {
                 {phonePrimary.map((item) => (
                     <RailLink key={item.key} item={item} variant="tab" />
                 ))}
-                {avatar}
+                <AccountMenu
+                    viewer={viewer}
+                    overflow={phoneOverflow}
+                    onSignOut={signOut}
+                />
             </nav>
         </div>
     );

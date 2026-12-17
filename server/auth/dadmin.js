@@ -28,6 +28,8 @@
 //  shape ("otp read failed"), never by content.
 // ============================================================================
 
+const bcrypt = require("bcryptjs");
+
 const getDBConnection = require("../../config/db");
 
 // The pool is fetched per query rather than on require, so loading this file
@@ -67,6 +69,17 @@ const EMPLOYEE_COLUMNS = Object.freeze([
     APP_COLUMN,
 ]);
 
+// One more from handover 010, kept apart from the list above because it is
+// not like the others and should not blend in: the bcrypt hash of the
+// password an employee uses for every app in the suite.
+//
+// It is read in exactly one place, verifyPassword below, and it is SELECT
+// only: dChat cannot change anybody's password, which is why "Forgot
+// password?" sends people to the Inside D portal instead of resetting the
+// shared password here. Read the top of handover 010 for what this grant
+// costs and for the alternative if it is ever judged too wide.
+const PASSWORD_COLUMN = "account_pass";
+
 // ── The launcher switches ────────────────────────────────────────────────
 // The other eleven, from handover 009: one bit per app, read for the Apps
 // item in the left rail and for nothing else.
@@ -97,6 +110,7 @@ const APP_SWITCH = Object.freeze({
 const GRANTED_COLUMNS = Object.freeze([
     ...EMPLOYEE_COLUMNS,
     ...Object.values(APP_SWITCH).filter((c) => c !== APP_COLUMN),
+    PASSWORD_COLUMN,
 ]);
 
 // Promise wrapper over the callback pool, the same shape dSlip uses.
@@ -212,6 +226,71 @@ async function listLiveEmployees() {
           ORDER BY emp_first_name, emp_last_name`
     );
     return rows.map(toActor);
+}
+
+// ── The password ─────────────────────────────────────────────────────────
+// THE ONLY PLACE dChat READS A PASSWORD HASH, and the only place it compares
+// one. Everything about staff sign-in funnels through this function, so if
+// the decision is ever taken to stop reading the hash and ask dAdmin over
+// the server-to-server channel instead, this is the single function that
+// changes and nothing above it has to know.
+//
+// Three things it does that are easy to leave out:
+//
+//   1. It never throws on bad input. bcrypt throws when handed a number, an
+//      object or undefined, and this runs inside a sign-in route that needs
+//      no session, so a throw here would be a way for anybody to take the
+//      process down with one request.
+//
+//   2. It takes the same time whether the person exists or not. A missing
+//      employee is compared against a real bcrypt hash of a value nobody
+//      knows, so the work is done and the answer is still no. Returning
+//      early for an unknown address would make unknown addresses measurably
+//      faster to try, and the clock would then answer the question the
+//      wording of the error carefully refuses to.
+//
+//   3. It says nothing about why. Not deleted, not inactive, no dChat
+//      access, no such person, wrong password: all false, all identical.
+//
+// The caller still has to ask liveEmployee separately. A correct password
+// is not permission.
+const MAX_PASSWORD_LENGTH = 200;   // far above any real password, and a cap
+                                   // on how much text can be fed to bcrypt
+
+// A real bcrypt hash, of a value that is not a password and is not secret.
+// Its only job is to cost the same to compare against as a real one.
+const DUMMY_HASH = "$2a$10$N9qo8uLOickgx2ZMRZoMye1VdLLDVxvBTHVLKoVQ5n2u4YJ.Qm7Oe";
+
+function isText(v) {
+    return typeof v === "string" && v.length > 0 && v.length <= MAX_PASSWORD_LENGTH;
+}
+
+async function verifyPassword(emp_id, plain) {
+    let hash = null;
+    if (typeof emp_id === "string" && emp_id) {
+        const rows = await q(
+            `SELECT ${PASSWORD_COLUMN} AS hash
+               FROM employee
+              WHERE emp_id = ? AND deleted_time IS NULL AND active = 1
+              LIMIT 1`,
+            [emp_id]
+        );
+        if (rows[0] && typeof rows[0].hash === "string") hash = rows[0].hash;
+    }
+
+    // The comparison runs either way. When there is no hash to compare
+    // against, it runs against the dummy and the answer is thrown away.
+    const against = hash || DUMMY_HASH;
+    let matched = false;
+    try {
+        matched = bcrypt.compareSync(isText(plain) ? plain : "", against);
+    } catch (e) {
+        // A damaged hash in the database is a no, not a crash.
+        console.error("password compare failed:", e.message);
+        matched = false;
+    }
+
+    return Boolean(hash) && isText(plain) && matched;
 }
 
 // ── The role grid ────────────────────────────────────────────────────────
@@ -450,10 +529,12 @@ module.exports = {
     EMPLOYEE_COLUMNS,
     APP_SWITCH,
     GRANTED_COLUMNS,
+    PASSWORD_COLUMN,
     ROLE_TIER,
     roleTier,
     liveEmployee,
     employeeByEmail,
+    verifyPassword,
     listLiveEmployees,
     allowedPages,
     appTilesFor,

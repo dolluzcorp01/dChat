@@ -127,7 +127,21 @@ test("every granted employee column is readable, and no others are needed", asyn
         "the eleven app columns from handover 009 (run 009 if this is refused)"
     );
 
-    // Twenty-two in total and not one more. Asked of MySQL rather than of the
+    // The password hash, from handover 010. One column, SELECT only.
+    await mustBeAllowed(
+        "SELECT account_pass FROM dadmin.employee LIMIT 1",
+        "the password hash from handover 010 (run 010 if this is refused)"
+    );
+
+    // And the plaintext copy of the same password, which must stay refused
+    // whatever else is granted. This is the single most important refusal in
+    // the file: that column holds live passwords in the clear.
+    await mustBeRefused(
+        "SELECT account_pass_text FROM dadmin.employee LIMIT 1",
+        "reading employee.account_pass_text"
+    );
+
+    // Twenty-three in total and not one more. Asked of MySQL rather than of the
     // code, so a grant somebody widened by hand shows up here.
     const [rows] = await conn.query(
         `SELECT COUNT(*) AS n
@@ -139,9 +153,10 @@ test("every granted employee column is readable, and no others are needed", asyn
     );
     assert.equal(
         Number(rows[0].n),
-        22,
-        `dChat is granted ${rows[0].n} employee columns and should be granted exactly 22: ` +
-        `11 from handover 005 and 11 from 009. If this says 11, run 009. If it says 0, ` +
+        23,
+        `dChat is granted ${rows[0].n} employee columns and should be granted exactly 23: ` +
+        `11 from handover 005, 11 from 009 and 1 from 010. If this says 22, run 010. ` +
+        `If it says 11, run 009 as well. If it says 0, ` +
         `check SHOW GRANTS by hand, because that would mean the account cannot see its ` +
         `own column grants rather than that it has none. If it says more than 22, ` +
         `somebody has widened the grant outside the handover files.`
@@ -155,7 +170,10 @@ test("the dChat access column exists, so handover 001 ran", async () => {
 // ── The wall around dadmin.employee ─────────────────────────────────────
 test("MySQL refuses every sensitive employee column", async () => {
     const forbidden = [
-        "account_pass",
+        // account_pass is deliberately absent: handover 010 grants it so
+        // sign-in can check a password. account_pass_text, the plaintext
+        // copy dAdmin's Employee Center writes, stays refused and is checked
+        // on its own below.
         "account_pass_text",
         "bank_name",
         "bank_account_number",

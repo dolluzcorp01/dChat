@@ -202,6 +202,7 @@
     --dz-radius-sm: 6px;
     --dz-radius-md: 12px;     /* the rail's active pill */
     --dz-radius-lg: 14px;     /* the logo square */
+    --dz-radius-xl: 16px;     /* the sign-in card, measured off F1 */
     --dz-radius-pill: 999px;
     --dz-shadow-1: 0 1px 2px rgba(13, 27, 42, 0.06);
     --dz-shadow-2: 0 4px 16px rgba(13, 27, 42, 0.12);
@@ -323,4 +324,44 @@ a {
         transition-duration: 0.01ms !important;
         scroll-behavior: auto !important;
     }
+}
+
+/* ===========================================================================
+   The holding screen
+   ---------------------------------------------------------------------------
+   Shown for the fraction of a second between opening dChat and the server
+   saying who is signed in. It is the logo on the page colour and nothing
+   else: no spinner, because a spinner on a request that usually takes 40
+   milliseconds is a flicker, and no words, because any word chosen here
+   would be wrong for one of the two answers that follow it.
+   =========================================================================== */
+
+.dz-holding {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--dz-paper);
+}
+
+.dz-holding-mark {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-navy);
+    color: var(--dz-on-dark);
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-xl);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    padding-bottom: 2px;
+}
+
+.dz-holding-dot {
+    color: var(--dz-orange);
 }

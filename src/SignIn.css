@@ -1,0 +1,434 @@
+/* The sign-in screen.
+ *
+ * Measured off F1 page 1 rather than guessed. The screen is drawn on a
+ * 1440 by 900 artboard, which the PDF stores at three quarter scale, so
+ * every figure below is the measurement multiplied by four thirds.
+ *
+ *   navy panel         48.3% of the width   (696 of 1440)
+ *   card               420 wide, 36 padding, 16 radius
+ *   segmented control  42 tall, fully rounded, #F4F2EE track
+ *   text inputs        40 tall, 8 radius
+ *   primary button     44 tall, fully rounded, #C4430A
+ *   page behind        #FBFAF7, the same paper as the rest of the app
+ *
+ * Two deliberate differences from the screen, both flagged rather than
+ * quietly made. The checkbox in F1 is the browser's own blue one, which
+ * belongs to no brand and sits oddly beside an orange button; it is the
+ * brand orange here. And the one-time code tab is disabled, with the reason
+ * written underneath it, because two-factor is switched on and a code-only
+ * door would be the lower of the two walls.
+ */
+
+.dz-signin {
+    display: flex;
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--dz-paper);
+}
+
+/* ── The navy half ───────────────────────────────────────────────────── */
+
+.dz-signin-brand {
+    flex: 0 0 48.3%;
+    background: var(--dz-navy);
+    color: var(--dz-on-dark);
+    padding: 64px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: var(--dz-space-8);
+}
+
+.dz-signin-wordmark {
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-lg);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+.dz-signin-dot {
+    color: var(--dz-orange);
+}
+
+.dz-signin-pitch {
+    /* F1 breaks the sentence after "Chat," on two lines, which needs about
+       this much room. A character count was too tight and gave three. */
+    max-width: 440px;
+}
+
+.dz-signin-title {
+    font-family: var(--dz-font-heading);
+    /* 80px on the 1440 artboard, and it must not overflow a narrow window. */
+    font-size: clamp(44px, 5.6vw, 80px);
+    font-weight: 700;
+    letter-spacing: -0.035em;
+    line-height: 1;
+    margin: 0 0 var(--dz-space-5);
+}
+
+.dz-signin-lede {
+    font-size: var(--dz-text-lg);
+    line-height: 1.5;
+    color: #C7D2DD;
+    margin: 0;
+}
+
+.dz-signin-facts {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-3);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-on-dark-muted);
+}
+
+/* ── The paper half ──────────────────────────────────────────────────── */
+
+.dz-signin-panel {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--dz-space-8) var(--dz-space-6);
+}
+
+.dz-signin-card {
+    width: 420px;
+    max-width: 100%;
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-xl);
+    box-shadow: var(--dz-shadow-2);
+    padding: 36px;
+}
+
+.dz-signin-heading {
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-xl);
+    font-weight: 700;
+    color: var(--dz-ink);
+    margin: 0 0 var(--dz-space-2);
+}
+
+.dz-signin-sub {
+    font-size: var(--dz-text-sm);
+    line-height: 1.6;
+    color: var(--dz-muted);
+    margin: 0 0 var(--dz-space-5);
+}
+
+/* ── The Password / One-time code tabs ───────────────────────────────── */
+
+.dz-segmented {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 3px;
+    padding: 3px;
+    height: 42px;
+    background: var(--dz-surface-2);
+    border-radius: var(--dz-radius-pill);
+}
+
+.dz-segment {
+    border: 0;
+    white-space: nowrap;
+    background: transparent;
+    border-radius: var(--dz-radius-pill);
+    font-family: inherit;
+    font-size: var(--dz-text-base);
+    font-weight: 600;
+    color: var(--dz-muted);
+    cursor: pointer;
+    transition: background var(--dz-ease), color var(--dz-ease);
+}
+
+.dz-segment:hover:not(:disabled):not(.is-active) {
+    color: var(--dz-ink);
+}
+
+.dz-segment.is-active {
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    box-shadow: var(--dz-shadow-1);
+}
+
+.dz-segment:disabled {
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-signin-whynot {
+    font-size: var(--dz-text-xs);
+    line-height: 1.6;
+    color: var(--dz-faint);
+    margin: var(--dz-space-2) 0 0;
+}
+
+/* ── Fields ──────────────────────────────────────────────────────────── */
+
+.dz-label {
+    display: block;
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    color: var(--dz-ink);
+    margin: var(--dz-space-5) 0 var(--dz-space-2);
+}
+
+.dz-input {
+    width: 100%;
+    height: 40px;
+    padding: 0 var(--dz-space-3);
+    font-family: inherit;
+    font-size: var(--dz-text-base);
+    color: var(--dz-ink);
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    transition: border-color var(--dz-ease), box-shadow var(--dz-ease);
+}
+
+.dz-input::placeholder {
+    color: var(--dz-faint);
+}
+
+.dz-input:hover {
+    border-color: #CFC9BD;
+}
+
+.dz-input:focus {
+    outline: none;
+    border-color: var(--dz-orange-ink);
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+.dz-input--code {
+    text-align: center;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: 0.4em;
+    text-indent: 0.4em;   /* the last letter's spacing would otherwise push it off centre */
+    height: 52px;
+}
+
+.dz-input-wrap {
+    position: relative;
+}
+
+.dz-input--withbutton {
+    padding-right: 42px;
+}
+
+.dz-input-button {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+    color: var(--dz-muted);
+    border-radius: var(--dz-radius);
+    cursor: pointer;
+    font-size: 16px;
+}
+
+.dz-input-button:hover {
+    color: var(--dz-ink);
+}
+
+/* ── The row under the password ──────────────────────────────────────── */
+
+.dz-signin-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dz-space-3);
+    margin: var(--dz-space-4) 0 var(--dz-space-5);
+}
+
+.dz-check {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--dz-space-2);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    cursor: pointer;
+    line-height: 1.5;
+}
+
+.dz-check--block {
+    margin: var(--dz-space-4) 0 0;
+    color: var(--dz-muted);
+}
+
+.dz-check input {
+    /* F1 shows the browser's own blue tick. Brand orange here, flagged in
+       the comment at the top of this file. */
+    accent-color: var(--dz-orange-ink);
+    width: 15px;
+    height: 15px;
+    margin: 1px 0 0;
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.dz-link {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-orange-ink);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.dz-link:hover {
+    color: var(--dz-orange-dark);
+}
+
+.dz-link--button {
+    border: 0;
+    background: transparent;
+    font-family: inherit;
+    padding: 0;
+}
+
+/* ── The button ──────────────────────────────────────────────────────── */
+
+.dz-button {
+    width: 100%;
+    height: 44px;
+    border: 0;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-orange-ink);
+    color: #FFFFFF;
+    font-family: inherit;
+    font-size: var(--dz-text-base);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--dz-ease);
+}
+
+.dz-button:hover:not(:disabled) {
+    background: var(--dz-orange-dark);
+}
+
+.dz-button:disabled {
+    /* Visibly not ready, rather than a dimmed orange that still looks
+       pressable. The line underneath says what is missing. */
+    background: var(--dz-surface-2);
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-signin-hint {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+    text-align: center;
+    margin: var(--dz-space-2) 0 0;
+}
+
+.dz-signin-error {
+    font-size: var(--dz-text-sm);
+    line-height: 1.6;
+    color: var(--dz-red);
+    background: var(--dz-red-bg);
+    border-radius: var(--dz-radius);
+    padding: var(--dz-space-3);
+    margin: 0 0 var(--dz-space-4);
+}
+
+.dz-signin-note {
+    font-size: var(--dz-text-xs);
+    line-height: 1.7;
+    color: var(--dz-muted);
+    background: var(--dz-paper);
+    border-radius: var(--dz-radius);
+    padding: var(--dz-space-3) var(--dz-space-4);
+    margin: var(--dz-space-5) 0 0;
+}
+
+/* ── The code step ───────────────────────────────────────────────────── */
+
+.dz-back {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    border: 0;
+    background: transparent;
+    padding: 0;
+    margin: 0 0 var(--dz-space-4);
+    font-family: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    cursor: pointer;
+}
+
+.dz-back:hover {
+    color: var(--dz-ink);
+}
+
+.dz-signin-resend {
+    text-align: center;
+    margin: var(--dz-space-4) 0 0;
+}
+
+.dz-signin-muted {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-faint);
+}
+
+/* ── Narrow windows ──────────────────────────────────────────────────── */
+/* Below 900px the two halves stack: the navy panel keeps the name and the
+   promise and drops to a header, and the card takes the full width. The
+   three facts stay, because what they say is the whole reason somebody
+   without an invite is on this page at all. */
+
+@media (max-width: 900px) {
+    .dz-signin {
+        flex-direction: column;
+    }
+
+    .dz-signin-brand {
+        flex: 0 0 auto;
+        padding: var(--dz-space-6) var(--dz-space-6) var(--dz-space-8);
+        gap: var(--dz-space-5);
+    }
+
+    .dz-signin-title {
+        font-size: 40px;
+        margin-bottom: var(--dz-space-3);
+    }
+
+    .dz-signin-lede {
+        font-size: var(--dz-text-base);
+    }
+
+    .dz-signin-facts {
+        gap: var(--dz-space-2);
+        font-size: var(--dz-text-xs);
+    }
+
+    .dz-signin-panel {
+        padding: var(--dz-space-6) var(--dz-space-4) var(--dz-space-8);
+        align-items: flex-start;
+    }
+
+    .dz-signin-card {
+        padding: var(--dz-space-6);
+        box-shadow: var(--dz-shadow-1);
+    }
+}
+
+/* On a phone "One-time code (OTP)" is wider than half a 390px card at the
+   normal size, and wrapping it to two lines makes the control look broken.
+   The label is F1's wording and stays; the type gets a step smaller. */
+@media (max-width: 480px) {
+    .dz-segment {
+        font-size: var(--dz-text-sm);
+    }
+}

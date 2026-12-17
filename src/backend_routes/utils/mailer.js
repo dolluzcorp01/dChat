@@ -1,0 +1,210 @@
+// ============================================================================
+//  The one place dChat sends email from.
+//
+//  THE RULE, FROM CLAUDE.md, AND IT HAS NO EXCEPTIONS:
+//  an email from dChat never contains message text, a file name, a person's
+//  medical details or anything else about what is being discussed. SendGrid
+//  is not covered for patient data. A notification says "you have a new
+//  message, open dChat" and stops there. Every template in this file is
+//  written to that rule and the next one must be too.
+//
+//  WHAT GOES IN THE OUTBOX AND WHAT DOES NOT.
+//  Every send writes a row to dchat.mail_outbox, so there is a record that
+//  an email was attempted, to whom, when, and whether it arrived. The row
+//  records the template and the SAFE variables only, named by the template
+//  itself. A sign-in code is not a safe variable: it is never written to the
+//  outbox, never written to a log, and the only copy that outlives the
+//  request is the bcrypt hash in login_otp. That is deliberate. A table of
+//  plaintext sign-in codes would be worth more to an attacker than the
+//  password column.
+//
+//  SENDING IS BEST EFFORT, RECORDING IS NOT.
+//  The row is written first and marked afterwards. If SendGrid is down the
+//  row stays queued with the error on it, and the outbox worker that ships
+//  with the invite step retries it. A sign-in code is sent in the same
+//  request rather than waiting for a worker tick, because a code that
+//  arrives in thirty seconds is a code nobody waits for.
+// ============================================================================
+
+const fs = require("fs");
+const path = require("path");
+
+const getDBConnection = require("../../../config/db");
+
+const db = () => getDBConnection(process.env.DB_NAME);
+
+const q = (sql, params = []) =>
+    new Promise((resolve, reject) =>
+        db().query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
+    );
+
+const isProd = () => process.env.NODE_ENV === "production";
+const apiKey = () => String(process.env.SENDGRID_API_KEY || "").trim();
+const fromEmail = () => String(process.env.DCHAT_FROM_EMAIL || "").trim() || "noreply@dolluzcorp.com";
+const appUrl = () => String(process.env.DCHAT_APP_URL || "").trim() || "https://dchat.dolluzcorp.com";
+
+// ── Templates ────────────────────────────────────────────────────────────
+// Each one declares which of its variables may be recorded in the outbox.
+// Anything not named in safeKeys is used to build the email and then
+// forgotten. Read that list before adding a variable.
+
+const shell = (title, body) => `<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#FBFAF7;font-family:Inter,Arial,sans-serif">
+<div style="max-width:520px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;border:1px solid #E3DED4">
+  <div style="background:#0D1B2A;padding:26px 34px 20px">
+    <div style="font-weight:700;font-size:21px;color:#fff;letter-spacing:-0.4px">Dolluz Corp<span style="color:#E8520A">.</span></div>
+    <div style="font-size:11px;color:#94A3B8;letter-spacing:2px;text-transform:uppercase;margin-top:4px">dChat</div>
+  </div>
+  <div style="padding:30px 34px">
+    <div style="font-size:15px;font-weight:700;color:#0D1B2A;margin-bottom:10px">${title}</div>
+    ${body}
+  </div>
+  <div style="padding:16px 34px 24px;border-top:1px solid #F0ECE4;font-size:11px;color:#7A8795;line-height:1.6">
+    dChat never puts message text, file names or personal details in an email.
+    If you did not expect this, you can ignore it and tell your Dolluz contact.
+  </div>
+</div>
+</body></html>`;
+
+const TEMPLATES = Object.freeze({
+    staff_signin_code: {
+        // The code is NOT here, on purpose. Nothing identifying the person
+        // beyond the address the email is going to anyway.
+        safeKeys: ["minutes"],
+        build: ({ firstName, code, minutes }) => ({
+            subject: `${code} is your dChat sign-in code`,
+            text:
+                `Your dChat sign-in code is ${code}. It expires in ${minutes} minutes.\n` +
+                `If you did not try to sign in, ignore this email and tell your Dolluz contact.`,
+            html: shell(
+                "Your sign-in code",
+                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   Hi <strong>${firstName}</strong>, someone entered the correct password for your
+                   dChat account. Enter the code below to finish signing in.
+                   It expires in <strong>${minutes} minutes</strong>.
+                 </div>
+                 <div style="font-size:30px;font-weight:700;letter-spacing:8px;color:#C4430A;
+                             background:#FFF4EC;border-radius:10px;padding:16px;text-align:center">
+                   ${code}
+                 </div>
+                 <div style="font-size:12px;color:#7A8795;line-height:1.7;margin-top:20px">
+                   If that was not you, your password may be known to somebody else.
+                   Change it from the Dolluz portal and tell your Dolluz contact.
+                 </div>`
+            ),
+        }),
+    },
+});
+
+// ── The outbox row ───────────────────────────────────────────────────────
+
+async function queue(to, templateKey, vars, replyTo) {
+    const template = TEMPLATES[templateKey];
+    const safe = {};
+    for (const key of template.safeKeys) {
+        if (vars[key] !== undefined) safe[key] = vars[key];
+    }
+    const r = await q(
+        `INSERT INTO mail_outbox (to_email, reply_to_email, template_key, payload, status)
+         VALUES (?, ?, ?, ?, 'sending')`,
+        [to, replyTo || null, templateKey, JSON.stringify(safe)]
+    );
+    return r.insertId;
+}
+
+async function markSent(mailId) {
+    await q(
+        `UPDATE mail_outbox SET status = 'sent', sent_time = NOW(3), attempts = attempts + 1
+          WHERE mail_id = ?`,
+        [mailId]
+    );
+}
+
+async function markFailed(mailId, message) {
+    await q(
+        `UPDATE mail_outbox
+            SET status = 'queued', attempts = attempts + 1,
+                last_error = ?, next_attempt_at = NOW(3) + INTERVAL 1 MINUTE
+          WHERE mail_id = ?`,
+        [String(message || "").slice(0, 500), mailId]
+    );
+}
+
+// ── The two ways out ─────────────────────────────────────────────────────
+
+async function viaSendGrid(to, built, replyTo) {
+    const sg = require("@sendgrid/mail");
+    sg.setApiKey(apiKey());
+    await sg.send({
+        to,
+        from: { email: fromEmail(), name: "dChat" },
+        ...(replyTo ? { replyTo } : {}),
+        subject: built.subject,
+        text: built.text,
+        html: built.html,
+    });
+}
+
+// Local development only, when no SendGrid key is set. The email is written
+// to a file instead of being sent, so sign-in can be tested without a mail
+// provider and without the code ever reaching a log, which CLAUDE.md
+// forbids outright.
+//
+// The folder is gitignored. The function refuses to exist in production:
+// a server that quietly wrote sign-in codes to disk instead of sending them
+// would look like it was working right up until somebody needed to sign in.
+const DEV_MAIL_DIR = ".mail-dev";
+
+async function viaFile(to, built, templateKey) {
+    if (isProd()) {
+        throw new Error("No SENDGRID_API_KEY in production. Refusing to write mail to disk.");
+    }
+    const dir = path.join(__dirname, "..", "..", "..", DEV_MAIL_DIR);
+    fs.mkdirSync(dir, { recursive: true });
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const file = path.join(dir, `${stamp}-${templateKey}.html`);
+    fs.writeFileSync(
+        file,
+        `<!-- LOCAL DEVELOPMENT ONLY. Not sent. To: ${to} -->\n` +
+        `<!-- Subject: ${built.subject} -->\n` +
+        built.html,
+        "utf8"
+    );
+
+    // The path, never the contents. The subject line of a sign-in code email
+    // contains the code, so even the file name is kept free of it.
+    console.log(`📬 dev mail written (not sent): ${DEV_MAIL_DIR}/${path.basename(file)}`);
+}
+
+// ── The one function everything else calls ───────────────────────────────
+// Resolves either way. A sign-in that worked must not fail because the mail
+// provider had a bad minute: the outbox row carries the error and the
+// caller decides what to tell the person.
+async function sendTemplate({ to, template, vars = {}, replyTo = null }) {
+    const spec = TEMPLATES[template];
+    if (!spec) throw new Error(`Unknown email template "${template}"`);
+
+    const built = spec.build({ ...vars, appUrl: appUrl() });
+
+    let mailId = null;
+    try {
+        mailId = await queue(to, template, vars, replyTo);
+    } catch (e) {
+        // The record failing must not stop the email. Logged by shape only.
+        console.error("mail outbox write failed:", e.message);
+    }
+
+    try {
+        if (apiKey()) await viaSendGrid(to, built, replyTo);
+        else await viaFile(to, built, template);
+        if (mailId) await markSent(mailId);
+        return { ok: true };
+    } catch (e) {
+        console.error(`mail send failed (${template}):`, e.message);
+        if (mailId) await markFailed(mailId, e.message).catch(() => {});
+        return { ok: false, error: e.message };
+    }
+}
+
+module.exports = { sendTemplate, TEMPLATES, DEV_MAIL_DIR };

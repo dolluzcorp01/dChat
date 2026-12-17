@@ -109,7 +109,14 @@ test("nothing opens a database connection behind the factory's back", () => {
 // the answer is that dChat does not need it.
 test("dadmin.js never names a forbidden employee column", () => {
     const forbidden = [
-        "account_pass", "account_pass_text",
+        // account_pass is NOT here: handover 010 grants it and verifyPassword
+        // reads it, which is the one place dChat touches a password hash.
+        // account_pass_text, the plaintext copy of the same password that
+        // dAdmin's Employee Center writes, is forbidden and always will be.
+        // The word boundary matters: "account_pass" is a prefix of
+        // "account_pass_text" but not a match for it, so these two are
+        // independent and granting one says nothing about the other.
+        "account_pass_text",
         "bank_name", "bank_account_number", "ifsc_code",
         "aadhar_number", "pan_number", "passport_number", "passport_expiry",
         "ctc", "dob", "gender", "nationality", "blood_group",
@@ -121,6 +128,24 @@ test("dadmin.js never names a forbidden employee column", () => {
 
     const named = forbidden.filter((col) => new RegExp(`\\b${col}\\b`).test(dadminCode));
     assert.deepEqual(named, [], `dadmin.js names: ${named.join(", ")}`);
+});
+
+test("the plaintext password column is named nowhere in dChat", () => {
+    // dadmin.employee.account_pass_text holds the same password in the clear.
+    // dChat is not granted it and must never ask for it, in any file, for any
+    // reason. This checks the whole repository rather than one module,
+    // because the mistake would not necessarily be made in the module.
+    const offenders = [];
+    for (const file of ownJsFiles(repoRoot)) {
+        // Two files may say it: this one, and the grant test, which has to
+        // name the column in order to prove MySQL refuses it.
+        if (path.basename(file) === path.basename(__filename)) continue;
+        if (path.basename(file) === "grants.dbtest.js") continue;
+        if (/account_pass_text/.test(codeOf(fs.readFileSync(file, "utf8")))) {
+            offenders.push(path.relative(repoRoot, file));
+        }
+    }
+    assert.deepEqual(offenders, [], `account_pass_text appears in: ${offenders.join(", ")}`);
 });
 
 test("dadmin.js never selects a whole employee row", () => {
@@ -202,7 +227,7 @@ test("every shared-table statement in dadmin.js is scoped to the dChat app key",
 // out of handover 005 and 009 and compares them with the module's own list.
 // It is the test that would have caught the Apps tile problem the day the
 // grant was written, rather than a step later.
-test("the granted column list matches handover 005 and 009 exactly", () => {
+test("the granted column list matches handover 005, 009 and 010 exactly", () => {
     const sqlDir = path.join(repoRoot, "sql", "handover");
     const columnsIn = (fileName) => {
         const text = fs.readFileSync(path.join(sqlDir, fileName), "utf8");
@@ -220,6 +245,7 @@ test("the granted column list matches handover 005 and 009 exactly", () => {
     const fromSql = [
         ...columnsIn("005_dadmin_grants.sql"),
         ...columnsIn("009_dadmin_app_columns_grant.sql"),
+        ...columnsIn("010_dadmin_account_pass_grant.sql"),
     ].sort();
 
     assert.deepEqual(

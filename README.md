@@ -14,10 +14,11 @@ over anything older.
 
 ## Status
 
-Phase 1, step 4 of 10. The runtime, the design tokens and app shell, the
-handover SQL, and the two coupling modules are in. There are no features yet:
-the server starts, answers a health check and refuses anything else. Sign-in
-arrives in step 5.
+Phase 1, step 5 of 10. The runtime, the design tokens and app shell, the
+handover SQL, the two coupling modules and staff sign-in are in. A Dolluz
+employee with dChat access can sign in with their password and an emailed
+code, see the left rail the server allows them, and sign out. The destinations
+behind the rail are still placeholders: conversations arrive in phase 2.
 
 ## What is in here
 
@@ -28,7 +29,7 @@ One folder holds both halves, as every other dApp does.
 | `server.js` | The Express server. Port 4015. |
 | `config/db.js` | Connection pool factory, one pool per database. |
 | `src/` | The React front end. |
-| `src/backend_routes/` | API route modules. Empty until step 5. |
+| `src/backend_routes/` | API route modules, and shared helpers under `utils/`. |
 | `server/auth/` | All coupling to dAdmin and dEpr. Nothing else may touch either. |
 | `sql/handover/` | Database changes for someone to run by hand. |
 | `docs/` | The build plan. Not committed while this repo is public. |
