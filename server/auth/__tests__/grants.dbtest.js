@@ -30,6 +30,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const mysql = require("mysql2/promise");
 
+// The SAME TLS decision the app's pools make. Not a second copy of it: if
+// this test connected in the clear while the app connected over TLS, it would
+// be proving the grants on a connection the app never uses, and MySQL 8's
+// password plugin behaves differently on the two.
+const { sslOptions } = require("../../../config/db");
+
 // The three answers MySQL gives when it refuses on privilege grounds. A
 // missing table also comes back as a table-access refusal for an account
 // without rights to it, which is MySQL declining to confirm it exists.
@@ -47,6 +53,15 @@ test.before(async () => {
         process.env.DB_HOST && process.env.DB_USER,
         "no database settings found. Copy .env.example to .env and fill in DB_HOST, DB_USER, DB_PASSWORD and DB_NAME first."
     );
+
+    // Running this as root would make every probe below "succeed", which is
+    // to say every wall would be absent and the file would report failure
+    // after failure for the wrong reason. Said plainly instead.
+    assert.notEqual(
+        String(process.env.DB_USER).trim().toLowerCase(),
+        "root",
+        "DB_USER is root. Root bypasses every grant, so this test cannot tell you anything. Put the dchat_app account in .env."
+    );
     // No `database` on purpose: every statement names its schema, so the test
     // sees the same walls a cross-database query would hit.
     conn = await mysql.createConnection({
@@ -54,6 +69,12 @@ test.before(async () => {
         user: process.env.DB_USER,
         password: process.env.DB_PASSWORD,
         multipleStatements: false,
+        // MySQL 8 will not send a password it has not cached over a channel
+        // it does not trust, which is why connecting as dchat_app used to
+        // fail with PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED where root did not: root
+        // had been cached and dchat_app never had. Encrypting the link is the
+        // answer, and it is the same answer the app uses.
+        ssl: sslOptions(),
     });
 });
 
@@ -86,13 +107,44 @@ async function mustBeAllowed(sql, what) {
 }
 
 // ── Baseline. If this fails, nothing below means anything ───────────────
-test("the eleven granted employee columns are readable", async () => {
+test("every granted employee column is readable, and no others are needed", async () => {
+    // The eleven from handover 005: who the person is, and whether they may
+    // use dChat at all.
     await mustBeAllowed(
         `SELECT emp_id, emp_first_name, emp_last_name, emp_mail_id, emp_profile_img,
                 emp_department, job_position, emp_access_level, active, deleted_time,
                 app_dChat
            FROM dadmin.employee LIMIT 1`,
-        "the granted employee columns"
+        "the eleven employee columns from handover 005"
+    );
+
+    // The eleven from handover 009: one bit per app, for the Apps launcher.
+    // If this one fails and the block above passed, 009 has not been run.
+    await mustBeAllowed(
+        `SELECT app_dAdmin, app_dAssist, app_dBug, app_dForm, app_dTime, app_dSlip,
+                app_dEpr, app_dSpr, app_dNews, app_dAttendance, app_dAI
+           FROM dadmin.employee LIMIT 1`,
+        "the eleven app columns from handover 009 (run 009 if this is refused)"
+    );
+
+    // Twenty-two in total and not one more. Asked of MySQL rather than of the
+    // code, so a grant somebody widened by hand shows up here.
+    const [rows] = await conn.query(
+        `SELECT COUNT(*) AS n
+           FROM information_schema.COLUMN_PRIVILEGES
+          WHERE GRANTEE = CONCAT("'", SUBSTRING_INDEX(CURRENT_USER(), '@', 1), "'@'",
+                                 SUBSTRING_INDEX(CURRENT_USER(), '@', -1), "'")
+            AND TABLE_SCHEMA = 'dadmin'
+            AND TABLE_NAME = 'employee'`
+    );
+    assert.equal(
+        Number(rows[0].n),
+        22,
+        `dChat is granted ${rows[0].n} employee columns and should be granted exactly 22: ` +
+        `11 from handover 005 and 11 from 009. If this says 11, run 009. If it says 0, ` +
+        `check SHOW GRANTS by hand, because that would mean the account cannot see its ` +
+        `own column grants rather than that it has none. If it says more than 22, ` +
+        `somebody has widened the grant outside the handover files.`
     );
 });
 

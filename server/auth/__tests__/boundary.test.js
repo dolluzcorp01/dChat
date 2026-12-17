@@ -196,6 +196,148 @@ test("every shared-table statement in dadmin.js is scoped to the dChat app key",
     }
 });
 
+// ── 3b. The code and the handover files must agree ────────────────
+// The allowlist in the code is only worth something if it says the same thing
+// as the grants actually applied to the database. This reads the column lists
+// out of handover 005 and 009 and compares them with the module's own list.
+// It is the test that would have caught the Apps tile problem the day the
+// grant was written, rather than a step later.
+test("the granted column list matches handover 005 and 009 exactly", () => {
+    const sqlDir = path.join(repoRoot, "sql", "handover");
+    const columnsIn = (fileName) => {
+        const text = fs.readFileSync(path.join(sqlDir, fileName), "utf8");
+        const code = text.replace(/^\s*--.*$/gm, " ");
+        const grant = code.match(
+            /GRANT\s+SELECT\s*\(([^)]*)\)\s*ON\s+`?dadmin`?\.`?employee`?/i
+        );
+        assert.ok(grant, `${fileName} has no column grant on dadmin.employee`);
+        return grant[1]
+            .split(",")
+            .map((c) => c.trim().replace(/`/g, ""))
+            .filter(Boolean);
+    };
+
+    const fromSql = [
+        ...columnsIn("005_dadmin_grants.sql"),
+        ...columnsIn("009_dadmin_app_columns_grant.sql"),
+    ].sort();
+
+    assert.deepEqual(
+        [...dadmin.GRANTED_COLUMNS].sort(),
+        fromSql,
+        "the code's column allowlist and the handover grants have drifted apart"
+    );
+});
+
+test("the launcher switch map covers every app column the grants name", () => {
+    const switches = Object.values(dadmin.APP_SWITCH).sort();
+    const appColumns = dadmin.GRANTED_COLUMNS.filter((c) => c.startsWith("app_")).sort();
+    assert.deepEqual(switches, appColumns, "an app column is granted but not mapped to an app, or the reverse");
+});
+
+test("the tiles are refused for an empty employee id, without a query", async () => {
+    for (const bad of ["", null, undefined, 0, {}]) {
+        assert.deepEqual(await dadmin.appTilesFor(bad), []);
+    }
+});
+
+// ── 3c. The connection itself ─────────────────────────────────
+// MySQL 8 will not send a password it has not cached over a channel it does
+// not trust. There are three ways to answer that, and two of them are bad:
+// fetching the server's public key from whatever answers on the port, or
+// moving the account back to the old, weaker password plugin. The third is to
+// encrypt the link. These tests make sure nobody quietly takes a shortcut.
+test("every pool is encrypted and no pool retrieves a public key", () => {
+    const factory = fs.readFileSync(path.join(repoRoot, "config", "db.js"), "utf8");
+    const code = codeOf(factory);
+
+    assert.match(code, /ssl:\s*sslOptions\(\)/, "the pool does not set ssl");
+    assert.equal(
+        /allowPublicKeyRetrieval/i.test(code),
+        false,
+        "allowPublicKeyRetrieval hands the password to whatever is listening on the port"
+    );
+    assert.equal(
+        /mysql_native_password/i.test(code),
+        false,
+        "mysql_native_password is the old, weaker plugin and is not the answer here"
+    );
+});
+
+test("local encrypts without checking the certificate, production verifies it", () => {
+    const dbPath = require.resolve("../../../config/db");
+    const wasEnv = process.env.NODE_ENV;
+    const wasCa = process.env.DB_SSL_CA;
+
+    const freshFactory = (nodeEnv, ca) => {
+        // The factory reads NODE_ENV once, when it is required, which is the
+        // right thing for it to do and means the two cases have to be checked
+        // on two fresh copies of it.
+        delete require.cache[dbPath];
+        process.env.NODE_ENV = nodeEnv;
+        if (ca === undefined) delete process.env.DB_SSL_CA;
+        else process.env.DB_SSL_CA = ca;
+        return require("../../../config/db");
+    };
+
+    try {
+        // Local: encrypted, not verified.
+        const local = freshFactory("", undefined).sslOptions();
+        assert.equal(local.rejectUnauthorized, false, "local must still encrypt, just not verify");
+        assert.equal(local.minVersion, "TLSv1.2");
+        assert.equal(local.ca, undefined);
+
+        // Production with no CA: refuses outright. The one thing that must
+        // never happen is production quietly accepting any certificate.
+        assert.throws(
+            () => freshFactory("production", undefined).sslOptions(),
+            /DB_SSL_CA is required in production/,
+            "production without a CA must refuse rather than downgrade"
+        );
+
+        // Production with a CA: verified.
+        const caFile = path.join(repoRoot, "package.json");   // any readable file will do here
+        const prod = freshFactory("production", caFile).sslOptions();
+        assert.equal(prod.rejectUnauthorized, true, "production must verify the certificate");
+        assert.equal(prod.minVersion, "TLSv1.2");
+        assert.ok(prod.ca, "production must load the CA file");
+    } finally {
+        delete require.cache[dbPath];
+        if (wasEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = wasEnv;
+        if (wasCa === undefined) delete process.env.DB_SSL_CA;
+        else process.env.DB_SSL_CA = wasCa;
+    }
+});
+
+test("server.js refuses to start as the MySQL root user", () => {
+    const { spawnSync } = require("node:child_process");
+    const run = spawnSync(
+        process.execPath,
+        [path.join(repoRoot, "server.js")],
+        {
+            cwd: repoRoot,
+            encoding: "utf8",
+            timeout: 15000,
+            env: {
+                ...process.env,
+                NODE_ENV: "",
+                DB_HOST: "127.0.0.1",
+                DB_USER: "ROOT",       // upper case on purpose: MySQL names are not case sensitive
+                DB_PASSWORD: "",
+                DB_NAME: "dchat",
+            },
+        }
+    );
+
+    assert.equal(run.status, 1, "server.js started as root and must not");
+    assert.match(
+        `${run.stdout}${run.stderr}`,
+        /cannot start as the MySQL root user/,
+        "it exited, but not for the right reason"
+    );
+});
+
 // ── 4. Role tiers ────────────────────────────────────────────────────────
 test("role tiers map exactly as dAdmin's own gate maps them", () => {
     assert.equal(dadmin.roleTier("Admin"), "admin");
@@ -294,6 +436,32 @@ test("a missing client id returns nothing instead of every row", async () => {
         assert.equal(await depr.getClient(bad), null);
         assert.equal(await depr.getStakeholder(bad), null);
     }
+});
+
+test("the committed environment template carries no values at all", () => {
+    // This repository is public. The template is the one env file that IS
+    // committed, so it is the one that could carry a secret into a public
+    // place. Every line must be a name and an empty value, and a sweep of the
+    // file by eye is exactly the check people stop doing.
+    const text = fs.readFileSync(path.join(repoRoot, ".env.example"), "utf8");
+    const filled = [];
+    for (const raw of text.split(/\r?\n/)) {
+        const line = raw.trim();
+        if (!line || line.startsWith("#")) continue;
+        const eq = line.indexOf("=");
+        assert.ok(eq > 0, `.env.example has a line that is neither a comment nor a setting: ${line}`);
+        if (line.slice(eq + 1).trim()) filled.push(line.slice(0, eq));
+    }
+    assert.deepEqual(filled, [], `.env.example has values for: ${filled.join(", ")}`);
+});
+
+test("the real .env is not tracked by git", () => {
+    const { spawnSync } = require("node:child_process");
+    const ls = spawnSync("git", ["ls-files", "--error-unmatch", ".env"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+    });
+    assert.notEqual(ls.status, 0, ".env is tracked by git and this repository is public");
 });
 
 // ── 6. The whole repository, not just these two files ───────────────────

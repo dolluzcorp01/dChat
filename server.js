@@ -68,11 +68,40 @@ process.on("unhandledRejection", (reason) => {
 // The list grows as steps land: JWT_SECRET and CLIENT_JWT_SECRET are checked
 // from step 5, the shared setup key from step 8.
 const REQUIRED_ENV = ["DB_HOST", "DB_USER", "DB_NAME"];
+
+// Production also needs the CA file the database certificate is checked
+// against. config/db.js throws without it rather than accepting any
+// certificate, and a start-up message is a far better place to find that out
+// than a failed connection on the first sign-in.
+if (isProd) REQUIRED_ENV.push("DB_SSL_CA");
+
 const missing = REQUIRED_ENV.filter((k) => !String(process.env[k] || "").trim());
 if (missing.length) {
     console.error(
         `❌ dChat cannot start. Missing from .env: ${missing.join(", ")}.\n` +
         `   Copy .env.example to .env and fill it in. See README.md.`
+    );
+    process.exit(1);
+}
+
+// ── Never as root ────────────────────────────────────────────────────────
+// The whole point of handover 005 and 006 is that MySQL itself refuses dChat
+// the pay, bank and identity columns, every write to dEpr, and every table
+// outside the granted set. Connecting as root removes all of it in one line,
+// and nothing would look wrong: the app would work perfectly, the tests would
+// pass, and the walls would simply not be there.
+//
+// It is an easy mistake to make, because root is what you use to RUN the
+// handover files, and the credentials are already to hand. So the app refuses
+// rather than trusting anybody to remember. Checked case insensitively, since
+// MySQL account names are not case sensitive on the usual collations.
+const dbUser = String(process.env.DB_USER || "").trim();
+if (dbUser.toLowerCase() === "root") {
+    console.error(
+        "❌ dChat cannot start as the MySQL root user.\n" +
+        "   Root bypasses every grant in sql/handover, so none of the limits\n" +
+        "   dChat relies on would be in force. Run handover 005 to create the\n" +
+        "   dchat_app account, then put that account in DB_USER and DB_PASSWORD."
     );
     process.exit(1);
 }

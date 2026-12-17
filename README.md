@@ -14,9 +14,10 @@ over anything older.
 
 ## Status
 
-Phase 1, step 1 of 10: the runtime. There are no features yet. The server
-starts, answers a health check and refuses anything else. Sign-in arrives in
-step 5.
+Phase 1, step 4 of 10. The runtime, the design tokens and app shell, the
+handover SQL, and the two coupling modules are in. There are no features yet:
+the server starts, answers a health check and refuses anything else. Sign-in
+arrives in step 5.
 
 ## What is in here
 
@@ -28,7 +29,7 @@ One folder holds both halves, as every other dApp does.
 | `config/db.js` | Connection pool factory, one pool per database. |
 | `src/` | The React front end. |
 | `src/backend_routes/` | API route modules. Empty until step 5. |
-| `server/auth/` | All coupling to dAdmin and dEpr. Empty until step 4. |
+| `server/auth/` | All coupling to dAdmin and dEpr. Nothing else may touch either. |
 | `sql/handover/` | Database changes for someone to run by hand. |
 | `docs/` | The build plan. Not committed while this repo is public. |
 
@@ -52,6 +53,28 @@ cp .env.example .env
 Then fill it in. Every value is empty on purpose. The two signing keys are
 explained in the file itself: one is shared with the rest of the suite and one
 must be generated fresh for dChat.
+
+Generate the two values that are dChat's own, one at a time, and paste each
+into `.env` yourself:
+
+```
+node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+```
+
+That is `CLIENT_JWT_SECRET` and `DCHAT_SETUP_KEY`. Run it twice and use a
+different value for each: they protect different things, and one leaking must
+not hand over the other.
+
+**DB_USER must not be root.** The server refuses to start as root, and says so.
+Root bypasses every grant in `sql/handover`, so the limits dChat relies on
+would not be in force and nothing would look wrong. Run handover 005 to create
+the `dchat_app` account and use that.
+
+**The database connection is always encrypted.** Locally that needs no setup:
+MySQL 8 enables TLS with a certificate it signs for itself at install time, and
+dChat uses it without checking it, because the connection does not leave the
+machine. In production `DB_SSL_CA` is required and the server refuses to start
+without it.
 
 The server refuses to start if the database settings are missing, and tells you
 which ones. That is deliberate: a missing value that only surfaces when
@@ -94,10 +117,12 @@ origin.
 curl http://localhost:4015/api/health
 ```
 
-You get back the app name, whether the database is reachable, and how long the
-process has been up. It answers 200 whenever the process is alive, even when
-the database is not, because those are two different questions and collapsing
-them hides which one failed.
+You get back the app name, whether each of the three databases is reachable
+(dChat's own, plus dAdmin and dEpr reported separately), and how long the
+process has been up. It answers 200 whenever the process is alive, even when a
+database is not, because those are two different questions and collapsing them
+hides which one failed. dChat can be perfectly alive and unable to sign anybody
+in, and that is worth seeing in one request.
 
 ## Scripts
 
@@ -105,7 +130,9 @@ them hides which one failed.
 |---|---|
 | `npm start` | React dev server on 3000 |
 | `npm run build` | Production bundle into `build/` |
-| `npm test` | Tests |
+| `npm test` | Front end tests |
+| `npm run test:server` | Boundary tests. No database, runs anywhere. |
+| `npm run test:grants` | Asks MySQL whether the grants really hold. Needs a local database with every handover file applied. Writes nothing. |
 | `node server.js` | API on 4015 |
 
 ## House rules worth knowing before you commit

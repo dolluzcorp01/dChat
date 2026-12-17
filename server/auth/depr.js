@@ -40,7 +40,8 @@
 
 const getDBConnection = require("../../config/db");
 
-const db = getDBConnection("depr");
+// Fetched per query, not on require. See the note in dadmin.js.
+const db = () => getDBConnection("depr");
 
 // ── The guard ────────────────────────────────────────────────────────────
 // Every statement in this file goes through here. A statement that is not a
@@ -74,7 +75,7 @@ async function readOnly(sql, params = []) {
         throw new Error("depr is read only: one statement per call");
     }
     return new Promise((resolve, reject) =>
-        db.query(bare, params, (e, r) => (e ? reject(e) : resolve(r)))
+        db().query(bare, params, (e, r) => (e ? reject(e) : resolve(r)))
     );
 }
 

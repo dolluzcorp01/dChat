@@ -30,7 +30,12 @@
 
 const getDBConnection = require("../../config/db");
 
-const db = getDBConnection("dadmin");
+// The pool is fetched per query rather than on require, so loading this file
+// never touches configuration. getDBConnection caches, so this is one object
+// lookup and not a second pool. It matters because server.js refuses to start
+// as the MySQL root user, and that check has to be able to run before
+// anything has opened a connection to argue about.
+const db = () => getDBConnection("dadmin");
 
 // Which login_app_config / login_otp / login_session_revoke rows govern dChat.
 // Every statement in this file that touches a shared table filters on it.
@@ -43,9 +48,11 @@ const APP_COLUMN = "app_dChat";
 const ACCESS_CATEGORY = "dChat";
 
 // ── The column allowlist ─────────────────────────────────────────────────
-// Exactly the eleven columns granted in sql/handover/005, in the same order.
+// Exactly the columns granted in sql/handover/005 and 009, in the same order.
 // Kept as data, and asserted against this file's own text by the unit test,
 // so the grant and the code cannot drift apart unnoticed.
+//
+// Eleven from 005: who the person is and whether they may use dChat.
 const EMPLOYEE_COLUMNS = Object.freeze([
     "emp_id",
     "emp_first_name",
@@ -60,10 +67,42 @@ const EMPLOYEE_COLUMNS = Object.freeze([
     APP_COLUMN,
 ]);
 
+// ── The launcher switches ────────────────────────────────────────────────
+// The other eleven, from handover 009: one bit per app, read for the Apps
+// item in the left rail and for nothing else.
+//
+// Keyed by the name app_visibility uses, which is not always the column name:
+// the app is called dForms and the column is app_dForm. dAdmin's own access
+// gate has the same pair, spelled the same way.
+//
+// "Inside D" is deliberately absent. It is the portal itself rather than an
+// app somebody is granted, so it has no switch and is always offered.
+const APP_SWITCH = Object.freeze({
+    "dAdmin": "app_dAdmin",
+    "dAssist": "app_dAssist",
+    "dBug": "app_dBug",
+    "dForms": "app_dForm",
+    "dTime": "app_dTime",
+    "dSlip": "app_dSlip",
+    "dEpr": "app_dEpr",
+    "dSpr": "app_dSpr",
+    "dNews": "app_dNews",
+    "dAttendance": "app_dAttendance",
+    "dAI": "app_dAI",
+    "dChat": APP_COLUMN,
+});
+
+// Every employee column dChat may read, which is the union of the two grants
+// and the list the boundary test checks this file against.
+const GRANTED_COLUMNS = Object.freeze([
+    ...EMPLOYEE_COLUMNS,
+    ...Object.values(APP_SWITCH).filter((c) => c !== APP_COLUMN),
+]);
+
 // Promise wrapper over the callback pool, the same shape dSlip uses.
 const q = (sql, params = []) =>
     new Promise((resolve, reject) =>
-        db.query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
+        db().query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
     );
 
 // ── Role tiers ───────────────────────────────────────────────────────────
@@ -211,28 +250,59 @@ async function allowedPages(tier) {
 }
 
 // ── The launcher tiles ───────────────────────────────────────────────────
-// What the Apps item in the left rail shows. This is the per-app visibility
-// dAdmin's Inside D > App Visibility page writes: "visitors", "employees" or
-// "hidden", plus a maintenance flag that nginx enforces.
+// What the Apps item in the left rail offers. Two facts decide it, and both
+// have to say yes:
 //
-// KNOWN LIMIT, stated rather than hidden: the grant gives dChat app_dChat and
-// no other app_* column, so dChat cannot tell whether a given employee has
-// dSlip or dForms switched on. The tiles it shows are therefore "apps that are
-// not hidden", not "apps this person can open". Each app does its own gating
-// when the tile is opened, so nothing leaks, but a tile can lead to a sign-in
-// wall. Widening the grant would fix it and has not been asked for.
-async function appTiles() {
-    const rows = await q(
+//   1. app_visibility, which dAdmin's Inside D > App Visibility page writes.
+//      A hidden app is offered to nobody.
+//   2. The employee's own app_* switch, granted by handover 009. An app
+//      somebody has not been given is not offered to them.
+//
+// Before 009 only the first was readable, so the tiles could say "this app
+// exists" but not "you can open it", and a person could click through to a
+// sign-in wall. Nothing leaked, because every app gates itself, but it was a
+// poor thing to show on purpose.
+//
+// dChat is left out of its own launcher: you are already in it.
+//
+// The maintenance flag is reported rather than used to hide a tile. An app in
+// maintenance is still the person's app, and "down for maintenance" on the
+// tile is a more useful answer than the tile quietly disappearing.
+async function appTilesFor(emp_id) {
+    if (typeof emp_id !== "string" || !emp_id) return [];
+
+    // The column list is built from the frozen map above and never from a
+    // request. Every value in this file is still a parameter.
+    const columns = Object.values(APP_SWITCH).join(", ");
+
+    const [mine] = await q(
+        `SELECT ${columns}
+           FROM employee
+          WHERE emp_id = ? AND deleted_time IS NULL AND active = 1
+          LIMIT 1`,
+        [emp_id]
+    );
+    if (!mine) return [];
+
+    const visible = await q(
         `SELECT app_name, mode, maintenance
            FROM app_visibility
           WHERE mode <> 'hidden'
           ORDER BY app_name`
     );
-    return rows.map((r) => ({
-        app: r.app_name,
-        mode: r.mode,
-        maintenance: Number(r.maintenance) === 1,
-    }));
+
+    return visible
+        .filter((row) => {
+            if (row.app_name === ACCESS_CATEGORY) return false;   // not its own tile
+            const column = APP_SWITCH[row.app_name];
+            if (!column) return true;                             // the portal itself
+            return Number(mine[column]) === 1;
+        })
+        .map((row) => ({
+            app: row.app_name,
+            mode: row.mode,
+            maintenance: Number(row.maintenance) === 1,
+        }));
 }
 
 // ── Sign-in policy ───────────────────────────────────────────────────────
@@ -378,13 +448,15 @@ module.exports = {
     APP_COLUMN,
     ACCESS_CATEGORY,
     EMPLOYEE_COLUMNS,
+    APP_SWITCH,
+    GRANTED_COLUMNS,
     ROLE_TIER,
     roleTier,
     liveEmployee,
     employeeByEmail,
     listLiveEmployees,
     allowedPages,
-    appTiles,
+    appTilesFor,
     loginConfig,
     revokedAtSeconds,
     hasValidTrust,
