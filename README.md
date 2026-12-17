@@ -1,70 +1,121 @@
-# Getting Started with Create React App
+# dChat
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+Private, invite-only chat for Dolluz Corp. Clients talk with the Dolluz
+employees mapped to their team, and with Dolluz leadership. The point of it is
+to resolve escalations fast.
 
-## Available Scripts
+Web app at dchat.dolluzcorp.com. Mobile comes later, not in this build.
 
-In the project directory, you can run:
+Setup lives in dAdmin, under Management Apps, the same way dSlip's and
+dAttendance's does. The chat app itself is this repository.
 
-### `npm start`
+Read `CLAUDE.md` before changing anything. It is the standing brief and it wins
+over anything older.
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+## Status
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+Phase 1, step 1 of 10: the runtime. There are no features yet. The server
+starts, answers a health check and refuses anything else. Sign-in arrives in
+step 5.
 
-### `npm test`
+## What is in here
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+One folder holds both halves, as every other dApp does.
 
-### `npm run build`
+| Path | What it is |
+|---|---|
+| `server.js` | The Express server. Port 4015. |
+| `config/db.js` | Connection pool factory, one pool per database. |
+| `src/` | The React front end. |
+| `src/backend_routes/` | API route modules. Empty until step 5. |
+| `server/auth/` | All coupling to dAdmin and dEpr. Empty until step 4. |
+| `sql/handover/` | Database changes for someone to run by hand. |
+| `docs/` | The build plan. Not committed while this repo is public. |
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+## Running it locally
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+You need Node 18 or newer and a local MySQL. Node 22 is what this was built
+against.
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+**1. Install.**
 
-### `npm run eject`
+```
+npm install
+```
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+**2. Make your .env.**
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+```
+cp .env.example .env
+```
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
+Then fill it in. Every value is empty on purpose. The two signing keys are
+explained in the file itself: one is shared with the rest of the suite and one
+must be generated fresh for dChat.
 
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
+The server refuses to start if the database settings are missing, and tells you
+which ones. That is deliberate: a missing value that only surfaces when
+somebody tries to sign in is a value that looks present for as long as nobody
+looks.
 
-## Learn More
+**3. Set up the databases.**
 
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
+Not needed for step 1, and the health check will simply report the database as
+unreachable until you do it. From step 4 onward it is required.
 
-To learn React, check out the [React documentation](https://reactjs.org/).
+The files in `sql/handover/` change `dadmin` and `depr`. **Run them against
+local copies only, never against production.** The order and the exact commands
+are in the build plan, and each file says at the top whether it is safe to run
+twice.
 
-### Code Splitting
+**4. Start the backend.**
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
+Press F5 in VS Code and pick "Run Backend", or:
 
-### Analyzing the Bundle Size
+```
+node server.js
+```
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
+It listens on 4015 and prints the health URL.
 
-### Making a Progressive Web App
+**5. Start the front end.**
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
+```
+npm start
+```
 
-### Advanced Configuration
+React runs on 3000 and talks to the backend on 4015. In development the two are
+separate; in production the backend serves the built bundle from the same
+origin.
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
+## Checking it works
 
-### Deployment
+```
+curl http://localhost:4015/api/health
+```
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
+You get back the app name, whether the database is reachable, and how long the
+process has been up. It answers 200 whenever the process is alive, even when
+the database is not, because those are two different questions and collapsing
+them hides which one failed.
 
-### `npm run build` fails to minify
+## Scripts
 
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+| Command | What it does |
+|---|---|
+| `npm start` | React dev server on 3000 |
+| `npm run build` | Production bundle into `build/` |
+| `npm test` | Tests |
+| `node server.js` | API on 4015 |
+
+## House rules worth knowing before you commit
+
+- **This repository is public.** Never commit `.env`, keys, real email
+  addresses, real names or real client data. Only `.env.example`, with empty
+  values.
+- **No em dashes or en dashes anywhere.** Plain hyphens, in UI text, comments,
+  emails, docs and commit messages.
+- Work on `feature/dchat`. Small commits. No push and no deploy until asked.
+- Parameterized SQL only, everywhere, with no exceptions.
+- Logs never carry message text, file contents, one-time codes, tokens or
+  passwords.

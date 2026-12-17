@@ -1,0 +1,282 @@
+// dChat - API and, later, the Socket.IO gateway, on one Express server.
+//
+// Phase 1 step 1: the runtime only. There are no feature routes yet; sign-in
+// arrives in step 5. What is here is the shape every later step plugs into -
+// the crash guards, CORS, the security headers, the rate limits, the body
+// parsers, the health check and the error handler.
+//
+// Built from dSlip's server.js, which is the house pattern. Three deliberate
+// additions over it, all required by CLAUDE.md: Helmet with a strict content
+// policy, rate limiting, and a health endpoint.
+//
+// Port 4015. Hardcoded, like every other dApp: .env carries the domain, not
+// the local port. Checked free against all eleven siblings - 4000 dForms,
+// 4001 dAssist, 4002 dAdmin, 4003 dTime, 4004 dBug, 4005 Inside D, 4006 dEpr,
+// 4007 dSlip, 4009 dAssure, 4010 dAttendance.
+
+// dotenv prints a line on every config() call, and once there are forty route
+// and utility modules each calling it, a four line start-up becomes fifty.
+// dotenv reads this variable itself and stays silent when it is set. It must
+// be set before the first require, because that is what triggers the first
+// config() call. Left overridable, so DOTENV_CONFIG_QUIET=false brings the
+// lines back when a missing variable needs chasing. Same approach as dAdmin.
+process.env.DOTENV_CONFIG_QUIET = process.env.DOTENV_CONFIG_QUIET ?? "true";
+
+require("dotenv").config();
+
+const express = require("express");
+const cors = require("cors");
+const cookieParser = require("cookie-parser");
+const helmet = require("helmet");
+const path = require("path");
+
+const getDBConnection = require("./config/db");
+
+const app = express();
+const port = 4015;
+
+const isProd = process.env.NODE_ENV === "production";
+
+// ── Last line of defence ─────────────────────────────────────────────────
+// One bad request must never take the app offline for everyone. Anything that
+// escapes a route - a throw inside a database callback, a rejected promise
+// nobody awaited - lands here, is logged loudly, and the server keeps serving.
+// These are a safety net, not a fix: every entry in the log is a bug to chase.
+//
+// Logs never carry message text, file contents, codes, tokens or passwords.
+// That rule starts here, because a stack trace is the easiest place to leak
+// one by accident.
+process.on("uncaughtException", (err) => {
+    console.error("🔥 uncaughtException (server kept running):", err && err.stack ? err.stack : err);
+});
+process.on("unhandledRejection", (reason) => {
+    console.error("🔥 unhandledRejection (server kept running):", reason && reason.stack ? reason.stack : reason);
+});
+
+// ── Required configuration ───────────────────────────────────────────────
+// Fail at start-up, not at the first request. A missing secret that only
+// surfaces when somebody tries to sign in is a secret that looks present for
+// as long as nobody looks. dAdmin refuses to start without its signing key
+// for the same reason.
+//
+// The list grows as steps land: JWT_SECRET and CLIENT_JWT_SECRET are checked
+// from step 5, the shared setup key from step 8.
+const REQUIRED_ENV = ["DB_HOST", "DB_USER", "DB_NAME"];
+const missing = REQUIRED_ENV.filter((k) => !String(process.env[k] || "").trim());
+if (missing.length) {
+    console.error(
+        `❌ dChat cannot start. Missing from .env: ${missing.join(", ")}.\n` +
+        `   Copy .env.example to .env and fill it in. See README.md.`
+    );
+    process.exit(1);
+}
+
+// ── Security headers ─────────────────────────────────────────────────────
+// Helmet's defaults, with the content policy set explicitly rather than left
+// to the default, because this server does two different jobs: in development
+// it is an API only (React runs separately on 3000), and in production it
+// also serves the built React bundle from the same origin.
+//
+// The policy below is for the production case. It allows the bundle and its
+// styles from this origin, images and media from this origin and from blob
+// URLs (voice note playback and pasted screenshots both need blob), and
+// connections to this origin only, including the websocket. Nothing may frame
+// this app, and this app frames nothing.
+app.use(helmet({
+    contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+            "default-src": ["'self'"],
+            // CRA inlines a small runtime script into index.html. Hashing it
+            // per build is the better answer and is a step 2 job, once there
+            // is a build to hash.
+            "script-src": ["'self'", "'unsafe-inline'"],
+            "style-src": ["'self'", "'unsafe-inline'"],
+            "img-src": ["'self'", "data:", "blob:"],
+            "media-src": ["'self'", "blob:"],
+            "font-src": ["'self'", "data:"],
+            "connect-src": ["'self'", "ws:", "wss:"],
+            "frame-ancestors": ["'none'"],
+            "frame-src": ["'none'"],
+            "object-src": ["'none'"],
+            "base-uri": ["'self'"],
+            "form-action": ["'self'"],
+            // Helmet turns this on by default. In production that is what we
+            // want. Locally the app is served over plain http, and leaving it
+            // on makes the browser rewrite every local request to https, so
+            // the dev server and the API both become unreachable with an
+            // error that does not mention the content policy at all. Setting
+            // it to null removes the default rather than overriding it.
+            "upgrade-insecure-requests": isProd ? [] : null,
+        },
+    },
+    // Files are served from signed URLs that may point at object storage
+    // later, so the default same-origin resource policy would block them.
+    crossOriginResourcePolicy: { policy: "same-site" },
+    // Set by the reverse proxy in production; harmless to assert here too.
+    hsts: isProd,
+}));
+
+// ── CORS ─────────────────────────────────────────────────────────────────
+// Two production origins. dChat's own front end, and dAdmin, because the
+// dChat setup pages live inside dAdmin and their calls are proxied by
+// dAdmin's backend. The browser-facing half of that still needs the header.
+//
+// In development any localhost port is allowed, so the React dev server on
+// 3000 and a second dApp on another port are not blocked. A browser cannot
+// forge a localhost Origin from a real site, and this is gated on !isProd, so
+// production stays locked to the list.
+const allowedOrigins = [
+    "https://dchat.dolluzcorp.com",
+    "https://dadmin.dolluzcorp.com",
+];
+
+const isLocalhostOrigin = (origin) =>
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+
+app.use(cors({
+    origin: (origin, callback) => {
+        if (!origin) return callback(null, true);   // same-origin, server to server, health checks
+
+        const normalizedOrigin = origin.replace(/\/$/, "");
+
+        if (allowedOrigins.includes(normalizedOrigin)) return callback(null, true);
+        if (!isProd && isLocalhostOrigin(normalizedOrigin)) return callback(null, true);
+
+        console.error("❌ Blocked by CORS:", origin);
+        return callback(new Error("Not allowed by CORS"));
+    },
+    credentials: true,
+    exposedHeaders: ["Content-Disposition"],   // so blob downloads can read the filename
+}));
+
+// ── Body parsing and cookies ─────────────────────────────────────────────
+// Deliberately smaller than dSlip's 100mb. The largest thing dChat accepts is
+// a 25 MB file or a 10 MB voice note, and those arrive as multipart on their
+// own route with their own limit, not as JSON. A JSON body has no reason to
+// be large, and a generous limit here is free memory for anyone who asks.
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
+app.use(cookieParser());
+
+// Behind Nginx in production, so the client address used by the rate limiters
+// below is the real one rather than the proxy's. One hop, named explicitly:
+// `true` would trust whatever the header says, which lets a caller claim any
+// address they like and walk straight past a per-address limit.
+app.set("trust proxy", isProd ? 1 : false);
+
+// ── Rate limiting ────────────────────────────────────────────────────────
+// A broad ceiling for everything, so no single caller can flood the server.
+// The strict limits CLAUDE.md asks for - sign-in, codes, sending and uploads -
+// are tighter and belong on those routes, which arrive in later steps. This
+// one is the floor, not the whole answer.
+// Named export. The default export is deprecated in version 8 and goes away
+// in the next major.
+const { rateLimit } = require("express-rate-limit");
+
+const generalLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 300,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    // The health check is what tells us the process is alive. Rate limiting it
+    // means a busy minute reads as an outage.
+    skip: (req) => req.path === "/api/health",
+    message: { message: "Too many requests. Please slow down." },
+});
+app.use(generalLimiter);
+
+// ── Health ───────────────────────────────────────────────────────────────
+// Answers 200 whenever the process is alive, and says separately whether the
+// database can be reached. Those are two different questions and collapsing
+// them hides which one failed.
+//
+// Nothing here is a secret: no version, no host, no connection string. A
+// health endpoint is reachable by anyone who can reach the port.
+app.get("/api/health", (req, res) => {
+    const started = Date.now();
+    let answered = false;
+
+    const answer = (database) => {
+        if (answered) return;
+        answered = true;
+        res.json({
+            status: "ok",
+            app: "dChat",
+            database,
+            uptimeSeconds: Math.round(process.uptime()),
+            checkedInMs: Date.now() - started,
+        });
+    };
+
+    // Two seconds is long enough for a healthy database and short enough that
+    // a hung one does not hold the check open.
+    const timer = setTimeout(() => answer("timeout"), 2000);
+
+    try {
+        getDBConnection(process.env.DB_NAME).query("SELECT 1", (err) => {
+            clearTimeout(timer);
+            if (err) {
+                // The reason goes to the log, never to the caller.
+                console.error("❌ health: database unreachable:", err.message);
+                return answer("unreachable");
+            }
+            answer("ok");
+        });
+    } catch (err) {
+        clearTimeout(timer);
+        console.error("❌ health: database check threw:", err.message);
+        answer("unreachable");
+    }
+});
+
+// ── Routes ───────────────────────────────────────────────────────────────
+// None yet. Step 5 mounts sign-in, step 8 mounts the setup API. Everything
+// goes under /api/v1 except the health check above, which has no version
+// because it is about the process rather than the contract.
+
+// ── Serving the built front end ──────────────────────────────────────────
+// Production only. In development the React dev server serves itself on 3000
+// and talks to this origin for the API, so mounting the build here would
+// serve a stale bundle and cause an afternoon of confusion.
+if (isProd) {
+    const buildDir = path.join(__dirname, "build");
+    app.use(express.static(buildDir));
+    // Anything that is not an API path is a front-end route, so hand back the
+    // shell and let the browser router decide. An unknown /api path must still
+    // 404 rather than quietly returning HTML to something expecting JSON.
+    app.get(/^(?!\/api\/).*/, (req, res) => {
+        res.sendFile(path.join(buildDir, "index.html"));
+    });
+}
+
+// Unknown API path. Explicit, so a typo in a route gets a clear answer rather
+// than the front-end shell or an empty 404 body.
+app.use("/api", (req, res) => {
+    res.status(404).json({ message: "Not found" });
+});
+
+// ── Error handler ────────────────────────────────────────────────────────
+// Anything a route throws or passes to next(err) ends here: malformed JSON, an
+// oversized body, a blocked origin, an unexpected failure. The caller gets a
+// short plain answer; the detail stays in the server log.
+// eslint-disable-next-line no-unused-vars
+app.use((err, req, res, next) => {
+    if (res.headersSent) return;
+    if (err && err.message === "Not allowed by CORS") {
+        return res.status(403).json({ message: "Not allowed" });
+    }
+    if (err && (err.type === "entity.parse.failed" || err instanceof SyntaxError)) {
+        return res.status(400).json({ message: "Malformed request" });
+    }
+    if (err && err.type === "entity.too.large") {
+        return res.status(413).json({ message: "Request too large" });
+    }
+    console.error(`❌ Unhandled error on ${req.method} ${req.originalUrl}:`, err && err.stack ? err.stack : err);
+    res.status(500).json({ message: "Something went wrong. Please try again." });
+});
+
+app.listen(port, () => {
+    console.log(`🚀 dChat server running at http://localhost:${port}`);
+    console.log(`   Health: http://localhost:${port}/api/health`);
+});

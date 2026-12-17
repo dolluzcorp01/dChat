@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# dChat — .gitignore
+# dChat - .gitignore
 # Same house style as the other dApps (dAdmin, dSlip, dBug ...):
 # one folder holds both the React front end and the Express server.
 # Keep source in git. Keep dependencies, builds, secrets and user-uploaded
@@ -54,7 +54,11 @@ pids/
 .pm2/
 
 # --- editor & tooling ------------------------------------------------------
-.vscode/
+# Editor settings are personal, with one exception: CLAUDE.md requires the
+# "Run Backend" launch entry to be in the repo, so everyone starts the server
+# the same way (F5). Ignore the folder, then let that one file back in.
+.vscode/*
+!.vscode/launch.json
 .idea/
 *.swp
 *.swo
