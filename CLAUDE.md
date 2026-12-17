@@ -1,0 +1,51 @@
+# dChat - standing rules for Claude Code
+
+Read this file at the start of every session. These rules win over anything older in the chat.
+
+## What dChat is
+- Private, invite-only chat for Dolluz Corp: clients talk with the Dolluz employees mapped to their team, and with Dolluz leadership. Main purpose: resolve escalations fast.
+- Web app at dchat.dolluzcorp.com. Mobile apps come later (not in this build).
+- Design references (frozen): "dChat F1" (chat app, everyone), "dChat F2" (admin features inside dChat), "dChat in dAdmin" (setup pages inside dAdmin).
+- Build spec: dChat_Build_Prompt_for_Pavithran.txt (v6) plus dChat_Addendum_06_Fixes.txt. Where they differ, Addendum 06 wins.
+
+## House pattern (copy dSlip exactly)
+- Create React App (react-scripts 5.0.1), React 19, Express 5, mysql2. Same as dSlip.
+- One folder holds front end and back end: root `server.js`, `config/db.js` (pool factory, copy dSlip's, timezone "+05:30", dateStrings ["DATE"]), routes in `src/backend_routes/*_server.js`, shared helpers in `src/backend_routes/utils/`.
+- `.vscode/launch.json` "Run Backend" (F5) starts server.js. `npm start` runs the React app on 3000.
+- Backend port: **4015**. Own database: **dchat**. Reads `dadmin` (employees, login tables) and `depr` (client companies and stakeholders) read-only, except the new rows/columns listed below.
+- Add Socket.IO on the same Express server. Run as ONE pm2 process (fork mode, not cluster).
+- CORS, error handler and crash guards: copy dSlip's server.js pattern; production origin https://dchat.dolluzcorp.com.
+
+## Never break other apps
+- Never change existing dAdmin, dSlip, dEpr, Inside D or dNews behaviour. dAdmin work happens on its own branch and only ADDS the dChat menu group, its pages, routes and the Access Center entry. List every dAdmin file you touch.
+- Database changes to `dadmin` or `depr`: new columns/rows only, never touching old data. Write them as SQL files in `sql/handover/` for Shoban to run by hand. Never run them yourself.
+- Never write to the dEpr database. Read only.
+
+## Login and access (copy dSlip's Login_server.js pattern)
+- APP_KEY = "dChat". New column `dadmin.employee.app_dChat` gates access (like app_dSlip). Every request and every socket event checks it.
+- Accept `dChat_token` or the shared `dolluzcorp_token` cookie, verified with the shared JWT_SECRET. Reuse `login_app_config`, `login_otp` (bcrypt-hashed, attempt limit) and `login_session_revoke` from dadmin, keyed by app_key.
+- Unlike dSlip, dChat tokens MUST carry an expiry: 7 days on web, 30 days on mobile.
+- Revoke, deactivate or Block must cut access within 1 minute, including open sockets (re-check every 60 s and on every event).
+- Client users: their own secret (CLIENT_JWT_SECRET), never the shared one. Email + OTP first; after the first OTP they set a password.
+- All coupling to dAdmin lives in `server/auth/dadmin.js`. All coupling to dEpr lives in `server/auth/depr.js`.
+
+## Privacy, security, HIPAA
+- Build HIPAA-ready. Only demo data until Shoban confirms the DigitalOcean BAA is signed.
+- Emails (SendGrid, dNews) NEVER contain message text, file names or patient details. Only "You have a new message, open dChat".
+- Logs never contain message text, file contents, OTPs, tokens or passwords.
+- Every query and socket event is scoped to the user's teams on the server. A client must never read, search, download, call or receive events from another team. Write tests that prove it.
+- Files and voice notes: private storage, short-lived signed URLs after a permission check. Type allowlist + magic-byte check + EXIF strip. Virus scan sits behind a setting that stays OFF until the server RAM upgrade.
+- Parameterized SQL only. Helmet, strict CSP, rate limits on login, OTP, send and upload.
+- This repo is PUBLIC for now: never commit .env, keys, real emails, real names or real client data. Commit only .env.example with empty values.
+
+## Text and style
+- Never use em dash or en dash anywhere: UI text, code comments, emails, docs, commit messages, README. Use a plain hyphen "-".
+- Brand: orange #E8520A (large/decorative), #C4430A (text on white), navy #0D1B2A, warm paper #FBFAF7. Fonts as in the F1 screens.
+- Left rail shows icon + label on every page (Chats, Escalations, Files, People, Mailbox, Apps, Command centre).
+- Think like a basic user: anything a user can create, they can edit, remove or cancel. Disabled buttons say what is missing. Every clickable thing has a pointer cursor and hover.
+
+## Working rules
+- Plan first, code second. Send the plan and wait for "OK" before coding.
+- Small commits on branch feature/dchat. No push to production, no deploy, until Shoban says so.
+- After any change, report in this format: "I changed X on page Y (User side or Admin side). Log in as Z. Test it like this: 1, 2, 3."
+- Never claim something works because tests pass. Open the screen and check the real behaviour.

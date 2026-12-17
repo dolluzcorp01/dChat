@@ -105,3 +105,9 @@ temp/
 *.bak
 *.orig
 *.rej
+
+# --- internal planning docs -------------------------------------------------
+# The build plan describes internal architecture, the dAdmin and dEpr coupling,
+# and gaps in sibling apps. This repository is public, so the plan stays local
+# until that changes. Remove this rule once the repo is private.
+docs/PLAN.md
