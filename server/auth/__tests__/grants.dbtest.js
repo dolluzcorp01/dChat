@@ -1,0 +1,313 @@
+// ============================================================================
+//  Asks MySQL itself whether the grants in sql/handover/005 and 006 actually
+//  hold. This is the half of step 4 that cannot be proved by reading code.
+//
+//  Run:  npm run test:grants
+//
+//  NOT part of npm run test:server, deliberately. The boundary tests touch no
+//  database and can run anywhere, any time, in CI. This file needs a real
+//  local MySQL with handover 001 to 008 applied and a .env pointing at the
+//  dchat_app user, so it is a separate command somebody chooses to run.
+//
+//  IT WRITES NOTHING. Every write probe is shaped so that it changes nothing
+//  even in the case the test is looking for, which is the grant being too
+//  wide. The UPDATE and DELETE probes carry WHERE 1 = 0, and the INSERT probe
+//  selects zero rows. If a grant turns out to be wider than intended, the
+//  test fails and the database is still untouched. That matters most for
+//  depr, which dChat must never write to, and these probes must stay that
+//  shape if anybody edits this file.
+//
+//  WHY THIS EXISTS AT ALL. Code that avoids a column proves only that today's
+//  code avoids it. A grant that refuses the column proves that tomorrow's
+//  code, and an injection that got past a parameterized query, are refused
+//  too. The whole point of handover 005 is that the wall is in the database.
+//  An untested wall is a wall nobody has pushed.
+// ============================================================================
+
+require("dotenv").config();
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const mysql = require("mysql2/promise");
+
+// The three answers MySQL gives when it refuses on privilege grounds. A
+// missing table also comes back as a table-access refusal for an account
+// without rights to it, which is MySQL declining to confirm it exists.
+const DENIED = new Set([
+    "ER_COLUMNACCESS_DENIED_ERROR",   // 1143
+    "ER_TABLEACCESS_DENIED_ERROR",    // 1142
+    "ER_DBACCESS_DENIED_ERROR",       // 1044
+    "ER_SPECIFIC_ACCESS_DENIED_ERROR",
+]);
+
+let conn;
+
+test.before(async () => {
+    assert.ok(
+        process.env.DB_HOST && process.env.DB_USER,
+        "no database settings found. Copy .env.example to .env and fill in DB_HOST, DB_USER, DB_PASSWORD and DB_NAME first."
+    );
+    // No `database` on purpose: every statement names its schema, so the test
+    // sees the same walls a cross-database query would hit.
+    conn = await mysql.createConnection({
+        host: process.env.DB_HOST,
+        user: process.env.DB_USER,
+        password: process.env.DB_PASSWORD,
+        multipleStatements: false,
+    });
+});
+
+test.after(async () => {
+    if (conn) await conn.end();
+});
+
+// Runs a statement and returns either { ok: true } or { ok: false, code }.
+async function attempt(sql) {
+    try {
+        await conn.query(sql);
+        return { ok: true };
+    } catch (e) {
+        return { ok: false, code: e.code, message: e.message };
+    }
+}
+
+async function mustBeRefused(sql, what) {
+    const r = await attempt(sql);
+    assert.equal(r.ok, false, `MySQL ALLOWED this and should not have: ${what}`);
+    assert.ok(
+        DENIED.has(r.code),
+        `${what} failed, but not on privileges. MySQL said ${r.code}: ${r.message}`
+    );
+}
+
+async function mustBeAllowed(sql, what) {
+    const r = await attempt(sql);
+    assert.ok(r.ok, `${what} was refused and should not have been. MySQL said ${r.code}: ${r.message}`);
+}
+
+// ── Baseline. If this fails, nothing below means anything ───────────────
+test("the eleven granted employee columns are readable", async () => {
+    await mustBeAllowed(
+        `SELECT emp_id, emp_first_name, emp_last_name, emp_mail_id, emp_profile_img,
+                emp_department, job_position, emp_access_level, active, deleted_time,
+                app_dChat
+           FROM dadmin.employee LIMIT 1`,
+        "the granted employee columns"
+    );
+});
+
+test("the dChat access column exists, so handover 001 ran", async () => {
+    await mustBeAllowed("SELECT app_dChat FROM dadmin.employee LIMIT 1", "employee.app_dChat");
+});
+
+// ── The wall around dadmin.employee ─────────────────────────────────────
+test("MySQL refuses every sensitive employee column", async () => {
+    const forbidden = [
+        "account_pass",
+        "account_pass_text",
+        "bank_name",
+        "bank_account_number",
+        "ifsc_code",
+        "aadhar_number",
+        "pan_number",
+        "passport_number",
+        "ctc",
+        "dob",
+        "personal_email",
+        "emp_mobile_no",
+        "curr_addr_line1",
+        "perm_addr_line1",
+        "internal_notes",
+        "reporting_manager",
+        "ec1_phone",
+    ];
+    for (const col of forbidden) {
+        await mustBeRefused(
+            `SELECT \`${col}\` FROM dadmin.employee LIMIT 1`,
+            `reading employee.${col}`
+        );
+    }
+});
+
+test("MySQL refuses a whole employee row", async () => {
+    await mustBeRefused("SELECT * FROM dadmin.employee LIMIT 1", "SELECT * on employee");
+});
+
+test("MySQL refuses a sensitive column hidden in a WHERE clause", async () => {
+    // A column does not have to be in the select list to leak. Asking
+    // "which employee has this PAN number" would answer the question one bit
+    // at a time, so the grant has to cover the filter as well.
+    await mustBeRefused(
+        "SELECT emp_id FROM dadmin.employee WHERE pan_number = 'X' LIMIT 1",
+        "filtering employees by pan_number"
+    );
+    await mustBeRefused(
+        "SELECT emp_id FROM dadmin.employee ORDER BY ctc DESC LIMIT 1",
+        "ordering employees by ctc"
+    );
+});
+
+test("MySQL refuses every write to the employee table", async () => {
+    await mustBeRefused(
+        "UPDATE dadmin.employee SET active = active WHERE 1 = 0",
+        "updating the employee table"
+    );
+    await mustBeRefused(
+        "DELETE FROM dadmin.employee WHERE 1 = 0",
+        "deleting from the employee table"
+    );
+    await mustBeRefused(
+        "INSERT INTO dadmin.employee (emp_id) SELECT emp_id FROM dadmin.employee WHERE 1 = 0",
+        "inserting into the employee table"
+    );
+});
+
+// ── The rest of dadmin ──────────────────────────────────────────────────
+test("the five read-only dadmin tables are readable", async () => {
+    for (const t of ["access_levels", "app_visibility", "login_app_config", "login_session_revoke"]) {
+        await mustBeAllowed(`SELECT 1 FROM dadmin.${t} LIMIT 1`, `reading dadmin.${t}`);
+    }
+});
+
+test("the read-only dadmin tables cannot be written", async () => {
+    await mustBeRefused("UPDATE dadmin.access_levels SET category = category WHERE 1 = 0", "writing access_levels");
+    await mustBeRefused("UPDATE dadmin.app_visibility SET mode = mode WHERE 1 = 0", "writing app_visibility");
+    await mustBeRefused("UPDATE dadmin.login_app_config SET trust_days = trust_days WHERE 1 = 0", "writing login_app_config");
+    await mustBeRefused("UPDATE dadmin.login_session_revoke SET revoked_by = revoked_by WHERE 1 = 0", "writing login_session_revoke");
+});
+
+test("the two shared sign-in tables are readable and writable", async () => {
+    for (const t of ["login_otp", "login_2fa_trust"]) {
+        await mustBeAllowed(`SELECT 1 FROM dadmin.${t} LIMIT 1`, `reading dadmin.${t}`);
+        await mustBeAllowed(`DELETE FROM dadmin.${t} WHERE 1 = 0`, `writing dadmin.${t}`);
+    }
+});
+
+test("every other dadmin table is unreachable", async () => {
+    // password_reset_otp holds live reset codes. employee_status_history is a
+    // record of who was suspended and when. login_banner and otpstorage are
+    // dAdmin's own. None of them is dChat's business.
+    for (const t of ["password_reset_otp", "employee_status_history", "login_banner", "otpstorage",
+                     "career_level_config", "department_config", "employee_department_order"]) {
+        await mustBeRefused(`SELECT 1 FROM dadmin.${t} LIMIT 1`, `reading dadmin.${t}`);
+    }
+});
+
+// ── depr: read only, and only four tables ───────────────────────────────
+test("the four granted depr tables are readable", async () => {
+    for (const t of ["clients", "client_domains", "stakeholders", "client_contacts"]) {
+        await mustBeAllowed(`SELECT 1 FROM depr.${t} LIMIT 1`, `reading depr.${t}`);
+    }
+});
+
+test("MySQL refuses every write to depr", async () => {
+    // These change nothing even if the grant is wrong. See the note at the top.
+    await mustBeRefused("UPDATE depr.clients SET name = name WHERE 1 = 0", "updating depr.clients");
+    await mustBeRefused("DELETE FROM depr.clients WHERE 1 = 0", "deleting from depr.clients");
+    await mustBeRefused(
+        "INSERT INTO depr.clients (id, code, name) SELECT id, code, name FROM depr.clients WHERE 1 = 0",
+        "inserting into depr.clients"
+    );
+    await mustBeRefused("UPDATE depr.stakeholders SET active = active WHERE 1 = 0", "updating depr.stakeholders");
+    await mustBeRefused("DELETE FROM depr.client_domains WHERE 1 = 0", "deleting depr domains");
+});
+
+test("the rest of depr is unreachable", async () => {
+    // admin_users holds dEpr's password hashes. review_text and the score
+    // tables hold the performance reviews themselves.
+    for (const t of ["admin_users", "stakeholder_otps", "review_text", "review_responses",
+                     "review_scores", "quarter_scores", "email_logs", "employee_allocations",
+                     "sub_admin_clients", "system_settings", "employees"]) {
+        await mustBeRefused(`SELECT 1 FROM depr.${t} LIMIT 1`, `reading depr.${t}`);
+    }
+});
+
+// ── dChat's own database ────────────────────────────────────────────────
+test("dChat can read and write its own tables", async () => {
+    await mustBeAllowed("SELECT 1 FROM dchat.client LIMIT 1", "reading dchat.client");
+    await mustBeAllowed("SELECT 1 FROM dchat.team LIMIT 1", "reading dchat.team");
+    await mustBeAllowed("SELECT 1 FROM dchat.setting LIMIT 1", "reading dchat.setting");
+    await mustBeAllowed("DELETE FROM dchat.login_attempt WHERE 1 = 0", "writing dchat.login_attempt");
+});
+
+test("handover 008 ran, so client_domain exists and the old column is gone", async () => {
+    await mustBeAllowed("SELECT domain FROM dchat.client_domain LIMIT 1", "reading dchat.client_domain");
+    const r = await attempt("SELECT allowed_email_domain FROM dchat.client LIMIT 1");
+    assert.equal(
+        r.ok,
+        false,
+        "client.allowed_email_domain still exists. Handover 008 drops it, so 008 has not run."
+    );
+});
+
+test("the append-only tables refuse an update and a delete", async () => {
+    // Enforced by triggers in handover 007, not by grants, so these come back
+    // as a raised error rather than an access refusal.
+    //
+    // A trigger that fires BEFORE UPDATE FOR EACH ROW never runs when no row
+    // matches, so "WHERE 1 = 0" would pass whether the trigger exists or not
+    // and prove nothing. The probe therefore has to aim at a real row. And
+    // dchat_app holds no TRIGGER privilege, so information_schema.TRIGGERS is
+    // empty for it and cannot be asked instead.
+    //
+    // So: one marker row per table, inserted the first time this runs and
+    // reused after. It is never cleaned up, because the test is that it
+    // cannot be. One row in each table, saying what it is, is the price of
+    // knowing the append-only promise is real. Append-only is the point.
+    const MARKER = "grant_test_marker";
+
+    const [sh] = await conn.query(
+        "SELECT history_id FROM dchat.setup_history WHERE action = ? LIMIT 1",
+        [MARKER]
+    );
+    if (!sh.length) {
+        await conn.query(
+            `INSERT INTO dchat.setup_history
+                 (actor_emp_id, action, entity_type, entity_id, summary)
+             VALUES ('SYSTEM', ?, 'test', NULL,
+                     'Row written by npm run test:grants to prove this table cannot be changed or removed.')`,
+            [MARKER]
+        );
+    }
+
+    const [al] = await conn.query(
+        "SELECT audit_id FROM dchat.audit_log WHERE action = ? LIMIT 1",
+        [MARKER]
+    );
+    if (!al.length) {
+        await conn.query(
+            `INSERT INTO dchat.audit_log
+                 (actor_type, actor_id, action, entity_type, entity_id, detail)
+             VALUES ('system', NULL, ?, 'test', NULL, NULL)`,
+            [MARKER]
+        );
+    }
+
+    for (const [table, column] of [["setup_history", "action"], ["audit_log", "action"]]) {
+        const u = await attempt(
+            `UPDATE dchat.${table} SET ${column} = ${column} WHERE ${column} = '${MARKER}'`
+        );
+        const d = await attempt(`DELETE FROM dchat.${table} WHERE ${column} = '${MARKER}'`);
+        assert.equal(u.ok, false, `dchat.${table} accepted an UPDATE and must not`);
+        assert.equal(d.ok, false, `dchat.${table} accepted a DELETE and must not`);
+        assert.match(
+            String(u.message || ""),
+            /append only/i,
+            `dchat.${table} refused the UPDATE, but not with the append-only trigger: ${u.code} ${u.message}`
+        );
+    }
+});
+
+// ── Nothing else in the suite ───────────────────────────────────────────
+test("no other app database is visible to the dChat account", async () => {
+    const [rows] = await conn.query("SHOW DATABASES");
+    const names = rows.map((r) => Object.values(r)[0]);
+    const siblings = ["dslip", "dnews", "dtime", "dbug", "dforms", "dassist",
+                      "dspr", "dattendance", "dolluzcorp", "dshield", "dtprm", "mysql"];
+    const visible = siblings.filter((d) => names.includes(d));
+    assert.deepEqual(
+        visible,
+        [],
+        `the dChat account can see other app databases: ${visible.join(", ")}. It should see only dchat, dadmin and depr.`
+    );
+});

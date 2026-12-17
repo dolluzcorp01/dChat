@@ -32,6 +32,12 @@ const path = require("path");
 
 const getDBConnection = require("./config/db");
 
+// The two coupling modules. Nothing else in dChat may read dadmin or depr;
+// see the headers of those two files for why that is a hard boundary and how
+// it is enforced. Required here only for the health probes.
+const dadminAuth = require("./server/auth/dadmin");
+const deprAuth = require("./server/auth/depr");
+
 const app = express();
 const port = 4015;
 
@@ -210,41 +216,54 @@ app.use(generalLimiter);
 //
 // Nothing here is a secret: no version, no host, no connection string. A
 // health endpoint is reachable by anyone who can reach the port.
-app.get("/api/health", (req, res) => {
+app.get("/api/health", async (req, res) => {
     const started = Date.now();
-    let answered = false;
 
-    const answer = (database) => {
-        if (answered) return;
-        answered = true;
-        res.json({
-            status: "ok",
-            app: "dChat",
-            database,
-            uptimeSeconds: Math.round(process.uptime()),
-            checkedInMs: Date.now() - started,
+    // One probe per database, all three at once, none of them able to hang
+    // the check. "SELECT 1" names no table, so a missing grant cannot be the
+    // thing that fails here: this answers "can dChat reach it at all", and
+    // npm run test:grants answers "and only the parts it should".
+    const probe = (label, run) => {
+        let timer;
+        const timeout = new Promise((resolve) => {
+            timer = setTimeout(() => resolve("timeout"), 2000);
         });
+        return Promise.race([run().then(() => "ok"), timeout])
+            .catch((err) => {
+                // The reason goes to the log, never to the caller.
+                console.error(`❌ health: ${label} unreachable:`, err.message);
+                return "unreachable";
+            })
+            // Cleared either way, so a health check never leaves a timer
+            // behind. Three of them per call, on a check something polls every
+            // minute, adds up to noise nobody would think to look for.
+            .finally(() => clearTimeout(timer));
     };
 
-    // Two seconds is long enough for a healthy database and short enough that
-    // a hung one does not hold the check open.
-    const timer = setTimeout(() => answer("timeout"), 2000);
+    const own = () =>
+        new Promise((resolve, reject) =>
+            getDBConnection(process.env.DB_NAME).query("SELECT 1", (err) =>
+                err ? reject(err) : resolve()
+            )
+        );
 
-    try {
-        getDBConnection(process.env.DB_NAME).query("SELECT 1", (err) => {
-            clearTimeout(timer);
-            if (err) {
-                // The reason goes to the log, never to the caller.
-                console.error("❌ health: database unreachable:", err.message);
-                return answer("unreachable");
-            }
-            answer("ok");
-        });
-    } catch (err) {
-        clearTimeout(timer);
-        console.error("❌ health: database check threw:", err.message);
-        answer("unreachable");
-    }
+    const [database, dadminState, deprState] = await Promise.all([
+        probe("database", own),
+        probe("dadmin", dadminAuth.ping),
+        probe("depr", deprAuth.ping),
+    ]);
+
+    res.json({
+        status: "ok",
+        app: "dChat",
+        database,
+        // The two coupled databases, reported separately. dChat can be alive
+        // and unable to sign anybody in, and that is worth being able to see
+        // in one request rather than guessing from a failed sign-in.
+        reads: { dadmin: dadminState, depr: deprState },
+        uptimeSeconds: Math.round(process.uptime()),
+        checkedInMs: Date.now() - started,
+    });
 });
 
 // ── Routes ───────────────────────────────────────────────────────────────

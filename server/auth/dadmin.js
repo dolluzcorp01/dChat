@@ -1,0 +1,398 @@
+// ============================================================================
+//  server/auth/dadmin.js
+//
+//  THE ONLY FILE IN dChat THAT MAY TOUCH THE dadmin DATABASE.
+//
+//  CLAUDE.md: "All coupling to dAdmin lives in server/auth/dadmin.js."
+//  That is a hard boundary, not a suggestion. No route, no socket handler and
+//  no utility may call getDBConnection("dadmin") for itself. If something new
+//  needs an employee fact, it gets a named function here, reviewed once, and
+//  every caller shares it. The reason is simple: dadmin holds the payroll,
+//  bank and identity-document columns of every employee in the company, and
+//  dChat has no business with a single one of them.
+//
+//  THREE LAYERS GUARD THAT, deliberately overlapping:
+//    1. MySQL grants. sql/handover/005 gives the dchat_app user SELECT on
+//       eleven named employee columns and nothing else. A query for
+//       bank_account_number is refused by the server, not by this code.
+//    2. The allowlist below, which mirrors the grant. A test reads this
+//       file's own source and fails if any other dadmin column is named in it.
+//    3. Review. One file to read.
+//
+//  WRITES. dChat writes to exactly two dadmin tables, login_otp and
+//  login_2fa_trust, because Addendum 06 says to reuse the shared sign-in
+//  plumbing rather than build a second copy of it. Every statement against
+//  them filters on app_key = 'dChat'. Nothing else in dadmin is writable.
+//
+//  LOGS. Never a code, a token, a password or a message. Errors are logged by
+//  shape ("otp read failed"), never by content.
+// ============================================================================
+
+const getDBConnection = require("../../config/db");
+
+const db = getDBConnection("dadmin");
+
+// Which login_app_config / login_otp / login_session_revoke rows govern dChat.
+// Every statement in this file that touches a shared table filters on it.
+const APP_KEY = "dChat";
+
+// Which employee.app_* column is dChat's access switch. New in handover 001.
+const APP_COLUMN = "app_dChat";
+
+// The dAdmin access grid stores dChat's pages under this category.
+const ACCESS_CATEGORY = "dChat";
+
+// ── The column allowlist ─────────────────────────────────────────────────
+// Exactly the eleven columns granted in sql/handover/005, in the same order.
+// Kept as data, and asserted against this file's own text by the unit test,
+// so the grant and the code cannot drift apart unnoticed.
+const EMPLOYEE_COLUMNS = Object.freeze([
+    "emp_id",
+    "emp_first_name",
+    "emp_last_name",
+    "emp_mail_id",
+    "emp_profile_img",
+    "emp_department",
+    "job_position",
+    "emp_access_level",
+    "active",
+    "deleted_time",
+    APP_COLUMN,
+]);
+
+// Promise wrapper over the callback pool, the same shape dSlip uses.
+const q = (sql, params = []) =>
+    new Promise((resolve, reject) =>
+        db.query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
+    );
+
+// ── Role tiers ───────────────────────────────────────────────────────────
+// employee.emp_access_level is free text in the database, so it is mapped
+// here rather than trusted. An unrecognised value maps to null, and a null
+// tier can never be granted a page. Same four values dAdmin's AccessGate
+// uses, so a role means the same thing in both apps.
+const ROLE_COLUMN = Object.freeze({
+    "Admin": "admin_access",
+    "Sub Admin": "subadmin_access",
+    "Manager": "manager_access",
+    "User": "user_access",
+});
+
+const ROLE_TIER = Object.freeze({
+    "Admin": "admin",
+    "Sub Admin": "subadmin",
+    "Manager": "manager",
+    "User": "user",
+});
+
+function roleTier(accessLevel) {
+    return ROLE_TIER[accessLevel] || null;
+}
+
+// ── The actor ────────────────────────────────────────────────────────────
+// One shape for "a Dolluz employee as dChat sees them". Nothing in it is
+// sensitive, and nothing outside this file ever sees a raw dadmin row.
+function toActor(row) {
+    if (!row) return null;
+    const first = (row.emp_first_name || "").trim();
+    const last = (row.emp_last_name || "").trim();
+    const name = `${first} ${last}`.trim();
+    return {
+        kind: "employee",
+        emp_id: row.emp_id,
+        name: name || row.emp_id,
+        first_name: first,
+        email: row.emp_mail_id,
+        avatar: row.emp_profile_img || null,
+        department: row.emp_department || null,
+        position: row.job_position || null,
+        role: roleTier(row.emp_access_level),
+        // Kept so a caller can tell "no such person" from "person without the
+        // switch" where that distinction is safe to make. Sign-in must NOT use
+        // it: a made-up address has to behave exactly like a real one.
+        has_app_access: Number(row[APP_COLUMN]) === 1,
+    };
+}
+
+const SELECT_EMPLOYEE = `
+    SELECT emp_id, emp_first_name, emp_last_name, emp_mail_id, emp_profile_img,
+           emp_department, job_position, emp_access_level, active, deleted_time,
+           ${APP_COLUMN}
+      FROM employee`;
+
+// ── THE access rule ──────────────────────────────────────────────────────
+// "May this employee use dChat right now." The record exists, is not deleted,
+// is active, and has the dChat switch on. Asked on every request and on every
+// socket event, so a leaver, a deactivation or a switched-off access column
+// takes effect on the next click rather than at the next sign-in.
+//
+// Addendum 06 is explicit that the switch is enforced from day one, unlike
+// app_dAI which has no check behind it. This function is that enforcement,
+// and it is the only place the check lives.
+//
+// Resolves to an actor, or null. Throws on a database error, so the caller
+// fails CLOSED: if dadmin cannot be reached, nobody is admitted.
+async function liveEmployee(emp_id) {
+    if (typeof emp_id !== "string" || !emp_id) return null;
+    const rows = await q(
+        `${SELECT_EMPLOYEE}
+          WHERE emp_id = ? AND deleted_time IS NULL AND active = 1
+          LIMIT 1`,
+        [emp_id]
+    );
+    const actor = toActor(rows[0]);
+    if (!actor || !actor.has_app_access) return null;
+    return actor;
+}
+
+// Sign-in lookup. Deliberately does NOT apply the access rule: the sign-in
+// route needs the same answer, the same wording and the same timing whether
+// the address belongs to nobody, to a leaver or to somebody without the dChat
+// switch. It applies liveEmployee itself once the password has been checked.
+async function employeeByEmail(email) {
+    if (typeof email !== "string" || !email) return null;
+    const rows = await q(
+        `${SELECT_EMPLOYEE}
+          WHERE emp_mail_id = ?
+          LIMIT 1`,
+        [email.trim()]
+    );
+    if (!rows[0]) return null;
+    return {
+        ...toActor(rows[0]),
+        is_live: rows[0].deleted_time === null && Number(rows[0].active) === 1,
+    };
+}
+
+// The people directory and the "map an employee to a team" picker in dAdmin.
+// Everyone who can use dChat, nobody who cannot.
+async function listLiveEmployees() {
+    const rows = await q(
+        `${SELECT_EMPLOYEE}
+          WHERE deleted_time IS NULL AND active = 1 AND ${APP_COLUMN} = 1
+          ORDER BY emp_first_name, emp_last_name`
+    );
+    return rows.map(toActor);
+}
+
+// ── The role grid ────────────────────────────────────────────────────────
+// dAdmin's Access Configuration page, read the same way dAdmin's own gate
+// reads it, including the newest-row-wins dedupe. access_levels has no unique
+// key on (category, page_name), so duplicates are possible and an older row
+// must never be allowed to grant what a newer one withdrew.
+//
+// Returns a Set of the dChat page names open to that tier. An unknown tier
+// gets an empty set, so it can be granted nothing at all.
+async function allowedPages(tier) {
+    const column = ROLE_COLUMN[
+        Object.keys(ROLE_TIER).find((k) => ROLE_TIER[k] === tier)
+    ];
+    if (!column) return new Set();
+
+    // The column name is chosen from the frozen map above and never from a
+    // request, which is why it can be interpolated. Every value is a
+    // parameter. There is no other interpolation anywhere in this file.
+    const rows = await q(
+        `SELECT page_name, ${column} AS allowed
+           FROM access_levels
+          WHERE category = ?
+          ORDER BY access_id DESC`,
+        [ACCESS_CATEGORY]
+    );
+
+    const seen = new Set();
+    const open = new Set();
+    for (const row of rows) {
+        if (seen.has(row.page_name)) continue;   // newest access_id already decided
+        seen.add(row.page_name);
+        if (Number(row.allowed) === 1) open.add(row.page_name);
+    }
+    return open;
+}
+
+// ── The launcher tiles ───────────────────────────────────────────────────
+// What the Apps item in the left rail shows. This is the per-app visibility
+// dAdmin's Inside D > App Visibility page writes: "visitors", "employees" or
+// "hidden", plus a maintenance flag that nginx enforces.
+//
+// KNOWN LIMIT, stated rather than hidden: the grant gives dChat app_dChat and
+// no other app_* column, so dChat cannot tell whether a given employee has
+// dSlip or dForms switched on. The tiles it shows are therefore "apps that are
+// not hidden", not "apps this person can open". Each app does its own gating
+// when the tile is opened, so nothing leaks, but a tile can lead to a sign-in
+// wall. Widening the grant would fix it and has not been asked for.
+async function appTiles() {
+    const rows = await q(
+        `SELECT app_name, mode, maintenance
+           FROM app_visibility
+          WHERE mode <> 'hidden'
+          ORDER BY app_name`
+    );
+    return rows.map((r) => ({
+        app: r.app_name,
+        mode: r.mode,
+        maintenance: Number(r.maintenance) === 1,
+    }));
+}
+
+// ── Sign-in policy ───────────────────────────────────────────────────────
+// dChat never writes this row. The dAdmin login config screen does.
+// Fails CLOSED: a missing row, a missing table or a database error all mean
+// two-factor ON, because a configuration problem must never quietly turn a
+// security control off. Handover 004 seeds dChat with two-factor on and a
+// seven day trust window.
+async function loginConfig() {
+    const safe = { two_factor_enabled: 1, trust_days: 7, rotate_seconds: 3 };
+    try {
+        const rows = await q(
+            `SELECT two_factor_enabled, trust_days, rotate_seconds
+               FROM login_app_config
+              WHERE app_key = ?
+              LIMIT 1`,
+            [APP_KEY]
+        );
+        if (!rows.length) return safe;
+        return {
+            two_factor_enabled: Number(rows[0].two_factor_enabled) === 1 ? 1 : 0,
+            trust_days: Number(rows[0].trust_days) || safe.trust_days,
+            rotate_seconds: Number(rows[0].rotate_seconds) || safe.rotate_seconds,
+        };
+    } catch (e) {
+        console.error("login config read failed:", e.message);
+        return safe;
+    }
+}
+
+// ── Revocation ───────────────────────────────────────────────────────────
+// The second half of the one minute cut-off. A token is dead if it was issued
+// in a second STRICTLY EARLIER than the revocation. Whole seconds matter: the
+// `iat` claim has one second of resolution, so a revoke at 10:00:00.500
+// followed by a fresh sign-in at 10:00:00.700 would otherwise kill the new
+// token the instant it was issued.
+//
+// emp_id '*' is the app-wide marker: one row ends every dChat session.
+//
+// DELIBERATELY DIFFERENT FROM dSlip, which logs a database error here and
+// lets the session live. dChat throws, so the caller fails closed. Two
+// reasons. First, CLAUDE.md promises revoke, deactivate and Block cut access
+// within one minute, and "unless the database hiccups" is not that promise.
+// Second, it costs nothing: the employee re-read on the next line uses the
+// same pool, so a database that cannot answer this cannot admit anybody
+// anyway. Returns seconds, or null when the person has never been revoked.
+async function revokedAtSeconds(emp_id) {
+    const rows = await q(
+        `SELECT UNIX_TIMESTAMP(MAX(revoked_at)) AS sec
+           FROM login_session_revoke
+          WHERE app_key = ? AND emp_id IN (?, '*')`,
+        [APP_KEY, emp_id]
+    );
+    const sec = rows[0] && rows[0].sec;
+    return sec ? Math.floor(Number(sec)) : null;
+}
+
+// ── Device trust ─────────────────────────────────────────────────────────
+// Inside the window the emailed code is not asked for again. Per app and per
+// employee, not per device: the shared table has nowhere to put a device
+// fingerprint, which is why the sign-in screen says "any browser".
+async function hasValidTrust(emp_id) {
+    try {
+        const rows = await q(
+            `SELECT trust_id
+               FROM login_2fa_trust
+              WHERE app_key = ? AND emp_id = ? AND trusted_until > NOW()
+              LIMIT 1`,
+            [APP_KEY, emp_id]
+        );
+        return rows.length > 0;
+    } catch (e) {
+        // Fails closed: untrusted, so the code is asked for.
+        console.error("trust read failed:", e.message);
+        return false;
+    }
+}
+
+async function grantTrust(emp_id, days) {
+    const d = Math.max(1, Math.min(365, Number(days) || 0));
+    await q(
+        `INSERT INTO login_2fa_trust (app_key, emp_id, trusted_until, granted_days)
+         VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? DAY), ?)
+         ON DUPLICATE KEY UPDATE trusted_until = VALUES(trusted_until),
+                                 granted_days  = VALUES(granted_days)`,
+        [APP_KEY, emp_id, d, d]
+    );
+}
+
+async function clearTrust(emp_id) {
+    await q(`DELETE FROM login_2fa_trust WHERE app_key = ? AND emp_id = ?`, [APP_KEY, emp_id]);
+}
+
+// ── Sign-in codes ────────────────────────────────────────────────────────
+// This file stores and fetches the HASH. It never generates a code, never
+// compares one and never sees one in plain text: that happens in the sign-in
+// route, and the code itself never reaches a log, an error or this module.
+//
+// One live code per (app, employee). Asking for another replaces it and
+// resets the attempt counter, which is why the upsert exists.
+async function putLoginOtp(emp_id, email, otp_hash, expires_at) {
+    await q(
+        `INSERT INTO login_otp (app_key, emp_id, email, otp_hash, expires_at, attempts)
+         VALUES (?, ?, ?, ?, ?, 0)
+         ON DUPLICATE KEY UPDATE otp_hash   = VALUES(otp_hash),
+                                 email      = VALUES(email),
+                                 expires_at = VALUES(expires_at),
+                                 attempts   = 0`,
+        [APP_KEY, emp_id, email, otp_hash, expires_at]
+    );
+}
+
+async function getLoginOtp(emp_id) {
+    const rows = await q(
+        `SELECT otp_id, otp_hash, expires_at, attempts
+           FROM login_otp
+          WHERE app_key = ? AND emp_id = ?
+          LIMIT 1`,
+        [APP_KEY, emp_id]
+    );
+    return rows[0] || null;
+}
+
+// Counted up, never down, and checked against the cap by the caller.
+async function countOtpAttempt(otp_id) {
+    await q(`UPDATE login_otp SET attempts = attempts + 1 WHERE otp_id = ?`, [otp_id]);
+}
+
+// Called the moment a code is accepted, so it cannot be replayed.
+async function clearLoginOtp(otp_id) {
+    await q(`DELETE FROM login_otp WHERE otp_id = ?`, [otp_id]);
+}
+
+// Health check and the start-up probe. Cheap, and names no table, so it
+// cannot be the thing that reveals a missing grant.
+async function ping() {
+    await q("SELECT 1");
+    return true;
+}
+
+module.exports = {
+    APP_KEY,
+    APP_COLUMN,
+    ACCESS_CATEGORY,
+    EMPLOYEE_COLUMNS,
+    ROLE_TIER,
+    roleTier,
+    liveEmployee,
+    employeeByEmail,
+    listLiveEmployees,
+    allowedPages,
+    appTiles,
+    loginConfig,
+    revokedAtSeconds,
+    hasValidTrust,
+    grantTrust,
+    clearTrust,
+    putLoginOtp,
+    getLoginOtp,
+    countOtpAttempt,
+    clearLoginOtp,
+    ping,
+};
