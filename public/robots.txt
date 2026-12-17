@@ -1,3 +1,3 @@
-# https://www.robotstxt.org/robotstxt.html
+# dChat is private and invite-only. Nothing here should ever be indexed.
 User-agent: *
-Disallow:
+Disallow: /

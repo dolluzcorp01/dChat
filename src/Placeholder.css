@@ -1,0 +1,77 @@
+/* The page frame, and the not-built-yet panel inside it.
+
+   The frame classes (.dz-page, .dz-page-head, .dz-page-title,
+   .dz-page-summary) are the ones every real screen will use too, so the
+   heading block stays identical from screen to screen. The placeholder
+   classes go away as each screen lands. */
+
+.dz-page {
+    padding: var(--dz-space-6);
+    max-width: 1100px;
+}
+
+.dz-page-head {
+    margin-bottom: var(--dz-space-6);
+}
+
+.dz-page-title {
+    margin: 0;
+    font-size: var(--dz-text-xl);
+    font-weight: 600;
+    color: var(--dz-navy);
+    letter-spacing: -0.01em;
+}
+
+.dz-page-summary {
+    margin: var(--dz-space-2) 0 0;
+    font-size: var(--dz-text-md);
+    color: var(--dz-muted);
+    max-width: 62ch;
+}
+
+.dz-placeholder {
+    border: 1px dashed var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface);
+    padding: var(--dz-space-6);
+}
+
+.dz-placeholder-lead {
+    margin: 0;
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+.dz-placeholder-when {
+    margin: var(--dz-space-2) 0 0;
+    color: var(--dz-orange-ink);
+    font-weight: 500;
+}
+
+.dz-placeholder-viewer {
+    margin: var(--dz-space-5) 0 0;
+    padding-top: var(--dz-space-4);
+    border-top: 1px solid var(--dz-line-2);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    max-width: 62ch;
+}
+
+.dz-placeholder-viewer code {
+    font-family: var(--dz-font-mono);
+    font-size: var(--dz-text-xs);
+    background: var(--dz-surface-2);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-sm);
+    padding: 1px 5px;
+    /* Something you are meant to type must never be split across two lines.
+       The "?" was wrapping away from the rest at narrow widths, which made it
+       read as two separate things. */
+    white-space: nowrap;
+}
+
+@media (max-width: 759px) {
+    .dz-page {
+        padding: var(--dz-space-4);
+    }
+}

@@ -1,0 +1,322 @@
+/* The shell: rail on the left, page in the middle, tab bar on a phone.
+   Every value here is a token from index.css. No raw colours. */
+
+.dz-shell {
+    display: flex;
+    height: 100%;
+    background: var(--dz-paper);
+}
+
+/* ===========================================================================
+   The rail
+   =========================================================================== */
+
+.dz-rail {
+    width: var(--dz-rail-w);
+    flex: 0 0 var(--dz-rail-w);
+    background: var(--dz-navy);
+    color: var(--dz-on-dark);
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    padding: var(--dz-space-3) var(--dz-space-2);
+    gap: var(--dz-space-2);
+}
+
+.dz-rail-brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 44px;
+    flex: 0 0 auto;
+}
+
+.dz-rail-mark {
+    font-size: var(--dz-text-xl);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: var(--dz-orange);
+}
+
+.dz-rail-links {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-1);
+    overflow-y: auto;
+    flex: 1 1 auto;
+    /* The rail must never become the thing that scrolls the page. */
+    min-height: 0;
+}
+
+.dz-rail-foot {
+    flex: 0 0 auto;
+    padding-top: var(--dz-space-2);
+    border-top: 1px solid var(--dz-on-dark-line);
+}
+
+/* ---- a rail entry: icon above label, always both ---- */
+
+.dz-rail-link {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--dz-space-1);
+    padding: var(--dz-space-2) var(--dz-space-1);
+    border-radius: var(--dz-radius);
+    text-decoration: none;
+    color: var(--dz-on-dark-muted);
+    transition: background var(--dz-ease), color var(--dz-ease);
+    position: relative;
+}
+
+.dz-rail-link:hover {
+    background: var(--dz-navy-2);
+    color: var(--dz-on-dark);
+}
+
+.dz-rail-link.is-active {
+    background: var(--dz-navy-2);
+    color: var(--dz-on-dark);
+}
+
+/* The active marker is a bar, not only a colour change, so it does not depend
+   on telling two similar greys apart. */
+.dz-rail-link.is-active::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 3px;
+    height: 24px;
+    border-radius: 0 2px 2px 0;
+    background: var(--dz-orange);
+}
+
+.dz-rail-link.is-active .dz-rail-icon {
+    color: var(--dz-orange);
+}
+
+.dz-rail-icon {
+    font-size: 19px;
+    line-height: 1;
+    display: flex;
+}
+
+.dz-rail-label {
+    font-size: var(--dz-text-xs);
+    line-height: 1.25;
+    text-align: center;
+    /* "Command centre" is two words and must not be cut off or ellipsed.
+       It wraps, and the entry grows. */
+    overflow-wrap: anywhere;
+}
+
+/* ===========================================================================
+   The avatar and its menu
+   =========================================================================== */
+
+.dz-avatar-wrap {
+    position: relative;
+}
+
+.dz-avatar-button {
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--dz-space-1);
+    background: none;
+    border: 0;
+    padding: var(--dz-space-2) var(--dz-space-1);
+    border-radius: var(--dz-radius);
+    color: var(--dz-on-dark-muted);
+    transition: background var(--dz-ease), color var(--dz-ease);
+}
+
+.dz-avatar-button:hover {
+    background: var(--dz-navy-2);
+    color: var(--dz-on-dark);
+}
+
+.dz-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--dz-orange);
+    color: var(--dz-on-dark);
+    font-size: var(--dz-text-sm);
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.dz-avatar-name {
+    font-size: var(--dz-text-xs);
+    line-height: 1.2;
+    text-align: center;
+    overflow-wrap: anywhere;
+}
+
+.dz-avatar-menu {
+    position: absolute;
+    bottom: 0;
+    left: calc(100% + var(--dz-space-2));
+    min-width: 232px;
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    box-shadow: var(--dz-shadow-2);
+    padding: var(--dz-space-2) 0;
+    z-index: 50;
+}
+
+.dz-avatar-menu-head {
+    padding: var(--dz-space-2) var(--dz-space-4) var(--dz-space-3);
+    border-bottom: 1px solid var(--dz-line-2);
+}
+
+.dz-avatar-menu-name {
+    font-weight: 600;
+}
+
+.dz-avatar-menu-org {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    margin-top: 2px;
+}
+
+.dz-avatar-menu-overflow {
+    border-bottom: 1px solid var(--dz-line-2);
+    padding: var(--dz-space-1) 0;
+}
+
+.dz-avatar-menu-item {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    width: 100%;
+    padding: var(--dz-space-3) var(--dz-space-4);
+    background: none;
+    border: 0;
+    text-align: left;
+    text-decoration: none;
+    color: var(--dz-ink);
+    font-size: var(--dz-text-base);
+}
+
+.dz-avatar-menu-item:hover:not(:disabled) {
+    background: var(--dz-surface-2);
+    color: var(--dz-orange-ink);
+}
+
+.dz-avatar-menu-item:disabled {
+    color: var(--dz-faint);
+}
+
+.dz-avatar-menu-note {
+    margin: 0;
+    padding: 0 var(--dz-space-4) var(--dz-space-2);
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+/* ===========================================================================
+   The page area
+   =========================================================================== */
+
+.dz-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: auto;
+}
+
+/* ===========================================================================
+   The phone tab bar. Hidden until the window is narrow.
+   =========================================================================== */
+
+.dz-tabbar {
+    display: none;
+}
+
+@media (max-width: 759px) {
+    .dz-shell {
+        flex-direction: column;
+    }
+
+    .dz-rail {
+        display: none;
+    }
+
+    .dz-main {
+        /* Clear the fixed tab bar, including the home indicator area on a
+           phone, so the last message is never hidden behind it. */
+        padding-bottom: calc(var(--dz-tabbar-h) + env(safe-area-inset-bottom, 0px));
+    }
+
+    .dz-tabbar {
+        display: flex;
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: calc(var(--dz-tabbar-h) + env(safe-area-inset-bottom, 0px));
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        background: var(--dz-navy);
+        align-items: stretch;
+        z-index: 40;
+    }
+
+    .dz-tabbar .dz-rail-link,
+    .dz-tabbar .dz-avatar-wrap {
+        flex: 1 1 0;
+        min-width: 0;
+    }
+
+    .dz-tabbar .dz-rail-link {
+        justify-content: center;
+        border-radius: 0;
+        padding: var(--dz-space-1);
+    }
+
+    /* On the tab bar the active marker sits on top, not on the left. */
+    .dz-tabbar .dz-rail-link.is-active::before {
+        left: 50%;
+        top: 0;
+        transform: translateX(-50%);
+        width: 26px;
+        height: 3px;
+        border-radius: 0 0 2px 2px;
+    }
+
+    .dz-tabbar .dz-rail-link.is-active,
+    .dz-tabbar .dz-rail-link:hover {
+        background: none;
+    }
+
+    .dz-tabbar .dz-avatar-button {
+        height: 100%;
+        justify-content: center;
+        border-radius: 0;
+    }
+
+    .dz-tabbar .dz-avatar {
+        width: 26px;
+        height: 26px;
+        font-size: var(--dz-text-xs);
+    }
+
+    .dz-tabbar .dz-avatar-menu {
+        bottom: calc(100% + var(--dz-space-2));
+        left: auto;
+        right: var(--dz-space-2);
+    }
+
+    .dz-tabbar .dz-rail-label,
+    .dz-tabbar .dz-avatar-name {
+        font-size: 10px;
+    }
+}

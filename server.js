@@ -91,10 +91,16 @@ app.use(helmet({
             // per build is the better answer and is a step 2 job, once there
             // is a build to hash.
             "script-src": ["'self'", "'unsafe-inline'"],
-            "style-src": ["'self'", "'unsafe-inline'"],
+            // The two Google Fonts origins are named because public/index.html
+            // loads Poppins from them, the same way dAttendance does. Named
+            // origins, not a wildcard, so this is still a strict policy.
+            // Self-hosting the font would let both lines drop back to 'self',
+            // and would stop Google seeing who opens the app. Flagged in
+            // index.html as a decision rather than taken quietly.
+            "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
             "img-src": ["'self'", "data:", "blob:"],
             "media-src": ["'self'", "blob:"],
-            "font-src": ["'self'", "data:"],
+            "font-src": ["'self'", "data:", "https://fonts.gstatic.com"],
             "connect-src": ["'self'", "ws:", "wss:"],
             "frame-ancestors": ["'none'"],
             "frame-src": ["'none'"],
@@ -276,7 +282,45 @@ app.use((err, req, res, next) => {
     res.status(500).json({ message: "Something went wrong. Please try again." });
 });
 
-app.listen(port, () => {
-    console.log(`🚀 dChat server running at http://localhost:${port}`);
-    console.log(`   Health: http://localhost:${port}/api/health`);
+// ── Taking the port ──────────────────────────────────────────────────────
+// Failing to take the port is fatal, and must be LOUD.
+//
+// Found the hard way, twice over. First: the crash guards at the top of this
+// file catch everything, a listen error included, so a second copy of the
+// server logged one line nobody read and then sat there alive, serving
+// nothing. Every request went to the copy already holding the port - an older
+// build, with older behaviour - and the symptom was a change that "did not
+// apply". An afternoon can go into that.
+//
+// Second, and the reason the banner is on a timer: on Windows, Node takes the
+// port on both IP families, which netstat shows as two listening rows. When
+// another copy already holds it, the clashing copy can emit "listening" for
+// one family and THEN the error for the other. So the success banner fires
+// before the failure, and the first line on screen says the server is running
+// when it is not. The timer lets the error cancel the banner, so the output
+// never contradicts itself.
+let banner = null;
+
+const server = app.listen(port);
+
+server.on("listening", () => {
+    banner = setTimeout(() => {
+        console.log(`🚀 dChat server running at http://localhost:${port}`);
+        console.log(`   Health: http://localhost:${port}/api/health`);
+    }, 150);
+    // Do not hold the process open just for a log line.
+    if (banner.unref) banner.unref();
+});
+
+server.on("error", (err) => {
+    if (banner) clearTimeout(banner);
+    if (err && err.code === "EADDRINUSE") {
+        console.error(
+            `❌ Port ${port} is already in use. Another copy of dChat is probably\n` +
+            `   still running. Stop it and start again.`
+        );
+    } else {
+        console.error(`❌ dChat could not listen on port ${port}:`, err && err.message ? err.message : err);
+    }
+    process.exit(1);
 });

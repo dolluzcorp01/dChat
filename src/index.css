@@ -1,13 +1,196 @@
-body {
-  margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
+/* ===========================================================================
+   dChat design tokens.
+
+   Every colour, size and radius in this app comes from here. Inline hex
+   values are how a palette drifts, and a drifted palette is how two screens
+   stop looking like one product.
+
+   The brand four are fixed by CLAUDE.md and are the same values dAttendance
+   uses, so dChat and the newest dApp read as one family:
+     orange  #E8520A   large areas and decoration
+     orange  #C4430A   the same orange, darkened, for text on white
+     navy    #0D1B2A
+     paper   #FBFAF7
+
+   WHY TWO ORANGES. #E8520A on white is about 3.4:1, which passes for large
+   text and for a block of colour but fails the 4.5:1 that body text needs.
+   #C4430A is the same hue taken darker until it passes. Use the first for
+   fills, bars and icons; use the second the moment it becomes a word someone
+   has to read on a light background. Never the other way round.
+
+   DARK THEME is not built, but every value below is a variable and the dark
+   block at the bottom is where the overrides go, so turning it on later is
+   one block rather than a sweep through every stylesheet.
+   =========================================================================== */
+
+:root {
+    /* ---- brand ---------------------------------------------------------- */
+    --dz-orange: #E8520A;     /* fills, bars, icons, decoration */
+    --dz-orange-ink: #C4430A; /* the same orange as readable text on white */
+    --dz-orange-dark: #A93809;/* pressed state */
+    --dz-orange-wash: #FFF4EC;/* tinted background behind orange content */
+    --dz-navy: #0D1B2A;       /* the rail, headers, the darkest surface */
+    --dz-navy-2: #16293D;     /* a step up from the rail, for hover */
+    --dz-on-dark-line: rgba(255, 255, 255, 0.10);  /* hairline on the rail */
+    --dz-paper: #FBFAF7;      /* the page */
+
+    /* ---- text ----------------------------------------------------------- */
+    --dz-ink: #1B2430;        /* body text */
+    --dz-muted: #5E6B7A;      /* secondary text. 4.6:1 on paper */
+    --dz-faint: #7A8795;      /* timestamps and hints. Never load-bearing */
+    --dz-on-dark: #FFFFFF;
+    --dz-on-dark-muted: #9BAAB8;  /* the rail's resting label colour */
+
+    /* ---- surfaces and lines --------------------------------------------- */
+    --dz-surface: #FFFFFF;
+    --dz-surface-2: #F4F2EE;  /* striping, the composer, inactive tabs */
+    --dz-line: #E3DED4;       /* the standard hairline */
+    --dz-line-2: #F0ECE4;     /* a lighter hairline, inside a card */
+
+    /* ---- status --------------------------------------------------------- */
+    /* One meaning per colour, used nowhere else. */
+    --dz-green: #0E8A4A;      /* online, resolved, delivered */
+    --dz-green-bg: #E6F5ED;
+    --dz-amber: #B7791F;      /* away, pending, acknowledged */
+    --dz-amber-bg: #FBF3E0;
+    --dz-red: #C0342B;        /* open escalation, error, blocked */
+    --dz-red-bg: #FBEAE8;
+    --dz-blue: #255076;       /* informational, never a state */
+    --dz-blue-bg: #EEF3F8;
+    --dz-grey: #8A9099;       /* offline */
+    --dz-grey-bg: #EFEFEF;
+
+    /* ---- type ----------------------------------------------------------- */
+    /* Poppins, matching dAttendance. The frozen screens are images with an
+       OCR layer and carry no font information, so this is inherited from the
+       newest dApp rather than read off the design. Worth confirming. */
+    --dz-font: "Poppins", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+        Helvetica, Arial, sans-serif;
+    --dz-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+    --dz-text-xs: 11px;
+    --dz-text-sm: 12.5px;
+    --dz-text-base: 14px;
+    --dz-text-md: 15px;
+    --dz-text-lg: 17px;
+    --dz-text-xl: 21px;
+
+    /* ---- spacing -------------------------------------------------------- */
+    /* A 4px scale. Anything not on it needs a reason. */
+    --dz-space-1: 4px;
+    --dz-space-2: 8px;
+    --dz-space-3: 12px;
+    --dz-space-4: 16px;
+    --dz-space-5: 20px;
+    --dz-space-6: 24px;
+    --dz-space-8: 32px;
+
+    /* ---- shape ---------------------------------------------------------- */
+    --dz-radius: 8px;
+    --dz-radius-sm: 6px;
+    --dz-radius-pill: 999px;
+    --dz-shadow-1: 0 1px 2px rgba(13, 27, 42, 0.06);
+    --dz-shadow-2: 0 4px 16px rgba(13, 27, 42, 0.12);
+
+    /* ---- layout --------------------------------------------------------- */
+    --dz-rail-w: 92px;        /* the left rail, icon above label */
+    --dz-list-w: 320px;       /* the conversation list beside it */
+    --dz-tabbar-h: 60px;      /* the phone tab bar, below 760px */
+
+    /* ---- motion --------------------------------------------------------- */
+    --dz-ease: 0.15s ease;
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+/* Dark theme. Not switched on. The overrides live here so that enabling it
+   later is this block plus a class on the root, not a sweep through every
+   stylesheet. Left empty rather than half-filled, because a half-filled dark
+   theme that nobody checks is worse than none.
+   [data-theme="dark"] { ... } */
+
+/* ===========================================================================
+   Base
+   =========================================================================== */
+
+* {
+    box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+    height: 100%;
+}
+
+body {
+    margin: 0;
+    font-family: var(--dz-font);
+    font-size: var(--dz-text-base);
+    background: var(--dz-paper);
+    color: var(--dz-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+select,
+textarea {
+    font-family: inherit;
+    font-size: inherit;
+}
+
+/* Anything that does something is a pointer, and says so on hover. Required
+   by CLAUDE.md, set once here so no component has to remember. */
+button,
+[role="button"],
+a {
+    cursor: pointer;
+}
+
+button:disabled,
+[aria-disabled="true"] {
+    cursor: not-allowed;
+}
+
+a {
+    color: var(--dz-orange-ink);
+}
+
+/* A focus ring that is actually visible, on every focusable thing, including
+   on the dark rail where an orange ring would disappear. Keyboard only, so a
+   mouse click does not leave a ring behind. */
+:focus-visible {
+    outline: 2px solid var(--dz-orange);
+    outline-offset: 2px;
+    border-radius: var(--dz-radius-sm);
+}
+
+.dz-dark-surface :focus-visible {
+    outline-color: #FFFFFF;
+}
+
+/* For text that only a screen reader needs. */
+.dz-visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+/* Respect a person who has asked for less movement. */
+@media (prefers-reduced-motion: reduce) {
+
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
 }
