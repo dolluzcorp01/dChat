@@ -164,7 +164,9 @@ export default function SignIn() {
                 </div>
 
                 <div className="dz-signin-pitch">
-                    <h1 className="dz-signin-title">dChat</h1>
+                    <h1 className="dz-signin-title">
+                        dChat<span className="dz-signin-dot">.</span>
+                    </h1>
                     <p className="dz-signin-lede">
                         One place for you and your Dolluz team. Chat, share files and
                         raise escalations, privately.

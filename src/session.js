@@ -21,6 +21,7 @@ import React, {
     useState,
 } from "react";
 import { api, setSessionEndedHandler } from "./api";
+import { connectRealtime, disconnectRealtime } from "./realtime";
 
 const SessionContext = createContext(null);
 
@@ -60,6 +61,29 @@ export function SessionProvider({ children }) {
         });
         return () => setSessionEndedHandler(null);
     }, []);
+
+    // The socket, open for exactly as long as somebody is signed in.
+    //
+    // This is the half of the one minute cut-off the person actually sees. A
+    // REST call is checked when it is made, so an idle tab could sit there
+    // looking signed in long after the account was switched off. The server
+    // sweeps its open connections every minute and says session:ended on the
+    // way out; this turns that into the sign-in screen, with the reason.
+    useEffect(() => {
+        if (state.status !== "in") return undefined;
+
+        connectRealtime({
+            onEnded: (message) => {
+                setState({ status: "out", data: null, notice: message || "" });
+            },
+        });
+
+        return () => disconnectRealtime();
+        // Only on the way in and the way out. Re-running on every change to
+        // state would tear the connection down and rebuild it for a changed
+        // notice, which is a reconnect storm waiting to happen.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [state.status]);
 
     const signOut = useCallback(async () => {
         try {

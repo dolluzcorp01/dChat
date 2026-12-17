@@ -239,9 +239,17 @@ export default function AppShell() {
                 </div>
 
                 <div className="dz-rail-foot">
+                    {/* No overflow list in the rail's own menu, deliberately.
+                        The rail already shows every destination the person is
+                        allowed, so repeating three of them under the avatar
+                        gives two ways to reach the same page and makes the
+                        menu look like it holds something the rail does not.
+                        The rail menu is who you are and how to leave; the
+                        overflow list belongs to the phone tab bar, which is
+                        the only place that genuinely runs out of room. */}
                     <AccountMenu
                         viewer={viewer}
-                        overflow={phoneOverflow}
+                        overflow={[]}
                         onSignOut={signOut}
                     />
                 </div>
@@ -252,7 +260,10 @@ export default function AppShell() {
                 <Outlet context={{ viewer, can }} />
             </main>
 
-            {/* ---- the tab bar, below 760px ---- */}
+            {/* ---- the tab bar, below 760px ----
+                 This avatar DOES carry the overflow list, because the tab bar
+                 holds four destinations and a person allowed seven would
+                 otherwise have no way to reach the last three. ---- */}
             <nav className="dz-tabbar" aria-label="Main">
                 {phonePrimary.map((item) => (
                     <RailLink key={item.key} item={item} variant="tab" />

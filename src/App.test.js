@@ -12,9 +12,25 @@
 // Nothing in this file proves anybody is kept out of anything.
 
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
+
+// The socket is stubbed out. These tests are about the screen, and a real
+// socket.io client in jsdom would spend every test retrying a connection to
+// a port that is not there. The cut-off the socket delivers is proved
+// against a real gateway by the realtime tests, not here.
+let mockRealtimeHandlers = {};
+// Plain functions rather than jest.fn, because afterEach resets every mock
+// and a reset jest.fn forgets its implementation, so the handler would be
+// captured in the first test and nowhere after it.
+jest.mock("./realtime", () => ({
+    connectRealtime: (handlers) => {
+        mockRealtimeHandlers = handlers || {};
+        return {};
+    },
+    disconnectRealtime: () => {},
+}));
 
 // The rail and the phone tab bar are both in the document at every width:
 // CSS decides which one is visible, and jsdom has no layout, so a
@@ -282,4 +298,90 @@ describe("signing out", () => {
             expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument()
         );
     });
+});
+
+// ── The account menu ────────────────────────────────────────────
+
+// The rail and the phone tab bar each have their own avatar, and both are in
+// the document at every width because CSS decides which is seen. In DOM
+// order the rail comes first, so index 0 is the desktop menu and index 1 is
+// the phone one.
+const DESKTOP = 0;
+const PHONE = 1;
+
+const openMenu = async (which) => {
+    await userEvent.click(screen.getAllByRole("button", { name: /Account and more/ })[which]);
+};
+
+describe("the account menu", () => {
+    test("on desktop it is who you are and how to leave, and nothing else", async () => {
+        routes["/login/me"] = [200, SIGNED_IN];
+        render(<App />);
+        await railLink("Chats");
+
+        await openMenu(DESKTOP);
+
+        const menu = screen.getAllByRole("menu")[DESKTOP];
+        expect(menu).toHaveTextContent(SIGNED_IN.viewer.name);
+        expect(menu).toHaveTextContent(SIGNED_IN.viewer.email);
+
+        // The rail already shows every destination this person is allowed.
+        // Repeating three of them here would be two routes to the same page
+        // and would make the menu look like it held something extra.
+        const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+        expect(items.map((el) => el.textContent)).toEqual(["Sign out"]);
+    });
+
+    test("on a phone it carries the destinations the tab bar could not fit", async () => {
+        routes["/login/me"] = [200, SIGNED_IN];
+        render(<App />);
+        await railLink("Chats");
+
+        await openMenu(PHONE);
+
+        const menu = screen.getAllByRole("menu")[0];
+        const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+        const labels = items.map((el) => el.textContent);
+
+        // Four destinations fit the tab bar, so the fifth and sixth belong
+        // here. Without them a narrow window would make them unreachable.
+        expect(labels).toContain("Mailbox");
+        expect(labels).toContain("Apps");
+        expect(labels).toContain("Sign out");
+    });
+});
+
+// ── The brand ───────────────────────────────────────────────────
+
+test("the sign-in title carries the orange dot, like the wordmark above it", async () => {
+    routes["/login/me"] = [401, { message: "Not signed in." }];
+    const { container } = render(<App />);
+
+    const title = await screen.findByRole("heading", { name: /^dChat\s*\.$/, level: 1 });
+    // The dot is its own element so it can be orange while the word is not,
+    // which is how the Dolluz Corp. wordmark is built two lines above it.
+    expect(title.querySelector(".dz-signin-dot")).toHaveTextContent(".");
+    expect(container.querySelectorAll(".dz-signin-dot").length).toBe(2);
+});
+
+// ── The one minute cut-off, as the person sees it ───────────────────
+
+test("a connection the server cuts returns the app to sign-in, saying why", async () => {
+    // The server sweeps its open sockets every minute and says session:ended
+    // on the way out. This is the browser's half of that: the tab does not
+    // sit there looking signed in until somebody clicks something.
+    routes["/login/me"] = [200, SIGNED_IN];
+    render(<App />);
+    await railLink("Chats");
+
+    await waitFor(() => expect(mockRealtimeHandlers.onEnded).toBeDefined());
+
+    await act(async () => {
+        mockRealtimeHandlers.onEnded("Your session was ended by an administrator.");
+    });
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(
+        screen.getByText("Your session was ended by an administrator.")
+    ).toBeInTheDocument();
 });

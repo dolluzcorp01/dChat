@@ -14,11 +14,19 @@ over anything older.
 
 ## Status
 
-Phase 1, step 5 of 10. The runtime, the design tokens and app shell, the
-handover SQL, the two coupling modules and staff sign-in are in. A Dolluz
-employee with dChat access can sign in with their password and an emailed
-code, see the left rail the server allows them, and sign out. The destinations
-behind the rail are still placeholders: conversations arrive in phase 2.
+Phase 1, step 6 of 10. The runtime, the design tokens and app shell, the
+handover SQL, the two coupling modules, staff sign-in and the one minute
+cut-off are in. A Dolluz employee with dChat access can sign in with their
+password and an emailed code, see the left rail the server allows them, and
+sign out. The destinations behind the rail are still placeholders:
+conversations arrive in phase 2.
+
+Taking somebody's access away now reaches them while they are sitting there.
+Revoking a session, deactivating an employee or switching dChat off for them
+ends their open connection and returns their browser to the sign-in screen,
+with the reason, inside the minute. Removing somebody from a team does not
+sign them out, but it does stop that team's events reaching them, just as
+quickly.
 
 ## What is in here
 
@@ -30,7 +38,8 @@ One folder holds both halves, as every other dApp does.
 | `config/db.js` | Connection pool factory, one pool per database. |
 | `src/` | The React front end. |
 | `src/backend_routes/` | API route modules, and shared helpers under `utils/`. |
-| `server/auth/` | All coupling to dAdmin and dEpr. Nothing else may touch either. |
+| `server/auth/` | All coupling to dAdmin and dEpr, and the gate: the one place that decides whether somebody is still allowed. |
+| `server/realtime/` | The Socket.IO gateway and the sixty second sweep. Same Express server, same process. |
 | `sql/handover/` | Database changes for someone to run by hand. |
 | `docs/` | The build plan. Not committed while this repo is public. |
 
@@ -132,7 +141,7 @@ in, and that is worth seeing in one request.
 | `npm start` | React dev server on 3000 |
 | `npm run build` | Production bundle into `build/` |
 | `npm test` | Front end tests |
-| `npm run test:server` | Boundary tests. No database, runs anywhere. |
+| `npm run test:server` | Boundary tests and the timed cut-off tests. No database, runs anywhere. Takes about eight seconds, because some of it is genuinely waiting on a clock. |
 | `npm run test:grants` | Asks MySQL whether the grants really hold. Needs a local database with every handover file applied. Writes nothing. |
 | `node server.js` | API on 4015 |
 

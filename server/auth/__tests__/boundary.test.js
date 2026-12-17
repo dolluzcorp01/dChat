@@ -500,3 +500,134 @@ test("no dChat file contains an em dash or an en dash", () => {
     }
     assert.deepEqual(offenders, [], `dashes found in: ${offenders.join(", ")}`);
 });
+
+// ── 7. One gate, and no way round it ─────────────────────────────────────
+
+test("there is exactly one place that decides whether an EXISTING session is still allowed", () => {
+    // The promise is that revoking, deactivating or blocking cuts access
+    // within a minute, on REST and on open sockets alike. That promise is
+    // only as strong as the least careful copy of the check, so there must
+    // not be a second copy.
+    //
+    // The revoke list is the sharp edge of it. Reading it means comparing a
+    // revoke against a token's issue time, which means you are judging an
+    // existing session, which is the gate's job and nobody else's.
+    const allowed = new Set([
+        path.join(repoRoot, "server", "auth", "session.js"),   // the gate
+        path.join(repoRoot, "server", "auth", "dadmin.js"),    // the only reader of dadmin
+    ]);
+
+    const offenders = [];
+    for (const file of ownJsFiles(repoRoot)) {
+        if (allowed.has(file) || file.includes("__tests__")) continue;
+        const code = codeOf(fs.readFileSync(file, "utf8"));
+        if (/\brevokedAtSeconds\b/.test(code)) offenders.push(path.relative(repoRoot, file));
+    }
+    assert.deepEqual(
+        offenders,
+        [],
+        `these judge a session outside the gate: ${offenders.join(", ")}`
+    );
+});
+
+test("the only file that asks the directory directly, besides the gate, is the sign-in door", () => {
+    // Sign-in is allowed to call liveEmployee itself, and has to: there is
+    // no token yet, so there is no issue time to compare a revoke against
+    // and nothing for the gate to judge. It is checking whether somebody may
+    // START a session, which is a different question.
+    //
+    // What it must NOT do is also read the revoke list, because a file doing
+    // both is a second session check wearing a sign-in badge. The test above
+    // is what stops that; this one pins down who is allowed near the
+    // directory at all, so a third file cannot quietly join the list.
+    const allowed = new Set([
+        path.join(repoRoot, "server", "auth", "session.js"),
+        path.join(repoRoot, "server", "auth", "dadmin.js"),
+        path.join(repoRoot, "src", "backend_routes", "Login_server.js"),
+    ]);
+
+    const offenders = [];
+    for (const file of ownJsFiles(repoRoot)) {
+        if (allowed.has(file) || file.includes("__tests__")) continue;
+        const code = codeOf(fs.readFileSync(file, "utf8"));
+        if (/\bliveEmployee\b/.test(code)) offenders.push(path.relative(repoRoot, file));
+    }
+    assert.deepEqual(offenders, [], `these read the directory directly: ${offenders.join(", ")}`);
+});
+
+test("the socket gateway checks on connect, on every event, and on a sweep", () => {
+    // Three checks, and the sweep is the one that matters: a connection that
+    // only RECEIVES sends nothing, so the per-event check would never fire
+    // for the quiet tab that has been open since this morning.
+    const code = codeOf(
+        fs.readFileSync(path.join(repoRoot, "server", "realtime", "gateway.js"), "utf8")
+    );
+    assert.match(code, /io\.use\(/, "nothing checks the handshake");
+    assert.match(code, /socket\.use\(/, "nothing checks inbound events");
+    assert.match(code, /async function sweep\(\)/, "there is no sweep");
+    // The gateway must never decide for itself who is allowed.
+    assert.match(code, /require\("\.\.\/auth\/session"\)/);
+});
+
+test("the gate fails closed, and a blip is not a verdict", () => {
+    const code = codeOf(fs.readFileSync(path.join(repoRoot, "server", "auth", "session.js"), "utf8"));
+    // Everything the gate cannot answer becomes 503 "try again", never a
+    // silent pass. The shape of the module is what guarantees it: there is
+    // one try/catch and it returns cannotCheck.
+    assert.match(code, /catch\s*\([^)]*\)\s*\{[^}]*cannotCheck\(\)/s);
+    assert.match(code, /status:\s*503/);
+    // A session is never thrown away over an unreachable database.
+    assert.match(code, /clear:\s*false/);
+});
+
+test("the sweep covers both kinds of person, not just staff", () => {
+    // Client sign-in is built in a later step. The cut-off machinery is not
+    // waiting for it: if the client branch were missing here, it would be
+    // added later by somebody who did not know the sweep existed, and
+    // clients would quietly have no sixty second guarantee at all.
+    const code = codeOf(fs.readFileSync(path.join(repoRoot, "server", "auth", "session.js"), "utf8"));
+    assert.match(code, /gateEmployee/);
+    assert.match(code, /gateClient/);
+    assert.match(code, /sessions_revoked_at/);
+});
+
+// ── 8. The scaffolding that must never come back ─────────────────────────
+
+test("the view-as switch is gone, from the code and from the screen", () => {
+    // Before sign-in existed, the shell read ?as=client, ?as=employee or
+    // ?as=admin out of the address bar so the rail could be judged against
+    // the designs with no database behind it. A real session replaced it.
+    //
+    // It is checked here rather than simply deleted because that is the
+    // kind of scaffolding that gets added back during an afternoon of
+    // debugging and then ships: a way to assume another role, reachable by
+    // typing in the address bar, needing no password.
+    const offenders = [];
+    for (const file of ownJsFiles(repoRoot)) {
+        if (file.includes("__tests__")) continue;
+        const text = fs.readFileSync(file, "utf8");
+        const code = codeOf(text);
+        if (/\?as=/.test(code)) offenders.push(`${path.relative(repoRoot, file)} (?as=)`);
+        // Reading "as" out of the query string, by any of the usual routes.
+        if (/searchParams|useSearchParams|URLSearchParams/.test(code)) {
+            offenders.push(`${path.relative(repoRoot, file)} (reads the query string)`);
+        }
+    }
+    assert.deepEqual(offenders, [], `the view-as switch is back in: ${offenders.join(", ")}`);
+});
+
+test("nothing in dChat trusts the browser for who somebody is", () => {
+    // The rail draws what /login/me returned. Nothing is read from storage,
+    // because anything in localStorage is a value the person can edit, and a
+    // role read from there is a role anybody can award themselves.
+    const offenders = [];
+    for (const file of ownJsFiles(path.join(repoRoot, "src"))) {
+        if (file.includes("__tests__") || file.endsWith(".test.js")) continue;
+        if (file.includes(path.join("src", "backend_routes"))) continue;
+        const code = codeOf(fs.readFileSync(file, "utf8"));
+        if (/localStorage|sessionStorage/.test(code)) {
+            offenders.push(path.relative(repoRoot, file));
+        }
+    }
+    assert.deepEqual(offenders, [], `these keep session state in the browser: ${offenders.join(", ")}`);
+});

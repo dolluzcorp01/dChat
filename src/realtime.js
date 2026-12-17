@@ -1,0 +1,75 @@
+// The browser's end of the socket.
+//
+// One connection for the whole app, opened when somebody is signed in and
+// closed when they are not. Later screens subscribe to it; nothing here
+// knows anything about messages yet.
+//
+// THE PART THAT MATTERS TODAY is session:ended. The server cuts a connection
+// within a minute of an administrator revoking, deactivating or blocking an
+// account, and it says so on the way out. Without this, the tab would sit
+// there looking signed in, quietly receiving nothing, until the person
+// clicked something. With it, the app returns to the sign-in screen by
+// itself and says why.
+//
+// Reconnection is left ON, deliberately. A laptop closing its lid should not
+// mean signing in again. Somebody who has genuinely been cut off cannot get
+// back in by reconnecting: the handshake runs the same check, so the
+// reconnection attempt is refused and the connect_error below is what the
+// person sees.
+
+import { io } from "socket.io-client";
+import { API_BASE } from "./api";
+
+let socket = null;
+
+export function connectRealtime({ onEnded, onTeams } = {}) {
+    if (socket) return socket;
+
+    socket = io(API_BASE, {
+        // The session cookie is httpOnly, so the browser has to be told to
+        // send it. Without this the handshake arrives with no cookie at all
+        // and is refused as "not signed in".
+        withCredentials: true,
+        transports: ["polling", "websocket"],
+        reconnectionDelay: 1000,
+        reconnectionDelayMax: 10000,
+    });
+
+    // Cut off by the server. Told, not just dropped.
+    socket.on("session:ended", (payload) => {
+        const message = (payload && payload.message) || "";
+        // Stop trying to come back. The reason is not going to change by
+        // asking again, and a reconnect loop against a refused handshake is
+        // noise in the log for no benefit.
+        socket.io.opts.reconnection = false;
+        if (onEnded) onEnded(message);
+    });
+
+    // Team membership changed under an open connection.
+    socket.on("session:teams", (payload) => {
+        if (onTeams) onTeams((payload && payload.teams) || []);
+    });
+
+    // The handshake itself was refused. Same situation as above, reached a
+    // different way: a tab that was asleep when the account was switched off
+    // wakes up and is turned away at the door.
+    socket.on("connect_error", (err) => {
+        const message = err && err.message ? err.message : "";
+        // "websocket error", "xhr poll error" and friends are transport
+        // problems, not access problems, and must not sign anybody out.
+        // Anything the gate said comes through as a plain sentence.
+        if (/session|access|administrator|signed in/i.test(message)) {
+            socket.io.opts.reconnection = false;
+            if (onEnded) onEnded(message);
+        }
+    });
+
+    return socket;
+}
+
+export function disconnectRealtime() {
+    if (!socket) return;
+    socket.removeAllListeners();
+    socket.disconnect();
+    socket = null;
+}

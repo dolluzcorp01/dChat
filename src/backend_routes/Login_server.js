@@ -54,6 +54,7 @@ const jwt = require("jsonwebtoken");
 const { rateLimit } = require("express-rate-limit");
 
 const dadmin = require("../../server/auth/dadmin");
+const sessionGate = require("../../server/auth/session");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
 const { isOn } = require("./utils/settings");
@@ -181,16 +182,25 @@ function clearSession(res) {
     res.clearCookie("dolluzcorp_token", portalCookieOptions());
 }
 
-// ── Who is calling ───────────────────────────────────────────────────────
-// ONE place decides, so no route can check less than another.
+// ── Who is calling ────────────────────────────────────────────
+// Two halves, kept apart on purpose.
 //
-// Fails CLOSED on a database error. The revoke read and the employee re-read
-// both throw rather than returning a maybe, because CLAUDE.md promises that
-// revoking, deactivating or blocking cuts access within a minute, and that is
-// not a promise with "unless the database hiccups" attached.
-async function resolveSession(req) {
-    const token = req.cookies?.dChat_token || req.cookies?.dolluzcorp_token;
-    if (!token) return { ok: false, status: 401, message: "Not signed in." };
+// THIS file turns a browser cookie into a principal: a kind, an id and the
+// moment the token was issued. That is a web concern and it belongs beside
+// the code that writes the cookies.
+//
+// server/auth/session.js then decides whether that principal is still
+// allowed. That is an access concern, it is the same question for a REST
+// request and for a socket event, and there is exactly one copy of it.
+//
+// The socket gateway calls principalFromCookies and then the same gate, so
+// an open connection is judged by the identical rule as a page load.
+
+// Cookie to principal. No database, no decisions: just "who does this token
+// claim to be, and is the signature real".
+function principalFromCookies(cookies) {
+    const token = cookies?.dChat_token || cookies?.dolluzcorp_token;
+    if (!token) return { error: { status: 401, message: "Not signed in.", clear: false } };
 
     let decoded;
     try {
@@ -198,39 +208,30 @@ async function resolveSession(req) {
     } catch (e) {
         // Expired or tampered with. Both are "sign in again", and the
         // difference is not the caller's business.
-        return { ok: false, status: 401, message: "Your session has ended. Sign in again.", clear: true };
+        return { error: { status: 401, message: sessionGate.SESSION_OVER, clear: true } };
     }
 
     if (!decoded || !decoded.emp_id) {
-        return { ok: false, status: 401, message: "Your session has ended. Sign in again.", clear: true };
+        return { error: { status: 401, message: sessionGate.SESSION_OVER, clear: true } };
     }
 
     // A challenge token proves only that the password step passed. It must
-    // never authenticate a real request, or the emailed code could be skipped
-    // entirely by presenting the challenge as a session.
+    // never authenticate a real request or open a socket, or the emailed
+    // code could be skipped entirely by presenting the challenge as a
+    // session.
     if (decoded.stage) {
-        return { ok: false, status: 401, message: "Your session has ended. Sign in again.", clear: true };
+        return { error: { status: 401, message: sessionGate.SESSION_OVER, clear: true } };
     }
 
-    try {
-        const revokedSec = await dadmin.revokedAtSeconds(decoded.emp_id);
-        if (revokedSec !== null && decoded.iat && revokedSec > decoded.iat) {
-            return { ok: false, status: 401, message: "Your session was ended by an administrator.", clear: true };
-        }
+    return { principal: { kind: "employee", id: decoded.emp_id, iat: decoded.iat } };
+}
 
-        // The token only says who signed in, possibly days ago. Whether that
-        // person may STILL use dChat is asked of the employee record on every
-        // single request.
-        const actor = await dadmin.liveEmployee(decoded.emp_id);
-        if (!actor) {
-            return { ok: false, status: 401, message: "Your dChat access has been switched off.", clear: true };
-        }
-
-        return { ok: true, actor };
-    } catch (e) {
-        console.error("session check failed:", e.message);
-        return { ok: false, status: 503, message: "dChat cannot reach its directory right now. Try again shortly." };
-    }
+// Cookie to allowed actor, in one call. Used by verifyJWT below and by
+// nothing else: every route goes through the middleware.
+async function resolveSession(req) {
+    const read = principalFromCookies(req.cookies);
+    if (read.error) return { ok: false, ...read.error };
+    return sessionGate.gate(read.principal);
 }
 
 // Exported for every later route and for the socket gateway.
@@ -242,6 +243,10 @@ function verifyJWT(req, res, next) {
         }
         req.actor = s.actor;
         req.emp_id = s.actor.emp_id;
+        // The caller's teams, read on this request and not a moment earlier.
+        // Every scoped query uses this rather than asking again, so one
+        // request cannot see two different team lists part way through.
+        req.teams = s.teams;
         next();
     }).catch((e) => {
         console.error("session middleware failed:", e.message);
@@ -588,6 +593,8 @@ router.post("/logout", (req, res) => {
 module.exports = router;
 module.exports.verifyJWT = verifyJWT;
 module.exports.resolveSession = resolveSession;
+module.exports.principalFromCookies = principalFromCookies;
+module.exports.clearSession = clearSession;
 module.exports.maskEmail = maskEmail;
 module.exports.initialsOf = initialsOf;
 module.exports.SIGNIN_FAILED = SIGNIN_FAILED;

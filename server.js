@@ -139,7 +139,10 @@ app.use(helmet({
             "img-src": ["'self'", "data:", "blob:"],
             "media-src": ["'self'", "blob:"],
             "font-src": ["'self'", "data:"],
-            "connect-src": ["'self'", "ws:", "wss:"],
+            // The socket, and nothing else. In production only the
+            // encrypted scheme: allowing plain ws: there would let a
+            // downgraded connection carry message traffic in the clear.
+            "connect-src": isProd ? ["'self'", "wss:"] : ["'self'", "ws:", "wss:"],
             "frame-ancestors": ["'none'"],
             "frame-src": ["'none'"],
             "object-src": ["'none'"],
@@ -387,6 +390,28 @@ app.use((err, req, res, next) => {
 let banner = null;
 
 const server = app.listen(port);
+
+// ── Realtime, on the same server ──────────────────────────────────
+// ONE Express server, ONE http server, ONE pm2 process in fork mode. Not a
+// second port and not a second process: Socket.IO across workers needs an
+// adapter to pass events between them, and without one the symptom is
+// messages that reach some people and not others, intermittently, which is
+// a miserable thing to debug.
+//
+// Attached after listen, so engine.io takes over the /socket.io path ahead
+// of Express and the production catch-all never sees a handshake.
+//
+// Everything about why this exists - the connect check, the per-event check
+// and the sixty second sweep - is in the header of the gateway itself.
+const realtime = require("./server/realtime/gateway").attach(server);
+
+// Shut the sweep and the open connections down cleanly, so a restart does
+// not leave the directory being polled by a process that is going away.
+for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.once(signal, () => {
+        realtime.stop().finally(() => process.exit(0));
+    });
+}
 
 server.on("listening", () => {
     banner = setTimeout(() => {

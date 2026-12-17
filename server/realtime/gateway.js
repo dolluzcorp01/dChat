@@ -1,0 +1,354 @@
+// ============================================================================
+//  The Socket.IO gateway, and the one minute cut-off.
+//
+//  THE PROBLEM THIS SOLVES. A REST request is checked when it arrives, so
+//  revoking somebody takes effect on their very next click. A socket is
+//  checked when it OPENS and then stays open for hours. Without something
+//  here, an administrator could revoke an account at nine o'clock and the
+//  browser already connected would keep receiving every message in every
+//  team until the person closed the tab. CLAUDE.md gives that one minute,
+//  and this file is the whole of how that is kept.
+//
+//  THREE CHECKS, NOT ONE:
+//
+//    1. On connect. Same gate as a REST request. A socket cannot be opened
+//       by a token that would be refused by a page load.
+//
+//    2. On every inbound event. An event arriving on an open connection is
+//       a request like any other and is treated as one. Answered from a
+//       five second memory of the last check, so a burst of typing is not a
+//       burst of queries, and five seconds is well inside the minute.
+//
+//    3. On a sweep, every sixty seconds. This is the one that matters,
+//       because a connection sitting there receiving messages sends nothing
+//       and would never trip check 2. The sweep re-asks for every open
+//       connection whether that person is still allowed and still in the
+//       same teams, with no cache at all.
+//
+//  WHAT THE SWEEP CATCHES. Revoked, deactivated, dChat access switched off,
+//  the employee record deleted, a client user blocked, and removal from a
+//  team. The first five end the connection. The last one does not: being
+//  taken off one team is not being thrown out of dChat, so the connection
+//  stays and simply leaves that team's room, which stops the events.
+//
+//  ONE PROCESS. pm2 fork mode, never cluster. Socket.IO in cluster mode
+//  needs an adapter to pass events between workers, and without one the
+//  symptom is messages that arrive for some people and not others,
+//  intermittently. CLAUDE.md says one process and this is why.
+// ============================================================================
+
+const { Server } = require("socket.io");
+
+const sessionGate = require("../auth/session");
+const { sameTeams } = require("../../src/backend_routes/utils/teams");
+const { getSetting } = require("../../src/backend_routes/utils/settings");
+
+const isProd = () => process.env.NODE_ENV === "production";
+
+// How long a connection may answer an event from its last check before it
+// has to ask again. Short enough to be invisible inside the one minute
+// promise, long enough that a busy conversation is not a query per keypress.
+const EVENT_CACHE_MS = 5 * 1000;
+
+// THE DEADLINE IS NOT THE INTERVAL, and conflating the two is how a promise
+// of "within a minute" quietly becomes "a minute and a bit".
+//
+// session_recheck_seconds is the DEADLINE: the longest anybody may keep a
+// connection after their access is taken away. The worst case for a single
+// connection is a revoke landing one millisecond after a sweep passed it,
+// so it waits a whole interval, plus however long that sweep then takes to
+// reach it. Sweeping every sixty seconds therefore misses a sixty second
+// deadline, every time, by the duration of the sweep.
+//
+// So the sweep runs at a fraction of the deadline, leaving the rest as room
+// for the sweep itself. At the shipped sixty seconds that is a sweep every
+// forty eight, and twelve seconds of headroom for a server with a lot of
+// connections and a slow moment.
+const DEADLINE_MIN_SECONDS = 5;
+const DEADLINE_MAX_SECONDS = 60;
+const SWEEP_FRACTION = 0.8;
+
+const intervalFor = (deadlineSeconds) =>
+    Math.max(1, Math.round(deadlineSeconds * SWEEP_FRACTION));
+
+// ── Cookies off a raw header ─────────────────────────────────────────────
+// A socket handshake is not an Express request, so cookie-parser has not run
+// and there is no req.cookies. Six lines rather than a dependency.
+//
+// Split on the FIRST "=" only: a cookie value may contain more of them.
+function cookiesFrom(header) {
+    const out = {};
+    if (!header || typeof header !== "string") return out;
+    for (const part of header.split(";")) {
+        const at = part.indexOf("=");
+        if (at < 1) continue;
+        const name = part.slice(0, at).trim();
+        if (!name) continue;
+        try {
+            out[name] = decodeURIComponent(part.slice(at + 1).trim());
+        } catch (e) {
+            out[name] = part.slice(at + 1).trim();
+        }
+    }
+    return out;
+}
+
+// ── Rooms ────────────────────────────────────────────────────────────────
+// Two kinds, and both are prefixed so a team id can never be mistaken for a
+// person's id. Everything dChat ever emits goes to one of these, never to a
+// bare socket id, so an event cannot be addressed to a connection whose
+// right to receive it has not been established.
+const personRoom = (actor) =>
+    actor.kind === "client" ? `user:c:${actor.client_user_id}` : `user:e:${actor.emp_id}`;
+
+const teamRoom = (teamId) => `team:${teamId}`;
+
+// ── How often to sweep ───────────────────────────────────────────────────
+// Re-read each time round, so changing the setting takes effect on the next
+// sweep rather than at the next restart. Falls back to the promise itself if
+// the setting cannot be read.
+async function deadlineSeconds() {
+    try {
+        const raw = Number(await getSetting("session_recheck_seconds"));
+        if (!Number.isFinite(raw)) return DEADLINE_MAX_SECONDS;
+        return Math.min(DEADLINE_MAX_SECONDS, Math.max(DEADLINE_MIN_SECONDS, Math.round(raw)));
+    } catch (e) {
+        return DEADLINE_MAX_SECONDS;
+    }
+}
+
+// ── Cutting somebody off ─────────────────────────────────────────────────
+// Told, then disconnected. A socket that simply vanishes makes the front end
+// show a reconnecting spinner for somebody who will never be let back in,
+// and they are left guessing. One event carrying the server's own wording,
+// then the connection closes.
+function cutOff(socket, message) {
+    try {
+        socket.emit("session:ended", { message });
+    } catch (e) {
+        // Already gone. Nothing to say.
+    }
+    socket.disconnect(true);
+}
+
+// ── Attach ───────────────────────────────────────────────────────────────
+// options.gate and options.principalFromCookies exist so a test can drive
+// the cut-off with a directory it controls, and so the timing can be proved
+// in seconds rather than in minutes. Neither is used in production: the
+// defaults are the real gate and the real cookie reader.
+function attach(httpServer, options = {}) {
+    const gate = options.gate || sessionGate.gate;
+    const readPrincipal =
+        options.principalFromCookies ||
+        require("../../src/backend_routes/Login_server").principalFromCookies;
+    const fixedSweep = options.recheckSeconds;
+    // Also test-only. A real connection may answer five seconds of events
+    // from one check; a test that had to sit through that for every case
+    // would take a minute to run and would stop being run.
+    const eventCacheMs =
+        options.eventCacheMs === undefined ? EVENT_CACHE_MS : options.eventCacheMs;
+
+    const allowedOrigins = [
+        "https://dchat.dolluzcorp.com",
+        "https://dadmin.dolluzcorp.com",
+    ];
+
+    const io = new Server(httpServer, {
+        // Same answer as the Express CORS delegate, for the same reasons. A
+        // websocket handshake is a cross-origin request and is refused by
+        // default, so this is not optional.
+        cors: {
+            origin: (origin, cb) => {
+                if (!origin) return cb(null, true);
+                const normalized = origin.replace(/\/$/, "");
+                if (allowedOrigins.includes(normalized)) return cb(null, true);
+                if (!isProd() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)) {
+                    return cb(null, true);
+                }
+                return cb(new Error("Not allowed by CORS"));
+            },
+            credentials: true,
+        },
+        // The cookie has to come with the handshake or there is nobody to
+        // check. Polling first, then an upgrade, because a corporate proxy
+        // that blocks websockets should degrade rather than fail.
+        transports: ["polling", "websocket"],
+        // A dead connection should be noticed in well under the minute this
+        // file is about, so a sweep is not counting sockets that are already
+        // gone.
+        pingInterval: 20 * 1000,
+        pingTimeout: 20 * 1000,
+        maxHttpBufferSize: 1e6,
+    });
+
+    // ── Check 1: on connect ──────────────────────────────────────────────
+    io.use(async (socket, next) => {
+        const cookies = cookiesFrom(socket.handshake.headers.cookie);
+        const read = readPrincipal(cookies);
+        if (read.error) return next(new Error(read.error.message));
+
+        const decision = await gate(read.principal);
+        if (!decision.ok) return next(new Error(decision.message));
+
+        socket.data.principal = read.principal;
+        socket.data.actor = decision.actor;
+        socket.data.teams = decision.teams;
+        socket.data.checkedAt = Date.now();
+        next();
+    });
+
+    io.on("connection", (socket) => {
+        const actor = socket.data.actor;
+
+        socket.join(personRoom(actor));
+        for (const id of socket.data.teams) socket.join(teamRoom(id));
+
+        // ── Check 2: every inbound event ─────────────────────────────────
+        // Socket.IO runs this before the handler for anything the client
+        // sends. A refused event does not just fail: the connection is cut,
+        // because an event from somebody who is no longer allowed means the
+        // sweep has not come round yet and there is no reason to wait for it.
+        socket.use(async (packet, next) => {
+            const age = Date.now() - (socket.data.checkedAt || 0);
+            if (age < eventCacheMs) return next();
+
+            try {
+                const decision = await gate(socket.data.principal);
+                if (!decision.ok) {
+                    // A directory we cannot reach is not a reason to throw
+                    // somebody out. The event is refused, the connection
+                    // stays, and the sweep will try again.
+                    if (decision.reason === "unreachable") {
+                        return next(new Error(decision.message));
+                    }
+                    cutOff(socket, decision.message);
+                    return next(new Error(decision.message));
+                }
+                applyDecision(socket, decision);
+                next();
+            } catch (e) {
+                console.error("socket event check failed:", e.message);
+                next(new Error("dChat cannot reach its directory right now. Try again shortly."));
+            }
+        });
+
+        // Who the server thinks you are, and which teams it is currently
+        // willing to deliver to you. A real event, and the one a test uses
+        // to prove the per-event check without waiting for a sweep.
+        socket.on("session:whoami", (ack) => {
+            if (typeof ack !== "function") return;
+            ack({
+                name: actor.name,
+                kind: actor.kind,
+                teams: socket.data.teams,
+            });
+        });
+
+        socket.emit("session:ready", { teams: socket.data.teams });
+    });
+
+    // ── Check 3: the sweep ───────────────────────────────────────────────
+    // Every open connection, re-asked from scratch. This is the check that
+    // keeps the promise, because the connections that matter most are the
+    // quiet ones: somebody who has the tab open and is only receiving.
+    let timer = null;
+    let stopped = false;
+    let running = false;
+
+    async function sweep() {
+        // Never two at once. If the directory is slow, overlapping sweeps
+        // would multiply the queries at exactly the moment it can least
+        // afford them.
+        if (running || stopped) return;
+        running = true;
+
+        try {
+            const sockets = Array.from(io.sockets.sockets.values());
+            for (const socket of sockets) {
+                if (stopped) break;
+                if (!socket.connected || !socket.data.principal) continue;
+
+                let decision;
+                try {
+                    decision = await gate(socket.data.principal);
+                } catch (e) {
+                    console.error("sweep could not check a connection:", e.message);
+                    continue;
+                }
+
+                if (!decision.ok) {
+                    // Same rule as above: unreachable is not a verdict.
+                    if (decision.reason === "unreachable") continue;
+                    cutOff(socket, decision.message);
+                    continue;
+                }
+
+                applyDecision(socket, decision);
+            }
+        } finally {
+            running = false;
+        }
+    }
+
+    // Joining and leaving rooms when a membership changes, in one place so
+    // the event check and the sweep cannot do it differently.
+    function applyDecision(socket, decision) {
+        socket.data.actor = decision.actor;
+        socket.data.checkedAt = Date.now();
+
+        if (sameTeams(socket.data.teams, decision.teams)) return;
+
+        const before = new Set(socket.data.teams);
+        const after = new Set(decision.teams);
+
+        // Left first. Being removed from a team has to stop the events at
+        // once, and a slow join should never delay it.
+        for (const id of before) if (!after.has(id)) socket.leave(teamRoom(id));
+        for (const id of after) if (!before.has(id)) socket.join(teamRoom(id));
+
+        socket.data.teams = decision.teams;
+        socket.emit("session:teams", { teams: decision.teams });
+    }
+
+    async function loop() {
+        if (stopped) return;
+
+        // Timed from the START of the sweep, not the end, so a sweep that
+        // takes four seconds does not push the next one four seconds later
+        // and the cadence out past the deadline. A sweep slower than its own
+        // interval starts the next one at once, which is the right answer:
+        // at that point the server is the bottleneck and the promise is
+        // what matters.
+        const startedAt = Date.now();
+        await sweep();
+        if (stopped) return;
+
+        const deadline = fixedSweep || (await deadlineSeconds());
+        const wait = Math.max(0, intervalFor(deadline) * 1000 - (Date.now() - startedAt));
+
+        timer = setTimeout(loop, wait);
+        // Never hold the process open for a sweep.
+        if (timer.unref) timer.unref();
+    }
+
+    // The first sweep is one interval away, not immediate: everything
+    // currently connected was checked on connect.
+    const first = setTimeout(loop, intervalFor(fixedSweep || DEADLINE_MAX_SECONDS) * 1000);
+    if (first.unref) first.unref();
+    timer = first;
+
+    async function stop() {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+        await io.close();
+    }
+
+    // Exposed so later steps can emit into a team room without reaching for
+    // a global, and so a test can force a sweep rather than wait for one.
+    return { io, stop, sweep, teamRoom, personRoom };
+}
+
+module.exports = {
+    attach, cookiesFrom, teamRoom, personRoom,
+    EVENT_CACHE_MS, DEADLINE_MAX_SECONDS, SWEEP_FRACTION, intervalFor,
+};
