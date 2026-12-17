@@ -32,6 +32,7 @@
 }
 
 .dz-rail-mark {
+    font-family: var(--dz-font-heading);
     font-size: var(--dz-text-xl);
     font-weight: 700;
     letter-spacing: -0.02em;

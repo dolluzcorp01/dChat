@@ -91,16 +91,13 @@ app.use(helmet({
             // per build is the better answer and is a step 2 job, once there
             // is a build to hash.
             "script-src": ["'self'", "'unsafe-inline'"],
-            // The two Google Fonts origins are named because public/index.html
-            // loads Poppins from them, the same way dAttendance does. Named
-            // origins, not a wildcard, so this is still a strict policy.
-            // Self-hosting the font would let both lines drop back to 'self',
-            // and would stop Google seeing who opens the app. Flagged in
-            // index.html as a decision rather than taken quietly.
-            "style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+            // No third party is named anywhere in this policy. Poppins and
+            // Inter are served from our own build, so a font request cannot
+            // tell anyone outside our own origin that dChat was opened.
+            "style-src": ["'self'", "'unsafe-inline'"],
             "img-src": ["'self'", "data:", "blob:"],
             "media-src": ["'self'", "blob:"],
-            "font-src": ["'self'", "data:", "https://fonts.gstatic.com"],
+            "font-src": ["'self'", "data:"],
             "connect-src": ["'self'", "ws:", "wss:"],
             "frame-ancestors": ["'none'"],
             "frame-src": ["'none'"],
@@ -140,20 +137,34 @@ const allowedOrigins = [
 const isLocalhostOrigin = (origin) =>
     /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 
-app.use(cors({
-    origin: (origin, callback) => {
-        if (!origin) return callback(null, true);   // same-origin, server to server, health checks
+// The delegate form, not the plain object, because the answer depends on the
+// request and not only on the Origin header. A browser fetches a font in CORS
+// mode even when the font sits on the page's own origin, so a check that looks
+// at Origin alone will block the app's own stylesheet from loading its own
+// fonts. That is exactly what happened: every woff2 came back 403.
+app.use(cors((req, callback) => {
+    const origin = req.headers.origin;
 
-        const normalizedOrigin = origin.replace(/\/$/, "");
+    const decide = (allowed) => callback(
+        allowed ? null : new Error("Not allowed by CORS"),
+        { origin: allowed, credentials: true, exposedHeaders: ["Content-Disposition"] }
+    );
 
-        if (allowedOrigins.includes(normalizedOrigin)) return callback(null, true);
-        if (!isProd && isLocalhostOrigin(normalizedOrigin)) return callback(null, true);
+    // No Origin at all: server to server, health checks, curl.
+    if (!origin) return decide(true);
 
-        console.error("❌ Blocked by CORS:", origin);
-        return callback(new Error("Not allowed by CORS"));
-    },
-    credentials: true,
-    exposedHeaders: ["Content-Disposition"],   // so blob downloads can read the filename
+    const normalizedOrigin = origin.replace(/\/$/, "");
+
+    // Same origin as the request itself. Never a cross-origin request, whatever
+    // host dChat happens to be served from, so the allowlist does not apply.
+    const self = `${req.protocol}://${req.headers.host}`;
+    if (normalizedOrigin === self) return decide(true);
+
+    if (allowedOrigins.includes(normalizedOrigin)) return decide(true);
+    if (!isProd && isLocalhostOrigin(normalizedOrigin)) return decide(true);
+
+    console.error("❌ Blocked by CORS:", origin);
+    return decide(false);
 }));
 
 // ── Body parsing and cookies ─────────────────────────────────────────────

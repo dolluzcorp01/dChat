@@ -15,17 +15,10 @@
   <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
   <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
 
-  <!-- Poppins, the same way dAttendance loads it, so the two apps read as one
-       family. NOTE: this is a request to Google on every first load, which
-       means Google sees the address of everyone who opens dChat. Fonts are
-       not patient data, so this is not a HIPAA problem, but self-hosting the
-       two weights we actually use would remove the third party entirely and
-       let the content policy drop these two origins. Worth doing; raised as a
-       decision rather than taken quietly. -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet"
-    href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" />
+  <!-- No font links. Poppins (headings) and Inter (body) are served from
+       src/fonts and declared in src/index.css, so nothing about who opens
+       dChat leaves our own origin, and the content policy names no third
+       party at all. See src/fonts/README.txt. -->
 
   <title>dChat</title>
 </head>
