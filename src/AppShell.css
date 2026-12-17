@@ -9,40 +9,64 @@
 
 /* ===========================================================================
    The rail
+
+   Every number here was measured off the frozen F1 screens, not guessed:
+   rail 84 wide, logo 44 square with a 14 radius sitting 16 from the top,
+   entries on a 64 pitch with a 68 by 52 pill at radius 12, avatar 40 across
+   sitting 18 off the bottom.
    =========================================================================== */
 
 .dz-rail {
     width: var(--dz-rail-w);
     flex: 0 0 var(--dz-rail-w);
-    background: var(--dz-navy);
-    color: var(--dz-on-dark);
+    background: var(--dz-rail-bg);
+    color: var(--dz-rail-ink);
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    padding: var(--dz-space-3) var(--dz-space-2);
-    gap: var(--dz-space-2);
+    /* 8 each side leaves the 68 wide pill centred in the 84 wide rail. */
+    padding: var(--dz-space-4) var(--dz-space-2) 18px;
+    /* No divider against the page. F1 separates the two with the colour
+       change alone: white rail, paper page. */
 }
 
 .dz-rail-brand {
     display: flex;
     align-items: center;
     justify-content: center;
-    height: 44px;
     flex: 0 0 auto;
+    margin-bottom: var(--dz-space-4);
 }
 
+/* The mark: navy rounded square, white "d", orange dot. */
 .dz-rail-mark {
+    width: 44px;
+    height: 44px;
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-navy);
+    color: var(--dz-on-dark);
     font-family: var(--dz-font-heading);
     font-size: var(--dz-text-xl);
     font-weight: 700;
     letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    /* The glyph sits a shade high in its box; nudge it onto the optical
+       centre of the square. */
+    line-height: 1;
+    padding-bottom: 2px;
+}
+
+.dz-rail-mark-dot {
     color: var(--dz-orange);
 }
 
 .dz-rail-links {
     display: flex;
     flex-direction: column;
-    gap: var(--dz-space-1);
+    /* 64 pitch minus the 52 pill. */
+    gap: 12px;
     overflow-y: auto;
     flex: 1 1 auto;
     /* The rail must never become the thing that scrolls the page. */
@@ -51,8 +75,7 @@
 
 .dz-rail-foot {
     flex: 0 0 auto;
-    padding-top: var(--dz-space-2);
-    border-top: 1px solid var(--dz-on-dark-line);
+    padding-top: var(--dz-space-3);
 }
 
 /* ---- a rail entry: icon above label, always both ---- */
@@ -61,52 +84,43 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: var(--dz-space-1);
-    padding: var(--dz-space-2) var(--dz-space-1);
-    border-radius: var(--dz-radius);
+    justify-content: center;
+    gap: 3px;
+    min-height: var(--dz-rail-item-h);
+    padding: var(--dz-space-1) 2px;
+    border-radius: var(--dz-radius-md);
     text-decoration: none;
-    color: var(--dz-on-dark-muted);
+    color: var(--dz-rail-ink);
     transition: background var(--dz-ease), color var(--dz-ease);
-    position: relative;
 }
 
 .dz-rail-link:hover {
-    background: var(--dz-navy-2);
-    color: var(--dz-on-dark);
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
 }
 
-.dz-rail-link.is-active {
-    background: var(--dz-navy-2);
-    color: var(--dz-on-dark);
+/* The active entry is a filled pill, not only a colour. Somebody who cannot
+   separate the two colours still sees a shape appear. */
+.dz-rail-link.is-active,
+.dz-rail-link.is-active:hover {
+    background: var(--dz-rail-active-bg);
+    color: var(--dz-rail-active-ink);
 }
 
-/* The active marker is a bar, not only a colour change, so it does not depend
-   on telling two similar greys apart. */
-.dz-rail-link.is-active::before {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 3px;
-    height: 24px;
-    border-radius: 0 2px 2px 0;
-    background: var(--dz-orange);
-}
-
-.dz-rail-link.is-active .dz-rail-icon {
-    color: var(--dz-orange);
+.dz-rail-link.is-active .dz-rail-label {
+    font-weight: 600;
 }
 
 .dz-rail-icon {
-    font-size: 19px;
+    font-size: 21px;
     line-height: 1;
     display: flex;
 }
 
 .dz-rail-label {
     font-size: var(--dz-text-xs);
-    line-height: 1.25;
+    font-weight: 500;
+    line-height: 1.2;
     text-align: center;
     /* "Command centre" is two words and must not be cut off or ellipsed.
        It wraps, and the entry grows. */
@@ -124,41 +138,38 @@
 .dz-avatar-button {
     width: 100%;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    gap: var(--dz-space-1);
+    justify-content: center;
     background: none;
     border: 0;
-    padding: var(--dz-space-2) var(--dz-space-1);
-    border-radius: var(--dz-radius);
-    color: var(--dz-on-dark-muted);
-    transition: background var(--dz-ease), color var(--dz-ease);
+    padding: var(--dz-space-1);
+    border-radius: var(--dz-radius-md);
+    transition: background var(--dz-ease);
 }
 
 .dz-avatar-button:hover {
-    background: var(--dz-navy-2);
-    color: var(--dz-on-dark);
+    background: var(--dz-surface-2);
 }
 
+/* F1 shows the signed-in person as a bare circle, with no name under it.
+   The name is in the menu the circle opens, and in the screen reader label.
+
+   Navy rather than orange: in F1 this circle is a person, not a nav item,
+   and an orange circle directly under an orange pill reads as a second
+   active entry. Per-person avatar colours arrive with the people work. */
 .dz-avatar {
-    width: 34px;
-    height: 34px;
+    width: 40px;
+    height: 40px;
     border-radius: 50%;
-    background: var(--dz-orange);
+    background: var(--dz-navy);
     color: var(--dz-on-dark);
     font-size: var(--dz-text-sm);
     font-weight: 700;
+    letter-spacing: 0.02em;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-}
-
-.dz-avatar-name {
-    font-size: var(--dz-text-xs);
-    line-height: 1.2;
-    text-align: center;
-    overflow-wrap: anywhere;
 }
 
 .dz-avatar-menu {
@@ -258,6 +269,9 @@
         padding-bottom: calc(var(--dz-tabbar-h) + env(safe-area-inset-bottom, 0px));
     }
 
+    /* Light, like the rail. F1 page 8 shows a white bar with a hairline
+       above it, labels in the same slate, and the active one in the same
+       burnt orange. */
     .dz-tabbar {
         display: flex;
         position: fixed;
@@ -266,7 +280,8 @@
         bottom: 0;
         height: calc(var(--dz-tabbar-h) + env(safe-area-inset-bottom, 0px));
         padding-bottom: env(safe-area-inset-bottom, 0px);
-        background: var(--dz-navy);
+        background: var(--dz-rail-bg);
+        border-top: 1px solid var(--dz-line);
         align-items: stretch;
         z-index: 40;
     }
@@ -281,21 +296,19 @@
         justify-content: center;
         border-radius: 0;
         padding: var(--dz-space-1);
+        min-height: 0;
     }
 
-    /* On the tab bar the active marker sits on top, not on the left. */
-    .dz-tabbar .dz-rail-link.is-active::before {
-        left: 50%;
-        top: 0;
-        transform: translateX(-50%);
-        width: 26px;
-        height: 3px;
-        border-radius: 0 0 2px 2px;
-    }
-
+    /* No pill on the tab bar. F1 marks the active tab with weight and
+       colour alone, because a pill in a 60px bar crowds the label. */
     .dz-tabbar .dz-rail-link.is-active,
+    .dz-tabbar .dz-rail-link.is-active:hover,
     .dz-tabbar .dz-rail-link:hover {
         background: none;
+    }
+
+    .dz-tabbar .dz-rail-link.is-active {
+        color: var(--dz-rail-active-ink);
     }
 
     .dz-tabbar .dz-avatar-button {
@@ -305,8 +318,8 @@
     }
 
     .dz-tabbar .dz-avatar {
-        width: 26px;
-        height: 26px;
+        width: 30px;
+        height: 30px;
         font-size: var(--dz-text-xs);
     }
 
@@ -316,8 +329,7 @@
         right: var(--dz-space-2);
     }
 
-    .dz-tabbar .dz-rail-label,
-    .dz-tabbar .dz-avatar-name {
+    .dz-tabbar .dz-rail-label {
         font-size: 10px;
     }
 }

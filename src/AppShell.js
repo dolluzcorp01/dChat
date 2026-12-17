@@ -12,16 +12,19 @@
 
 import React, { useMemo, useState, useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
+// Feather, not Font Awesome. The F1 rail draws every icon as line art at
+// about a 2px stroke, and solid glyphs next to a light rail read far heavier
+// than the screens do.
 import {
-    FaComments,
-    FaExclamationCircle,
-    FaFolderOpen,
-    FaUserFriends,
-    FaEnvelope,
-    FaThLarge,
-    FaSlidersH,
-    FaSignOutAlt,
-} from "react-icons/fa";
+    FiMessageSquare,
+    FiAlertTriangle,
+    FiFile,
+    FiUser,
+    FiMail,
+    FiGrid,
+    FiSliders,
+    FiLogOut,
+} from "react-icons/fi";
 import { getViewer, capabilities } from "./viewer";
 import "./AppShell.css";
 
@@ -29,13 +32,13 @@ import "./AppShell.css";
 // on the capabilities object, so adding one means adding it in both places
 // and nowhere else.
 const DESTINATIONS = [
-    { key: "chats", label: "Chats", to: "/chats", icon: FaComments },
-    { key: "escalations", label: "Escalations", to: "/escalations", icon: FaExclamationCircle },
-    { key: "files", label: "Files", to: "/files", icon: FaFolderOpen },
-    { key: "people", label: "People", to: "/people", icon: FaUserFriends },
-    { key: "mailbox", label: "Mailbox", to: "/mailbox", icon: FaEnvelope },
-    { key: "apps", label: "Apps", to: "/apps", icon: FaThLarge },
-    { key: "commandCentre", label: "Command centre", to: "/command-centre", icon: FaSlidersH },
+    { key: "chats", label: "Chats", to: "/chats", icon: FiMessageSquare },
+    { key: "escalations", label: "Escalations", to: "/escalations", icon: FiAlertTriangle },
+    { key: "files", label: "Files", to: "/files", icon: FiFile },
+    { key: "people", label: "People", to: "/people", icon: FiUser },
+    { key: "mailbox", label: "Mailbox", to: "/mailbox", icon: FiMail },
+    { key: "apps", label: "Apps", to: "/apps", icon: FiGrid },
+    { key: "commandCentre", label: "Command centre", to: "/command-centre", icon: FiSliders },
 ];
 
 // How many destinations fit in the phone tab bar beside the avatar. Four and
@@ -107,7 +110,9 @@ export default function AppShell() {
                 onClick={() => setMenuOpen((v) => !v)}
             >
                 <span className="dz-avatar" aria-hidden="true">{viewer.initials}</span>
-                <span className="dz-avatar-name">{viewer.name}</span>
+                <span className="dz-visually-hidden">
+                    {viewer.name}. Account and more
+                </span>
             </button>
 
             {menuOpen && (
@@ -137,7 +142,7 @@ export default function AppShell() {
                     )}
 
                     <button type="button" className="dz-avatar-menu-item" role="menuitem" disabled>
-                        <FaSignOutAlt aria-hidden="true" />
+                        <FiLogOut aria-hidden="true" />
                         <span>Sign out</span>
                     </button>
                     <p className="dz-avatar-menu-note">
@@ -151,9 +156,14 @@ export default function AppShell() {
     return (
         <div className="dz-shell">
             {/* ---- the rail, 760px and wider ---- */}
-            <nav className="dz-rail dz-dark-surface" aria-label="Main">
+            <nav className="dz-rail" aria-label="Main">
                 <div className="dz-rail-brand">
-                    <span className="dz-rail-mark" aria-hidden="true">d.</span>
+                    {/* Navy rounded square, white "d", orange dot. Built from
+                        type rather than an image so it stays crisp at any
+                        zoom and needs no extra request. */}
+                    <span className="dz-rail-mark" aria-hidden="true">
+                        d<span className="dz-rail-mark-dot">.</span>
+                    </span>
                     <span className="dz-visually-hidden">dChat</span>
                 </div>
 
@@ -172,7 +182,7 @@ export default function AppShell() {
             </main>
 
             {/* ---- the tab bar, below 760px ---- */}
-            <nav className="dz-tabbar dz-dark-surface" aria-label="Main">
+            <nav className="dz-tabbar" aria-label="Main">
                 {phonePrimary.map((item) => (
                     <RailLink key={item.key} item={item} variant="tab" />
                 ))}

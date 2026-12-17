@@ -113,9 +113,9 @@
     --dz-orange-ink: #C4430A; /* the same orange as readable text on white */
     --dz-orange-dark: #A93809;/* pressed state */
     --dz-orange-wash: #FFF4EC;/* tinted background behind orange content */
-    --dz-navy: #0D1B2A;       /* the rail, headers, the darkest surface */
-    --dz-navy-2: #16293D;     /* a step up from the rail, for hover */
-    --dz-on-dark-line: rgba(255, 255, 255, 0.10);  /* hairline on the rail */
+    --dz-navy: #0D1B2A;       /* the logo mark, own messages, dark surfaces */
+    --dz-navy-2: #16293D;     /* a step up from navy, for hover on dark */
+    --dz-on-dark-line: rgba(255, 255, 255, 0.10);  /* hairline on dark */
     --dz-paper: #FBFAF7;      /* the page */
 
     /* ---- text ----------------------------------------------------------- */
@@ -123,7 +123,26 @@
     --dz-muted: #5E6B7A;      /* secondary text. 4.6:1 on paper */
     --dz-faint: #7A8795;      /* timestamps and hints. Never load-bearing */
     --dz-on-dark: #FFFFFF;
-    --dz-on-dark-muted: #9BAAB8;  /* the rail's resting label colour */
+    --dz-on-dark-muted: #9BAAB8;  /* secondary text on a dark surface */
+
+    /* ---- the rail ---------------------------------------------------------
+       Sampled from the frozen dChat F1 screens on 17 December, not guessed.
+       The rail is LIGHT, not navy: white, with the active entry as a peach
+       pill and a deep burnt orange on it.
+
+       The two reference points that prove the sampling is sound: the F1
+       "New chat" button reads #C4430A, which is --dz-orange-ink exactly, and
+       the navy logo square reads #0E1B2B against our #0D1B2A. So where a
+       value below differs from an existing token, the screen really does
+       differ, and the screen wins.
+
+       rail-active-ink is darker than --dz-orange-ink on purpose. The F1
+       screens use it so the label clears 7:1 against the peach pill, where
+       plain orange ink would only reach about 4.5:1. */
+    --dz-rail-bg: #FFFFFF;
+    --dz-rail-ink: #334155;        /* resting icon and label */
+    --dz-rail-active-bg: #FDEBDF;  /* the active pill, deeper than the wash */
+    --dz-rail-active-ink: #8A3008; /* icon and label on the pill */
 
     /* ---- surfaces and lines --------------------------------------------- */
     --dz-surface: #FFFFFF;
@@ -181,12 +200,16 @@
     /* ---- shape ---------------------------------------------------------- */
     --dz-radius: 8px;
     --dz-radius-sm: 6px;
+    --dz-radius-md: 12px;     /* the rail's active pill */
+    --dz-radius-lg: 14px;     /* the logo square */
     --dz-radius-pill: 999px;
     --dz-shadow-1: 0 1px 2px rgba(13, 27, 42, 0.06);
     --dz-shadow-2: 0 4px 16px rgba(13, 27, 42, 0.12);
 
     /* ---- layout --------------------------------------------------------- */
-    --dz-rail-w: 92px;        /* the left rail, icon above label */
+    --dz-rail-w: 84px;        /* the left rail, measured off F1 */
+    --dz-rail-item-h: 52px;   /* the active pill */
+    --dz-rail-pitch: 64px;    /* centre to centre between entries */
     --dz-list-w: 320px;       /* the conversation list beside it */
     --dz-tabbar-h: 60px;      /* the phone tab bar, below 760px */
 
@@ -260,9 +283,12 @@ a {
     color: var(--dz-orange-ink);
 }
 
-/* A focus ring that is actually visible, on every focusable thing, including
-   on the dark rail where an orange ring would disappear. Keyboard only, so a
-   mouse click does not leave a ring behind. */
+/* A focus ring that is actually visible, on every focusable thing. Keyboard
+   only, so a mouse click does not leave a ring behind.
+
+   The rail is light, so the orange ring works there. dz-dark-surface is for
+   the places that are still dark: navy message bubbles, and the call screens
+   in the F1 set. Nothing wears it yet. */
 :focus-visible {
     outline: 2px solid var(--dz-orange);
     outline-offset: 2px;
