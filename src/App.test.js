@@ -12,7 +12,7 @@
 // Nothing in this file proves anybody is kept out of anything.
 
 import React from "react";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 
@@ -384,4 +384,35 @@ test("a connection the server cuts returns the app to sign-in, saying why", asyn
     expect(
         screen.getByText("Your session was ended by an administrator.")
     ).toBeInTheDocument();
+});
+
+// ── Autofill, on the real sign-in screen ───────────────────────────
+
+test("a browser filling a saved email and password enables Sign in", async () => {
+    // The hook has its own tests against a harness. This one is the screen
+    // itself, because the bug was reported here: Chrome filled both fields
+    // and the button stayed disabled saying "Enter your work email" over a
+    // field that visibly held one.
+    //
+    // What a browser autofill actually does: writes the DOM value and fires
+    // no change event at all. Typing into the field would hide the bug.
+    signedOut();
+    render(<App />);
+
+    const email = await screen.findByLabelText("Work email");
+    const password = screen.getByLabelText("Password");
+    const button = screen.getByRole("button", { name: "Sign in" });
+
+    expect(button).toBeDisabled();
+
+    await act(async () => {
+        email.value = "neeha@dolluzcorp.com";
+        password.value = "whatever-was-saved";
+        // Every browser sets the pseudo-class; not every one fires the
+        // animation. A touch anywhere on the page is the backstop.
+        fireEvent.pointerDown(document.body);
+    });
+
+    expect(button).toBeEnabled();
+    expect(screen.queryByText("Enter your work email.")).not.toBeInTheDocument();
 });

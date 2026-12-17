@@ -203,6 +203,39 @@
     box-shadow: 0 0 0 3px var(--dz-orange-wash);
 }
 
+/* ---- Browser autofill ------------------------------------------------
+   Two jobs, and the first one is not cosmetic.
+
+   The keyframe is how useAutofillSync learns that Chrome has filled the
+   field. Chrome writes the value straight into the DOM and fires no change
+   event, so React never hears about it and a button gated on state stays
+   disabled over a field that visibly holds an email. The pseudo-class is
+   the only signal the page gets, and an animation on it is the only way to
+   turn that into something JavaScript can listen for.
+
+   The keyframe has to animate something REAL. A from/to pair that changes
+   nothing is optimised away and never fires. outline-color is the inert
+   choice: outline-style is none here, so nothing is ever drawn.
+
+   The rest is appearance. Chrome paints its own pale yellow over the
+   background, which next to a warm paper card reads as a different, broken
+   kind of field. The inset shadow puts the surface colour back. */
+@keyframes dz-autofill-ping {
+    from { outline-color: rgba(0, 0, 0, 0); }
+    to   { outline-color: rgba(0, 0, 0, 0.01); }
+}
+
+.dz-input:-webkit-autofill {
+    animation-name: dz-autofill-ping;
+    animation-duration: 1ms;
+    -webkit-text-fill-color: var(--dz-ink);
+    box-shadow: 0 0 0 1000px var(--dz-surface) inset;
+}
+
+.dz-input:-webkit-autofill:focus {
+    box-shadow: 0 0 0 1000px var(--dz-surface) inset, 0 0 0 3px var(--dz-orange-wash);
+}
+
 .dz-input--code {
     text-align: center;
     font-size: 22px;

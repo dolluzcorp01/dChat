@@ -24,6 +24,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { FiEye, FiEyeOff, FiArrowLeft } from "react-icons/fi";
 import { api } from "./api";
 import { useSession } from "./session";
+import useAutofillSync from "./utils/useAutofillSync";
 import "./SignIn.css";
 
 const RESEND_SECONDS = 30;
@@ -54,6 +55,27 @@ export default function SignIn() {
     const [resendIn, setResendIn] = useState(0);
 
     const codeRef = useRef(null);
+    const emailRef = useRef(null);
+    const passwordRef = useRef(null);
+
+    // Chrome fills a saved email and password straight into the DOM without
+    // firing onChange, so React went on believing both fields were empty and
+    // the Sign in button stayed disabled saying "Enter your work email" over
+    // a field that visibly held one. The only way out was to retype something
+    // that already looked right.
+    //
+    // It cannot be reproduced by clicking through the app, because it only
+    // happens to people who have a saved password, which is most people. The
+    // hook and its test are dSlip's, copied unchanged: the bug is the same in
+    // every Dolluz sign-in screen and the fix should not drift between them.
+    //
+    // The code field is in the list too. A browser that can read a one time
+    // code out of the mailbox fills it the same silent way.
+    useAutofillSync([
+        { ref: emailRef, value: email, set: setEmail },
+        { ref: passwordRef, value: password, set: setPassword },
+        { ref: codeRef, value: code, set: (v) => setCode(String(v).replace(/\D/g, "").slice(0, 6)) },
+    ]);
 
     // A problem the session provider already knows about, such as being
     // signed out by an administrator, is shown once on arrival.
@@ -215,6 +237,7 @@ export default function SignIn() {
                             <label className="dz-label" htmlFor="dz-email">Work email</label>
                             <input
                                 id="dz-email"
+                                ref={emailRef}
                                 className="dz-input"
                                 type="email"
                                 autoComplete="username"
@@ -229,6 +252,7 @@ export default function SignIn() {
                             <div className="dz-input-wrap">
                                 <input
                                     id="dz-password"
+                                    ref={passwordRef}
                                     className="dz-input dz-input--withbutton"
                                     type={showPassword ? "text" : "password"}
                                     autoComplete="current-password"
