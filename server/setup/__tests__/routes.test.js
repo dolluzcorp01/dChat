@@ -291,9 +291,17 @@ test("the trail is never written with an actor the request did not prove", () =>
     for (const found of fromBody) {
         assert.ok(TARGETS.includes(found), `an employee id is read from a request body as ${found}`);
     }
+    // Checked against the directory before it is stored, either way round:
+    // a lead must have dChat switched on, a mapped member need not (the
+    // switch is what admits them, not what plans them), but BOTH have to be
+    // a real active employee or a made-up id becomes a row.
     assert.ok(
         /dadmin\.employeeForSetup\(/.test(SOURCE),
-        "an employee id arrives from a body and is never checked against the directory"
+        "a team lead id arrives from a body and is never checked against the directory"
+    );
+    assert.ok(
+        /dadmin\.employeeForMapping\(/.test(SOURCE),
+        "a member emp_id arrives from a body and is never checked against the directory"
     );
 
     // created_by, added_by and the rest are the actor's, never the caller's.

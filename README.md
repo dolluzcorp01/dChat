@@ -173,6 +173,7 @@ in, and that is worth seeing in one request.
 | `npm test` | Front end tests |
 | `npm run test:server` | Boundary tests and the timed cut-off tests. No database, runs anywhere. Takes about eight seconds, because some of it is genuinely waiting on a clock. |
 | `npm run test:grants` | Asks MySQL whether the grants really hold. Needs a local database with every handover file applied. Writes nothing. |
+| `npm run test:isolation` | Asks MySQL whether the team and scope isolation really holds, with the real joins, the real generated columns and the real constraints. Needs the same local database. Writes TEST rows and deletes them again, before it starts as well as after it finishes. Never touches dadmin or depr. |
 | `node server.js` | API on 4015 |
 
 ## House rules worth knowing before you commit

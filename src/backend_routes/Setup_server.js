@@ -760,7 +760,7 @@ router.get("/teams", handle(async (req, res) => {
     // The lead's name, resolved once for the whole list rather than per row.
     const names = new Map();
     try {
-        for (const e of await dadmin.listLiveEmployees()) names.set(e.emp_id, e.name);
+        for (const e of await dadmin.listActiveEmployees()) names.set(e.emp_id, e.name);
     } catch (e) {
         console.error("setup: team list could not resolve lead names:", e.message);
     }
@@ -980,9 +980,12 @@ router.get("/teams/:id/members", handle(async (req, res) => {
         others.get(o.member_key).push(o.name);
     }
 
+    // Everybody active, not only everybody with the switch on. A member who
+    // lost dChat access keeps their row, and the screen has to be able to say
+    // so rather than show a bare employee id next to the word "active".
     const staff = new Map();
     try {
-        for (const e of await dadmin.listLiveEmployees()) staff.set(e.emp_id, e);
+        for (const e of await dadmin.listActiveEmployees()) staff.set(e.emp_id, e);
     } catch (e) {
         console.error("setup: member list could not resolve employees:", e.message);
     }
@@ -1009,7 +1012,12 @@ router.get("/teams/:id/members", handle(async (req, res) => {
             // says "Always in" and Remove is refused for them.
             always_in: Boolean(Number(r.auto_added)),
             other_teams: others.get(key) || [],
-            status: employee ? (who ? "active" : "not in dChat") : r.client_status,
+            // Three different things, and an admin fixes each one somewhere
+            // else: switch the column on in Access Center, or take the row
+            // out because the person has left.
+            status: employee
+                ? (!who ? "no longer an employee" : (who.has_app_access ? "active" : "no dChat access"))
+                : r.client_status,
         };
     });
 
@@ -1034,16 +1042,24 @@ router.post("/teams/:id/members", handle(async (req, res) => {
     let empId = null;
     let clientUserId = null;
     let who = "";
+    let noAccess = false;
 
     if (kind === "employee") {
         empId = text(req.body?.emp_id, 20);
         if (!empId) return bad(res, "Pick an employee.");
-        const person = await dadmin.employeeForSetup(empId);
-        // dChat switched off is the whole point of the app column: an
-        // employee without it cannot sign in, so mapping them to a team
-        // would be a row that does nothing and a name on a screen that
-        // never appears in the chat.
-        if (!person) return bad(res, "That employee is not active with dChat switched on.");
+        const person = await dadmin.employeeForMapping(empId);
+        if (!person) return bad(res, "That employee is not on the active employee list.");
+        // The dChat switch is NOT a condition of being mapped. Mapping is a
+        // plan for who talks to whom; the switch is what lets them in, and
+        // the two are usually done by different people on different days.
+        // Refusing the map would mean an admin has to leave this screen,
+        // find Access Center, come back and start again.
+        //
+        // The switch is still the only thing that admits a session: nothing
+        // here grants access, the row simply waits. The trail records that
+        // it was made in this state so nobody later reads silence as
+        // "somebody checked".
+        noAccess = !person.has_app_access;
         who = person.name;
     } else {
         clientUserId = idOf(req.body?.client_user_id);
@@ -1089,10 +1105,12 @@ router.post("/teams/:id/members", handle(async (req, res) => {
         entity_id: String(empId || clientUserId),
         client_id: team.client_id,
         team_id: team.team_id,
-        summary: `${who} added to ${team.name}`,
+        summary: noAccess
+            ? `${who} added to ${team.name} (no dChat access yet)`
+            : `${who} added to ${team.name}`,
     });
 
-    res.status(201).json({ team_id: team.team_id, added: who });
+    res.status(201).json({ team_id: team.team_id, added: who, no_dchat_access: noAccess });
 }));
 
 router.patch("/teams/:id/members/:memberId", handle(async (req, res) => {
@@ -1206,9 +1224,14 @@ router.get("/teams/:id/candidates", handle(async (req, res) => {
         [team.client_id]
     );
 
+    // EVERY active employee, not only those with dChat switched on. An
+    // admin mapping a team is drawing who talks to whom, and that is usually
+    // decided before Access Center is updated. The ones still missing the
+    // switch come back flagged, the screen says so in words, and the add is
+    // allowed with a warning rather than refused with a dead end.
     let employees = [];
     try {
-        employees = await dadmin.listLiveEmployees();
+        employees = await dadmin.listActiveEmployees();
     } catch (e) {
         console.error("setup: candidate list could not reach the directory:", e.message);
     }
@@ -1226,6 +1249,7 @@ router.get("/teams/:id/candidates", handle(async (req, res) => {
             name: e.name,
             email: e.email,
             dchat_role: ROLE_LABEL[e.role] || "dChat User",
+            has_dchat_access: Boolean(e.has_app_access),
             already_added: haveEmp.has(e.emp_id),
         })),
     });
@@ -1451,7 +1475,7 @@ router.get("/invites", handle(async (req, res) => {
 
     const names = new Map();
     try {
-        for (const e of await dadmin.listLiveEmployees()) names.set(e.emp_id, e.name);
+        for (const e of await dadmin.listActiveEmployees()) names.set(e.emp_id, e.name);
     } catch (e) {
         console.error("setup: invite list could not resolve inviter names:", e.message);
     }
@@ -2013,7 +2037,7 @@ router.get("/history", handle(async (req, res) => {
     const names = new Map();
     for (const r of rows) names.set(r.actor_emp_id, r.actor_emp_id);
     if (names.size) {
-        const live = await dadmin.listLiveEmployees();
+        const live = await dadmin.listActiveEmployees();
         for (const e of live) if (names.has(e.emp_id)) names.set(e.emp_id, e.name);
     }
 

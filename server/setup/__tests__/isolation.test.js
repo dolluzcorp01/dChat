@@ -284,6 +284,10 @@ const PEOPLE = {
     TEST_SUB2: { kind: "employee", emp_id: "TEST_SUB2", name: "TEST SubTwo", email: "sub2@example.invalid", role: "subadmin", has_app_access: true },
     TEST_SUB3: { kind: "employee", emp_id: "TEST_SUB3", name: "TEST SubThree", email: "sub3@example.invalid", role: "subadmin", has_app_access: true },
     TEST_EMP1: { kind: "employee", emp_id: "TEST_EMP1", name: "TEST EmpOne", email: "emp1@example.invalid", role: "user", has_app_access: true },
+    TEST_EMP2: { kind: "employee", emp_id: "TEST_EMP2", name: "TEST EmpTwo", email: "emp2@example.invalid", role: "user", has_app_access: true },
+    // On the active employee list, dChat switch still off. Mappable, with a
+    // warning; never admitted to a session.
+    TEST_EMP3: { kind: "employee", emp_id: "TEST_EMP3", name: "TEST EmpThree", email: "emp3@example.invalid", role: "user", has_app_access: false },
 };
 
 // Both fakes are put in the module cache BEFORE the routes are required, so
@@ -305,8 +309,16 @@ preload(path.join("..", "..", "auth", "dadmin"), {
         if (!p || !["admin", "subadmin"].includes(p.role)) return null;
         return { ...p, tier: p.role };
     },
-    employeeForSetup: async (emp_id) => PEOPLE[emp_id] || null,
-    listLiveEmployees: async () => Object.values(PEOPLE),
+    // employeeForSetup and listLiveEmployees answer "has dChat today", so
+    // they leave out anybody without the switch. The mapping pair answers
+    // "is on the payroll" and includes them.
+    employeeForSetup: async (emp_id) => {
+        const p = PEOPLE[emp_id];
+        return p && p.has_app_access ? p : null;
+    },
+    employeeForMapping: async (emp_id) => PEOPLE[emp_id] || null,
+    listLiveEmployees: async () => Object.values(PEOPLE).filter((p) => p.has_app_access),
+    listActiveEmployees: async () => Object.values(PEOPLE),
 });
 // The mailer would try to reach SendGrid or write a file; neither belongs
 // in a test about who may see what.
@@ -588,4 +600,56 @@ test("the invite token is stored as a hash and never in the clear", async () => 
                 `something token-shaped was written: ${p.slice(0, 12)}...`);
         }
     }
+});
+
+// ── The dChat switch is a gate, not a filter on the picker ───────────────
+
+test("an employee without dChat access can be mapped, and is flagged both ways", async () => {
+    await withSetup(async (base) => {
+        const list = await as(base, "TEST_ADMIN", "GET", "/teams/11/candidates");
+        assert.equal(list.status, 200);
+
+        const names = list.body.employees.map((e) => e.emp_id);
+        assert.ok(names.includes("TEST_EMP3"),
+            "the picker hid an active employee because dChat was switched off, which is what made it look empty");
+
+        const off = list.body.employees.find((e) => e.emp_id === "TEST_EMP3");
+        const on = list.body.employees.find((e) => e.emp_id === "TEST_EMP1");
+        assert.equal(off.has_dchat_access, false, "the screen cannot warn about what it is not told");
+        assert.equal(on.has_dchat_access, true);
+
+        // Mapping them is allowed. Nothing here grants access: the row waits
+        // for Access Center, and the answer says so for the warning.
+        WRITES.length = 0;
+        const added = await as(base, "TEST_ADMIN", "POST", "/teams/11/members", {
+            member_type: "employee", emp_id: "TEST_EMP3",
+        });
+        assert.equal(added.status, 201, added.body.message);
+        assert.equal(added.body.no_dchat_access, true);
+
+        const member = WRITES.find((w) => /INSERT INTO team_member/.test(w.sql));
+        assert.ok(member, "no member row was written");
+        // Nothing in that write touches an access column.
+        assert.ok(!/app_dChat/i.test(member.sql), "the mapping tried to grant dChat access");
+
+        // And the trail says the state it was made in, so a later reader
+        // does not take silence for a check somebody did.
+        const trail = WRITES.find((w) => /INSERT INTO setup_history/.test(w.sql));
+        assert.ok(trail, "the mapping was not recorded");
+        assert.ok(
+            trail.params.some((v) => typeof v === "string" && /no dChat access yet/.test(v)),
+            "the trail does not record that the person had no dChat access"
+        );
+    });
+});
+
+test("a made-up employee id is still refused", async () => {
+    await withSetup(async (base) => {
+        WRITES.length = 0;
+        const r = await as(base, "TEST_ADMIN", "POST", "/teams/11/members", {
+            member_type: "employee", emp_id: "TEST_GHOST",
+        });
+        assert.equal(r.status, 400);
+        assert.equal(WRITES.length, 0, "a member row was written for somebody who does not exist");
+    });
 });

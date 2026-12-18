@@ -296,6 +296,49 @@ async function listLiveEmployees() {
     return rows.map(toActor);
 }
 
+// Everybody on the payroll, switch or no switch.
+//
+// listLiveEmployees answers "who can use dChat today", and for anything that
+// GRANTS access that is the right list. Two jobs need a different one:
+//
+//   1. The team mapping picker. Showing only people with the switch on makes
+//      a brand new deployment look broken - the admin who just turned their
+//      own access on sees a list of one and no way to tell whether the rest
+//      of the company is missing or simply switched off. The picker lists
+//      everyone and marks who still needs the switch, which is a sentence an
+//      admin can act on in Access Center.
+//
+//   2. Resolving a name for an id already written down. A mapped employee, a
+//      team lead or the actor on a trail row keeps their row after the switch
+//      goes off, and showing a bare employee id where a name used to be helps
+//      nobody.
+//
+// has_app_access rides along on every actor, so a caller that must still
+// refuse somebody can, and the two questions stay apart in the code.
+async function listActiveEmployees() {
+    const rows = await q(
+        `${SELECT_EMPLOYEE}
+          WHERE deleted_time IS NULL AND active = 1
+          ORDER BY emp_first_name, emp_last_name`
+    );
+    return rows.map(toActor);
+}
+
+// One active employee, switch or no switch, for the same reason as above.
+// Mapping somebody into a team is a plan for who talks to whom, and that plan
+// is often drawn before Access Center catches up. The caller is handed
+// has_app_access and decides; it must not be used to admit a session.
+async function employeeForMapping(emp_id) {
+    if (typeof emp_id !== "string" || !emp_id.trim()) return null;
+    const rows = await q(
+        `${SELECT_EMPLOYEE}
+          WHERE emp_id = ? AND deleted_time IS NULL AND active = 1
+          LIMIT 1`,
+        [emp_id.trim()]
+    );
+    return toActor(rows[0]);
+}
+
 // ── The password ─────────────────────────────────────────────────────────
 // THE ONLY PLACE dChat READS A PASSWORD HASH, and the only place it compares
 // one. Everything about staff sign-in funnels through this function, so if
@@ -607,7 +650,9 @@ module.exports = {
     employeeByEmail,
     verifyPassword,
     employeeForSetup,
+    employeeForMapping,
     listLiveEmployees,
+    listActiveEmployees,
     allowedPages,
     appTilesFor,
     loginConfig,
