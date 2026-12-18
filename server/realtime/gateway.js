@@ -52,6 +52,7 @@ const { Server } = require("socket.io");
 
 const sessionGate = require("../auth/session");
 const presence = require("./presence");
+const lastSeen = require("../../src/backend_routes/utils/last_seen");
 const conv = require("../../src/backend_routes/utils/conversations");
 const { sameTeams } = require("../../src/backend_routes/utils/teams");
 const { getSetting } = require("../../src/backend_routes/utils/settings");
@@ -284,6 +285,8 @@ function attach(httpServer, options = {}) {
         }
 
         if (presence.join(myKey, socket.id)) announcePresence();
+        // On the way in as well as on the way out: see utils/last_seen.js.
+        lastSeen.touch(myKey);
 
         // The browser says when its tab has been hidden long enough to call
         // somebody away. The server does not guess it: a server-side idle
@@ -368,6 +371,7 @@ function attach(httpServer, options = {}) {
                 }
             }
             typingScope.clear();
+            lastSeen.touch(myKey);
             if (presence.leave(myKey, socket.id)) announcePresence();
         });
 

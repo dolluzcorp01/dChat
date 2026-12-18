@@ -79,6 +79,14 @@ const MESSAGES = [
     { message_id: 7003, conversation_id: 1001, sender_type: "client_user", sender_emp_id: null, sender_client_user_id: 101, sender_key: "c:101", kind: "text", body_html: "<p>theirs</p>", body_text: "theirs", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(1), edited_time: null, deleted_time: null, deleted_by: null },
     // A reply, so replying to a reply can be refused.
     { message_id: 7004, conversation_id: 1001, sender_type: "employee", sender_emp_id: "TEST_EMP1", sender_client_user_id: null, sender_key: "e:TEST_EMP1", kind: "text", body_html: "<p>reply</p>", body_text: "reply", parent_message_id: 7001, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(1), edited_time: null, deleted_time: null, deleted_by: null },
+    // FOR SEARCH, and touched by nothing else. The other tests edit and
+    // delete the messages above them, so a search test written against one
+    // of those passes or fails depending on what ran first.
+    { message_id: 7005, conversation_id: 1001, sender_type: "employee", sender_emp_id: "TEST_EMP1", sender_client_user_id: null, sender_key: "e:TEST_EMP1", kind: "text", body_html: "<p>pelican manifest</p>", body_text: "pelican manifest", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(2), edited_time: null, deleted_time: null, deleted_by: null },
+    // THE SAME RARE WORD, IN THE OTHER TEAM. This is what makes the search
+    // wall test mean something: the word exists, and it still must not be
+    // found by somebody in team 11.
+    { message_id: 9002, conversation_id: 2001, sender_type: "employee", sender_emp_id: "TEST_EMP2", sender_client_user_id: null, sender_key: "e:TEST_EMP2", kind: "text", body_html: "<p>pelican in another team</p>", body_text: "pelican in another team", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(2), edited_time: null, deleted_time: null, deleted_by: null },
     // IN THE OTHER TEAM. The one nobody in team 11 may reach by id.
     { message_id: 9001, conversation_id: 2001, sender_type: "employee", sender_emp_id: "TEST_EMP2", sender_client_user_id: null, sender_key: "e:TEST_EMP2", kind: "text", body_html: "<p>beta</p>", body_text: "beta", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(1), edited_time: null, deleted_time: null, deleted_by: null },
 ];
@@ -277,6 +285,54 @@ function answer(sql, params) {
         ).map((m) => ({ member_key: m.member_key, last_read_message_id: m.last_read_message_id || null }));
     }
 
+    // utils/conversations.listConversations. The search route asks for it
+    // first and searches inside the answer, so the fake has to be able to
+    // give it or the wall cannot be tested at all.
+    if (/FROM conversation c/.test(s) && /JOIN team t/.test(s) && /LEFT JOIN conversation_member/.test(s) && !/c\.conversation_id = \?/.test(s)) {
+        const key = params[0];
+        const teams = list(params[2]).map(Number);
+        return CONVERSATIONS
+            .filter((c) => !c.deleted_time && teams.includes(Number(c.team_id)))
+            .map((c) => {
+                const cm = CONV_MEMBERS.find(
+                    (m) => Number(m.conversation_id) === Number(c.conversation_id) &&
+                           m.member_key === key && !m.removed_time
+                );
+                const t = TEAMS.find((x) => Number(x.team_id) === Number(c.team_id));
+                return {
+                    ...c, ...(cm || {}),
+                    conversation_id: c.conversation_id, team_id: c.team_id,
+                    team_name: t ? t.name : "", client_id: t ? t.client_id : null,
+                    conv_member_id: cm ? cm.conv_member_id : null,
+                    member_count: 0, unread: 0,
+                };
+            })
+            .filter((r) => r.conv_member_id || (r.kind === "channel" && !r.is_private));
+    }
+
+    // Client user names, for a search hit whose sender is a client.
+    if (/FROM client_user\b/.test(s)) {
+        const ids = list(params[0]).map(Number);
+        return [{ client_user_id: 101, first_name: "TEST", last_name: "Client", email: "client@example.invalid" }]
+            .filter((u) => ids.includes(u.client_user_id));
+    }
+
+    // Search_server: MATCH ... AGAINST in boolean mode. The fake cannot
+    // index anything, so it does what the index would do for these
+    // fixtures: every word in the query has to appear in the text, and the
+    // conversation has to be one of the ids the route already narrowed to.
+    if (/MATCH\(m\.body_text\)/.test(s)) {
+        const words = String(params[0] || "")
+            .split(/\s+/)
+            .map((w) => w.replace(/[+*]/g, "").toLowerCase())
+            .filter(Boolean);
+        const ids = list(params[1]).map(Number);
+        return MESSAGES
+            .filter((m) => ids.includes(Number(m.conversation_id)) && !m.deleted_time)
+            .filter((m) => words.every((w) => String(m.body_text || "").toLowerCase().includes(w)))
+            .map((m) => ({ ...m, score: 1 }));
+    }
+
     // utils/person_pref.prefsFor. Nobody in these fixtures has set
     // anything, which is the ordinary case and the one the defaults cover.
     if (/FROM person_pref\b/.test(s)) return [];
@@ -298,8 +354,20 @@ function answer(sql, params) {
         let rows = MESSAGES.filter(
             (m) => Number(m.conversation_id) === Number(params[0]) && m.parent_message_id === null
         );
-        if (/m.message_id < \?/.test(s)) rows = rows.filter((m) => Number(m.message_id) < Number(params[1]));
-        return rows.sort((a, b) => b.message_id - a.message_id);
+        // The three cursors the route uses. Honoured here rather than
+        // ignored, because "around" is two queries either side of one id
+        // and a fake that returned everything to both would hide a
+        // duplicate the real database could not produce.
+        if (/m\.message_id < \?/.test(s)) rows = rows.filter((m) => Number(m.message_id) < Number(params[1]));
+        if (/m\.message_id <= \?/.test(s)) rows = rows.filter((m) => Number(m.message_id) <= Number(params[1]));
+        if (/m\.message_id > \?/.test(s)) rows = rows.filter((m) => Number(m.message_id) > Number(params[1]));
+
+        rows = /ORDER BY m\.message_id ASC/.test(s)
+            ? rows.sort((a, b) => a.message_id - b.message_id)
+            : rows.sort((a, b) => b.message_id - a.message_id);
+
+        const limit = /LIMIT (\d+)/.exec(s);
+        return limit ? rows.slice(0, Number(limit[1])) : rows;
     }
     if (/SELECT message_id FROM message\b/.test(s) && /client_nonce = \?/.test(s)) {
         return MESSAGES.filter(
@@ -401,6 +469,7 @@ const cookieParser = require("cookie-parser");
 const jwt = require("jsonwebtoken");
 
 const messages = require("../../../src/backend_routes/Messages_server");
+const search = require("../../../src/backend_routes/Search_server");
 const { clearSettingCache } = require("../../../src/backend_routes/utils/settings");
 
 async function withServer(fn) {
@@ -409,6 +478,7 @@ async function withServer(fn) {
     app.use(cookieParser());
     app.use("/api/v1/conversations/:id/messages", messages.byConversation);
     app.use("/api/v1/messages", messages.byMessage);
+    app.use("/api/v1/search", search);
 
     const server = http.createServer(app);
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -743,4 +813,93 @@ test("a saved message is private to the person who saved it", async () => {
 
     assert.equal(r.mine.body.message.saved, true);
     assert.equal(r.theirs.body.message.saved, false, "one person's bookmark showed up for another");
+});
+
+
+// ── Search, which is the wall again in a different shape ─────────────────
+//
+// A search is the easiest place in a chat app to leak a message, because
+// the natural way to write one is "search everything, then filter". These
+// prove the other order: the conversations are narrowed first and the
+// search runs inside them.
+
+test("search never reaches a message in another team", async () => {
+    // "pelican" is in BOTH teams. EMP1 is in team 11 only, so exactly one
+    // of the two may come back, and it is not the other team's.
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/search/messages?q=pelican")
+    );
+    assert.equal(r.status, 200);
+    assert.equal(r.body.results.length, 1);
+    assert.equal(r.body.results[0].message_id, 7005);
+    assert.ok(
+        !r.body.results.some((h) => h.conversation_id === 2001),
+        "a message from another team came back in a search"
+    );
+});
+
+test("search finds a message in a conversation you are in", async () => {
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/search/messages?q=manifest")
+    );
+    assert.equal(r.status, 200);
+    assert.equal(r.body.results.length, 1);
+    const hit = r.body.results[0];
+    assert.equal(hit.message_id, 7005);
+    assert.equal(hit.conversation_id, 1001);
+    // A result carries the words, never the generated markup.
+    assert.equal(hit.snippet, "pelican manifest");
+    assert.ok(!/[<>]/.test(hit.snippet), "a search result carried markup");
+});
+
+test("a word too short to be indexed is said, not silently nothing", async () => {
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/search/messages?q=on")
+    );
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.results, []);
+    assert.match(r.body.note, /at least 3 letters/);
+});
+
+test("boolean operators somebody types are words, not instructions", async () => {
+    // A query of nothing but operators must not become a query of
+    // everything, which is what passing it straight to MATCH would do.
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/search/messages?q=" + encodeURIComponent('+-*"()~'))
+    );
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.results, []);
+});
+
+test("search needs a session like everything else", async () => {
+    const r = await withServer(async (base) =>
+        fetch(`${base}/search/messages?q=theirs`).then(async (x) => ({ status: x.status }))
+    );
+    assert.equal(r.status, 401);
+});
+
+// ── Opening a conversation at one message ────────────────────────────────
+
+test("around returns a page centred on the message, in the right order", async () => {
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/conversations/1001/messages?limit=10&around=7002")
+    );
+    assert.equal(r.status, 200);
+    const ids = r.body.messages.map((m) => m.message_id);
+    assert.ok(ids.includes(7002), "the message asked for was not in its own page");
+    // Oldest first, like every other page this route returns, and no
+    // replies in it.
+    assert.deepEqual([...ids].sort((a, b) => a - b), ids, "the page came back out of order");
+    assert.ok(!ids.includes(7004), "a thread reply was put in the main page");
+});
+
+test("around cannot be used to reach a message in another conversation", async () => {
+    // 9001 is in team 12. Asking for it as a position inside 1001 is not an
+    // error, and it is not a way in either: what comes back is 1001.
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/conversations/1001/messages?around=9001")
+    );
+    assert.equal(r.status, 200);
+    assert.ok(!r.body.messages.some((m) => m.message_id === 9001));
+    assert.ok(r.body.messages.every((m) => m.conversation_id === 1001));
 });

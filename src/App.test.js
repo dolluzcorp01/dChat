@@ -325,6 +325,49 @@ describe("signing out", () => {
     });
 });
 
+// ── The address bar, across a sign-out ──────────────────────────
+//
+// THE BUG THESE EXIST FOR. On a shared machine the address bar still said
+// /chats/4012 after somebody signed out, and the next person to sign in
+// opened that conversation. Even when they were allowed to read it,
+// landing in it is the previous person's business showing through.
+
+describe("the address across a sign-out", () => {
+    test("signing out takes the conversation out of the address", async () => {
+        window.history.pushState({}, "", "/chats/4012");
+        routes["/login/me"] = [200, SIGNED_IN];
+        routes["/login/logout"] = [200, { ok: true }];
+        // The screen will ask for the conversation. It does not matter what
+        // comes back: this test is about the address.
+        routes["/api/v1/conversations/4012"] = [404, { message: "Conversation not found." }];
+
+        render(<App />);
+        await railLink("Chats");
+        expect(window.location.pathname).toBe("/chats/4012");
+
+        await userEvent.click(screen.getAllByRole("button", { name: /Account and more/ })[0]);
+        await userEvent.click(screen.getAllByRole("menuitem", { name: "Sign out" })[0]);
+        await userEvent.click(
+            screen.getAllByRole("menuitem", { name: "Sign out of everything" })[0]
+        );
+
+        await waitFor(() =>
+            expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument()
+        );
+        expect(window.location.pathname).toBe("/chats");
+    });
+
+    test("arriving at a conversation while signed out lands on the list, not on it", async () => {
+        window.history.pushState({}, "", "/chats/4012");
+        signedOut();
+
+        render(<App />);
+        await screen.findByRole("heading", { name: "Sign in" });
+
+        await waitFor(() => expect(window.location.pathname).toBe("/chats"));
+    });
+});
+
 // ── The account menu ────────────────────────────────────────────
 
 // The rail and the phone tab bar each have their own avatar, and both are in

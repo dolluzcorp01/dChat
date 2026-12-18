@@ -25,7 +25,7 @@
 //  chip that silently matched nothing would read as "you have none".
 // ============================================================================
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { FiSearch, FiHash, FiLock, FiStar, FiBellOff } from "react-icons/fi";
 
 import Avatar from "./Avatar";
@@ -61,8 +61,13 @@ export default function ConversationList({
     nameFor,
     viewerKey,
     previewsHidden,
+    onSearchMessages,
+    onOpenMessage,
 }) {
     const [query, setQuery] = useState("");
+    const [hits, setHits] = useState(null);     // null means "not searching"
+    const [searching, setSearching] = useState(false);
+    const [searchNote, setSearchNote] = useState("");
     const [chip, setChip] = useState("all");
     const [team, setTeam] = useState("all");
 
@@ -99,6 +104,32 @@ export default function ConversationList({
         }
         return { symbol: null, status: null, seed: `g${room.conversation_id}` };
     }
+
+    // ── Searching the messages ───────────────────────────────────────────
+    // The rows above are filtered in the browser, instantly, from what is
+    // already here. The messages are not: they are on the server, behind
+    // the same wall as everything else, so this asks. Debounced, because
+    // the alternative is a query per keystroke on a FULLTEXT index.
+    useEffect(() => {
+        const text = query.trim();
+        if (text.length < 2 || typeof onSearchMessages !== "function") {
+            setHits(null);
+            setSearchNote("");
+            return undefined;
+        }
+
+        let alive = true;
+        setSearching(true);
+        const timer = setTimeout(async () => {
+            const answer = await onSearchMessages(text);
+            if (!alive) return;
+            setHits(answer.results || []);
+            setSearchNote(answer.note || "");
+            setSearching(false);
+        }, 300);
+
+        return () => { alive = false; clearTimeout(timer); };
+    }, [query, onSearchMessages]);
 
     const unreadTotal = conversations.reduce((n, r) => n + (Number(r.unread) || 0), 0);
 
@@ -144,8 +175,8 @@ export default function ConversationList({
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search chats and people"
-                    aria-label="Search chats and people"
+                    placeholder="Search chats and messages"
+                    aria-label="Search chats and messages"
                 />
             </div>
 
@@ -220,11 +251,66 @@ export default function ConversationList({
                 </p>
             )}
 
+            {/* THIS IS ABOUT THE CHAT NAMES, NOT THE WHOLE SEARCH. Once a
+                message has matched, "Nothing matches that" below the box
+                and a list of hits under it would contradict each other,
+                so the line narrows to what it is really saying. */}
             {conversations.length > 0 && shown.length === 0 && (
                 <p className="dz-list-empty">
-                    Nothing matches that. Clear the search or the filters to see
-                    everything again.
+                    {hits && hits.length > 0
+                        ? "No chat names match that. The messages below do."
+                        : "Nothing matches that. Clear the search or the filters to see everything again."}
                 </p>
+            )}
+
+            {query.trim().length >= 2 && (
+                <div className="dz-results">
+                    <h2 className="dz-results-title">
+                        Messages
+                        {searching && <span className="dz-results-busy"> searching</span>}
+                    </h2>
+
+                    {searchNote && <p className="dz-list-empty">{searchNote}</p>}
+
+                    {!searchNote && hits && hits.length === 0 && !searching && (
+                        <p className="dz-list-empty">
+                            No message says that, in any chat you are in.
+                        </p>
+                    )}
+
+                    {hits && hits.length > 0 && (
+                        <ul className="dz-results-list">
+                            {hits.map((hit) => (
+                                <li key={hit.message_id}>
+                                    <button
+                                        type="button"
+                                        className="dz-result"
+                                        onClick={() => onOpenMessage(hit)}
+                                    >
+                                        <span className="dz-result-top">
+                                            <span className="dz-result-who">
+                                                {hit.sender.is_me ? "You" : hit.sender.name}
+                                            </span>
+                                            <span className="dz-result-where">
+                                                {hit.conversation_name
+                                                    || (hit.conversation_kind === "dm" ? "Direct message" : "Group chat")}
+                                            </span>
+                                            <span className="dz-result-when">
+                                                {whenLabel(hit.created_time)}
+                                            </span>
+                                        </span>
+                                        <span className="dz-result-text">{hit.snippet}</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+
+                    {/* Said, rather than quietly not happening. */}
+                    <p className="dz-results-foot">
+                        Files are not searched yet. That arrives with the files view.
+                    </p>
+                </div>
             )}
 
             <ul className="dz-list-rooms">

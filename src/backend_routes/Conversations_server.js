@@ -32,6 +32,7 @@ const { alwaysInEmployees } = require("./utils/always_in");
 const conv = require("./utils/conversations");
 const { prefsFor } = require("./utils/person_pref");
 const presence = require("../../server/realtime/presence");
+const lastSeen = require("./utils/last_seen");
 
 const router = express.Router();
 
@@ -511,12 +512,24 @@ router.get("/:id", async (req, res) => {
             : [];
         const byUser = new Map(users.map((u) => [Number(u.client_user_id), u]));
 
+        // WHEN SOMEBODY WAS LAST SEEN, IN A ONE TO ONE CHAT ONLY. The
+        // header of a DM says "Online" or "Last seen 14:32", the way every
+        // chat app does, and the other person is somebody this person is
+        // already in a team and a private chat with. In a group or a
+        // channel it is not asked for and not sent: "last seen" beside
+        // twelve names is a staff monitoring screen, which the F1 note says
+        // is admin-only and this is not.
+        const seen = row.kind === "dm"
+            ? await lastSeen.forKeys(members.map((m) => m.member_key))
+            : {};
+
         res.json({
             conversation: present(row, req.actor),
             // Online or away for the people in THIS room, and nobody else.
             // Asked for by key, so it cannot become a list of who is at
             // their desk across the company.
             presence: presence.statusFor(members.map((m) => m.member_key)),
+            last_seen: seen,
             members: members.map((m) => {
                 if (m.member_type === "employee") {
                     const p = byEmp.get(m.emp_id);

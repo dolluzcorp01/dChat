@@ -55,6 +55,7 @@ export default function MessageList({
     people,
     viewerKey,
     canPost,
+    isDm,
     lastReadId,
     onReply,
     onEdit,
@@ -64,7 +65,7 @@ export default function MessageList({
     hasOlder,
     loading,
     isThread,
-    repliesAfter,
+    highlightId,
 }) {
     const endRef = useRef(null);
     const scrollRef = useRef(null);
@@ -81,6 +82,17 @@ export default function MessageList({
             endRef.current.scrollIntoView({ block: "end" });
         }
     }, [lastId, messages.length]);
+
+    // A message somebody arrived at from a search result. Brought into view
+    // and left in the MIDDLE of the window rather than at the top, because a
+    // hit with nothing above it reads as the start of the conversation.
+    useEffect(() => {
+        if (!highlightId) return;
+        const node = document.getElementById(`message-${highlightId}`);
+        if (!node) return;
+        wasAtBottom.current = false;
+        node.scrollIntoView({ block: "center" });
+    }, [highlightId, messages.length]);
 
     function onScroll(e) {
         const box = e.currentTarget;
@@ -169,7 +181,8 @@ export default function MessageList({
                                 "dz-message" +
                                 (grouped ? " is-grouped" : "") +
                                 (mine ? " is-mine" : "") +
-                                (message.mentions_me ? " has-mention" : "")
+                                (message.mentions_me ? " has-mention" : "") +
+                                (highlightId === message.message_id ? " is-found" : "")
                             }
                             id={`message-${message.message_id}`}
                         >
@@ -235,8 +248,12 @@ export default function MessageList({
                                                 <time dateTime={message.created_time}>
                                                     {clockOf(message.created_time)}
                                                 </time>
+                                                {/* "Seen by 1" in a chat with
+                                                    exactly one other person is
+                                                    a count of something nobody
+                                                    was counting. */}
                                                 {typeof message.seen_by === "number" && message.seen_by > 0 && (
-                                                    <span> - Seen by {message.seen_by}</span>
+                                                    <span> - {isDm ? "Seen" : `Seen by ${message.seen_by}`}</span>
                                                 )}
                                             </>
                                         )}
@@ -328,14 +345,6 @@ export default function MessageList({
                                 </div>
                             )}
                         </article>
-                        {repliesAfter === message.message_id && (
-                            <div className="dz-replies-rule" role="separator">
-                                <span>
-                                    {messages.length - 1}{" "}
-                                    {messages.length - 1 === 1 ? "reply" : "replies"}
-                                </span>
-                            </div>
-                        )}
                     </React.Fragment>
                 );
             })}

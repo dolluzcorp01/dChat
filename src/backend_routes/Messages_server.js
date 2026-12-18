@@ -273,27 +273,65 @@ byConversation.get("/", async (req, res) => {
 
         const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
         const before = Number(req.query.before);
-        const params = [conversation.conversation_id];
+        const around = Number(req.query.around);
 
-        let cursor = "";
-        if (Number.isInteger(before) && before > 0) {
-            cursor = "AND m.message_id < ?";
-            params.push(before);
-        }
-
-        const rows = await q(
-            `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_key,
+        const COLUMNS = `m.message_id, m.conversation_id, m.sender_type, m.sender_key,
                     m.kind, m.body_html, m.body_text, m.parent_message_id,
                     m.reply_count, m.attachment_count, m.forwarded_from_id,
-                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time
-               FROM message m
-              WHERE m.conversation_id = ?
-                AND m.parent_message_id IS NULL
-                ${cursor}
-              ORDER BY m.message_id DESC
-              LIMIT ${limit}`,
-            params
-        );
+                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time`;
+
+        let rows;
+        let reachedEnd = false;
+
+        if (Number.isInteger(around) && around > 0) {
+            // ── A PAGE CENTRED ON ONE MESSAGE ────────────────────────────
+            // What a search result needs: open the conversation at the hit
+            // rather than at the bottom and make somebody scroll up through
+            // a year. Half the page before it, half after, in two queries
+            // because "the rows either side of this one" is not one.
+            //
+            // The id is not trusted. It is only ever used as a position
+            // inside a conversation this person has already been allowed
+            // into, so a made-up number lands somewhere harmless in their
+            // own conversation rather than reading somebody else's.
+            const half = Math.max(1, Math.floor(limit / 2));
+            const [earlier, later] = await Promise.all([
+                q(`SELECT ${COLUMNS} FROM message m
+                    WHERE m.conversation_id = ? AND m.parent_message_id IS NULL
+                      AND m.message_id <= ?
+                    ORDER BY m.message_id DESC LIMIT ${half + 1}`,
+                    [conversation.conversation_id, around]),
+                q(`SELECT ${COLUMNS} FROM message m
+                    WHERE m.conversation_id = ? AND m.parent_message_id IS NULL
+                      AND m.message_id > ?
+                    ORDER BY m.message_id ASC LIMIT ${half}`,
+                    [conversation.conversation_id, around]),
+            ]);
+            // earlier is newest first; later is oldest first. Both are put
+            // back into one newest-first list, which is what the tail of
+            // this route expects.
+            rows = [...later.reverse(), ...earlier];
+            reachedEnd = earlier.length <= half;
+        } else {
+            const params = [conversation.conversation_id];
+            let cursor = "";
+            if (Number.isInteger(before) && before > 0) {
+                cursor = "AND m.message_id < ?";
+                params.push(before);
+            }
+
+            rows = await q(
+                `SELECT ${COLUMNS}
+                   FROM message m
+                  WHERE m.conversation_id = ?
+                    AND m.parent_message_id IS NULL
+                    ${cursor}
+                  ORDER BY m.message_id DESC
+                  LIMIT ${limit}`,
+                params
+            );
+            reachedEnd = rows.length < limit;
+        }
 
         await decorate(rows, req.actor);
         await seenCounts(rows, req.actor, conversation.conversation_id);
@@ -302,7 +340,9 @@ byConversation.get("/", async (req, res) => {
             messages: rows.map((r) => present(r, req.actor)).reverse(),
             // The id to pass back as `before` for the page before this one.
             // null when this page reached the start of the conversation.
-            next_before: rows.length === limit ? Number(rows[rows.length - 1].message_id) : null,
+            next_before: reachedEnd || !rows.length
+                ? null
+                : Number(rows[rows.length - 1].message_id),
         });
     } catch (e) {
         console.error("message list failed:", e.message);

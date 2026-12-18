@@ -10,12 +10,27 @@
 // out" would flash the sign-in card at somebody who is already signed in,
 // every time they opened the app.
 //
-// Signing out does not navigate. The address stays where it was, so somebody
-// who was sent a link to a conversation, signs in, and lands on that
-// conversation rather than on the home screen.
+// SIGNING OUT CLEARS THE ADDRESS, AND SIGNING IN LANDS ON THE CHAT LIST.
+//
+// It used to do neither, so that somebody sent a link to a conversation
+// could sign in and land on it. That is a nice thing to have and it is the
+// wrong trade: on a shared machine the address bar still said
+// /chats/4012 after the last person signed out, and the next person to
+// sign in opened it. Even when they are allowed to read that conversation,
+// landing in it is the previous person's business showing through.
+//
+// So: signing out puts the address back to /chats, and so does signing in.
+// A reload while already signed in is NOT a sign-in and stays exactly where
+// it was, which is what keeps back, forward and a bookmarked conversation
+// working for the person who is already in.
+//
+// The cost, said out loud: a link to a conversation sent to somebody who is
+// signed out takes them to their chat list rather than to that
+// conversation. Opening it is then one click, and the alternative was
+// opening somebody else's chat without one.
 
-import React from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import React, { useEffect, useRef } from "react";
+import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import AppShell from "./AppShell";
 import Placeholder from "./Placeholder";
 import Chats from "./chat/Chats";
@@ -45,6 +60,26 @@ export default function App() {
 
 function Gate() {
     const { status } = useSession();
+    const navigate = useNavigate();
+
+    // Only the TRANSITIONS matter, which is why the previous status is kept.
+    // Acting on the status itself would redirect on every render and would
+    // make a reload behave like a sign-in.
+    const previous = useRef(status);
+    useEffect(() => {
+        const was = previous.current;
+        previous.current = status;
+
+        const leaving = status === "out" && was !== "out";
+        const arriving = status === "in" && was === "out";
+        if (!leaving && !arriving) return;
+
+        // Already there. Navigating anyway would be a location change for
+        // no reason, and things that close on a location change - the
+        // account menu, for one - would close for no reason with it.
+        if (window.location.pathname === "/chats") return;
+        navigate("/chats", { replace: true });
+    }, [status, navigate]);
 
     if (status === "loading") return <Holding />;
     if (status === "out") return <SignIn />;

@@ -347,6 +347,7 @@ app.use("/api/v1/workspaces", require("./src/backend_routes/Workspaces_server"))
 }
 
 app.use("/api/v1/conversations", require("./src/backend_routes/Conversations_server"));
+app.use("/api/v1/search", require("./src/backend_routes/Search_server"));
 
 // ── Housekeeping ─────────────────────────────────────────────────────────
 // The lockout table should be the size of "who is having trouble right now",

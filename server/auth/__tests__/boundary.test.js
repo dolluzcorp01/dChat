@@ -602,15 +602,35 @@ test("the view-as switch is gone, from the code and from the screen", () => {
     // kind of scaffolding that gets added back during an afternoon of
     // debugging and then ships: a way to assume another role, reachable by
     // typing in the address bar, needing no password.
+    // THIS USED TO BAN THE QUERY STRING OUTRIGHT, and that was the wrong
+    // rule written in a hurry. Reading the address bar is not the problem:
+    // ?m=<message id> is how a search result opens a conversation at the
+    // right place, and it is a position inside a conversation the server
+    // has already decided this person may read. The problem is reading WHO
+    // SOMEBODY IS from the address bar, where anybody can type it.
+    //
+    // So the ban is on the thing that was dangerous: the old ?as= switch,
+    // and any query parameter that names a person, a role or a tier.
+    const IDENTITY_PARAMS = /\b(as|role|tier|kind|viewer|actor|emp_id|empid|user_id|userid|admin|impersonate)\b/i;
+
     const offenders = [];
     for (const file of ownJsFiles(repoRoot)) {
         if (file.includes("__tests__")) continue;
-        const text = fs.readFileSync(file, "utf8");
-        const code = codeOf(text);
+        const code = codeOf(fs.readFileSync(file, "utf8"));
+
         if (/\?as=/.test(code)) offenders.push(`${path.relative(repoRoot, file)} (?as=)`);
-        // Reading "as" out of the query string, by any of the usual routes.
-        if (/searchParams|useSearchParams|URLSearchParams/.test(code)) {
-            offenders.push(`${path.relative(repoRoot, file)} (reads the query string)`);
+
+        // Any named parameter pulled out of a query string, by any of the
+        // usual routes, that looks like an identity.
+        for (const read of code.matchAll(/(?:searchParams|params|query)\s*\.\s*get\(\s*["'`]([^"'`]+)["'`]\s*\)/g)) {
+            if (IDENTITY_PARAMS.test(read[1])) {
+                offenders.push(`${path.relative(repoRoot, file)} (reads ?${read[1]}=)`);
+            }
+        }
+        for (const read of code.matchAll(/req\.query\.([A-Za-z_][A-Za-z0-9_]*)/g)) {
+            if (IDENTITY_PARAMS.test(read[1])) {
+                offenders.push(`${path.relative(repoRoot, file)} (reads req.query.${read[1]})`);
+            }
         }
     }
     assert.deepEqual(offenders, [], `the view-as switch is back in: ${offenders.join(", ")}`);

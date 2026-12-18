@@ -32,7 +32,7 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { FiMoreVertical } from "react-icons/fi";
 
 import { api } from "../api";
@@ -54,16 +54,43 @@ function makeNonce() {
     return `n-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+// "14:32" for today, "yesterday at 14:32", then a date. A bare clock for
+// something three days old reads as three minutes old, which is the one
+// mistake a last seen line must not make.
+function lastSeenLabel(value) {
+    const at = new Date(value);
+    if (Number.isNaN(at.getTime())) return "a while ago";
+
+    const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const today = new Date();
+    if (at.toDateString() === today.toDateString()) return clock;
+
+    const yesterday = new Date(Date.now() - 86400000);
+    if (at.toDateString() === yesterday.toDateString()) return `yesterday at ${clock}`;
+
+    return `${at.toLocaleDateString([], { day: "numeric", month: "short" })} at ${clock}`;
+}
+
 export default function Chats() {
     const { viewer, prefs, savePrefs } = useSession();
     const navigate = useNavigate();
     const { conversationId } = useParams();
     const openId = conversationId ? Number(conversationId) : null;
 
+    // ?m=<id> is how a search result opens a conversation: at the hit
+    // rather than at the bottom. It is a position, not a permission: the
+    // conversation is loaded through the same scoped route either way, and
+    // an id that is not in it simply lands at the end.
+    const [params, setParams] = useSearchParams();
+    const foundId = Number(params.get("m")) || null;
+
     const [workspaces, setWorkspaces] = useState([]);
     const [conversations, setConversations] = useState([]);
     const [loadingList, setLoadingList] = useState(true);
     const [presence, setPresence] = useState({});
+    // member_key -> when they were last connected. Sent for a one to one
+    // chat and for nothing else; see the route.
+    const [lastSeen, setLastSeen] = useState({});
     const [previewsHidden, setPreviewsHidden] = useState(Boolean(prefs && prefs.hide_previews));
     // conversation_id -> { member_key: { name, until } }
     const [typing, setTyping] = useState({});
@@ -106,16 +133,26 @@ export default function Chats() {
     useEffect(() => { loadList(); }, [loadList]);
 
     // ── The open conversation ────────────────────────────────────────────
-    const loadRoom = useCallback(async (id) => {
+    const loadRoom = useCallback(async (id, around) => {
         setLoadingRoom(true);
         setRoomError("");
         try {
+            const where = around ? `&around=${around}` : "";
             const [detail, page] = await Promise.all([
                 api.get(`/api/v1/conversations/${id}`),
-                api.get(`/api/v1/conversations/${id}/messages?limit=50`),
+                api.get(`/api/v1/conversations/${id}/messages?limit=50${where}`),
             ]);
+            // An answer without a conversation in it is not an answer. It
+            // should not happen, and when it does the screen says so
+            // rather than rendering half a page and throwing on the first
+            // field it reaches for.
+            if (!detail || !detail.conversation || !detail.conversation.can) {
+                throw Object.assign(new Error("That conversation did not come back."), { status: 404 });
+            }
+
             setOpen({ ...detail.conversation, members: detail.members || [] });
             setPresence((was) => ({ ...was, ...(detail.presence || {}) }));
+            setLastSeen((was) => ({ ...was, ...(detail.last_seen || {}) }));
             setMessages(page.messages || []);
             setOlder(page.next_before);
         } catch (e) {
@@ -135,8 +172,23 @@ export default function Chats() {
         if (!openId) { setOpen(null); setMessages([]); setThread(null); return; }
         setThread(null);
         setEditing(null);
-        loadRoom(openId);
-    }, [openId, loadRoom]);
+        loadRoom(openId, foundId);
+    }, [openId, foundId, loadRoom]);
+
+    // The highlight is a moment, not a state. It fades, and the address is
+    // tidied up with it so that a reload does not jump back to a message
+    // somebody has long since read past.
+    useEffect(() => {
+        if (!foundId) return undefined;
+        const timer = setTimeout(() => {
+            setParams((was) => {
+                const next = new URLSearchParams(was);
+                next.delete("m");
+                return next;
+            }, { replace: true });
+        }, 4000);
+        return () => clearTimeout(timer);
+    }, [foundId, setParams]);
 
     // ── Marking read ─────────────────────────────────────────────────────
     // Only what has actually been looked at, and only forward. The server
@@ -534,33 +586,53 @@ export default function Chats() {
     }, [open, openId, viewerKey]);
 
     // ── The line under the conversation name ─────────────────────────────
-    // "Neeha, Rajinesh, Shoban and you - 3 online", as F1 writes it. The
-    // count is of people with a live connection, this person included when
-    // they have one, which is the only reading of "3 online" that matches
-    // the three dots drawn beside the names.
+    //
+    // TWO DIFFERENT LINES, because a one to one chat and a room are two
+    // different questions. In a room you want to know who is in it and how
+    // many are about: "Neeha, Rajinesh, Shoban and you - 3 online", as F1
+    // writes it. In a one to one chat there is only one other person and
+    // their name is already the title, so "Neeha and you - 1 online" said
+    // nothing twice and then said the wrong thing: whether THEY are there
+    // is the only fact that matters, and "1 online" did not even say which
+    // of the two of you it meant.
     const headLine = useMemo(() => {
         if (!open) return "";
         const members = open.members || [];
         if (!members.length) return open.team_name || "";
 
-        const others = members.filter((m) => m.member_key !== viewerKey).map((m) => m.name);
-        const mine = members.length !== others.length;
+        const others = members.filter((m) => m.member_key !== viewerKey);
 
-        let who;
-        if (others.length === 0) who = "Just you";
-        else if (others.length <= 3) {
-            who = others.join(", ") + (mine ? " and you" : "");
-        } else {
-            who = `${others.slice(0, 2).join(", ")} and ${others.length - 2} others${mine ? ", and you" : ""}`;
+        if (open.kind === "dm") {
+            const them = others[0];
+            if (!them) return "This person has left the team.";
+            const status = presence[them.member_key];
+            if (status === "online") return "Online";
+            if (status === "away") return "Away";
+            const when = lastSeen[them.member_key];
+            return when ? `Last seen ${lastSeenLabel(when)}` : "Offline";
         }
 
-        const online = members.filter((m) => {
-            const status = presence[m.member_key];
-            return status === "online" || status === "away";
-        }).length;
+        const names = others.map((m) => m.name);
+        const mine = members.length !== names.length;
+
+        let who;
+        if (names.length === 0) who = "Just you";
+        else if (names.length <= 3) {
+            who = names.join(", ") + (mine ? " and you" : "");
+        } else {
+            who = `${names.slice(0, 2).join(", ")} and ${names.length - 2} others${mine ? ", and you" : ""}`;
+        }
+
+        // ONLY THE ONES WHO ARE ACTUALLY AT THE SCREEN. Somebody away is
+        // connected but not there, and their dot is already amber, so
+        // counting them would make the header disagree with the dots in
+        // the member list beside it.
+        const online = members.filter(
+            (m) => presence[m.member_key] === "online"
+        ).length;
 
         return online > 0 ? `${who} - ${online} online` : who;
-    }, [open, presence, viewerKey]);
+    }, [open, presence, lastSeen, viewerKey]);
 
     // Who is typing in the open conversation, as a sentence.
     const typingLine = useMemo(() => {
@@ -571,6 +643,17 @@ export default function Chats() {
         if (names.length === 2) return `${names[0]} and ${names[1]} are typing...`;
         return "Several people are typing...";
     }, [typing, openId]);
+
+    // Searching messages. The server decides what may be found; this only
+    // asks. Kept here with every other call to the server rather than in
+    // the list component, so there is one file that talks to the API.
+    const searchMessages = useCallback(async (text) => {
+        try {
+            return await api.get(`/api/v1/search/messages?q=${encodeURIComponent(text)}`);
+        } catch (e) {
+            return { results: [], note: e.message };
+        }
+    }, []);
 
     async function togglePreviews() {
         setShowMenu(false);
@@ -605,6 +688,9 @@ export default function Chats() {
                 nameFor={nameFor}
                 onOpen={(room) => navigate(`/chats/${room.conversation_id}`)}
                 onNew={() => setStarting(true)}
+                onSearchMessages={searchMessages}
+                onOpenMessage={(hit) =>
+                    navigate(`/chats/${hit.conversation_id}?m=${hit.message_id}`)}
             />
 
             <section className="dz-room-pane" aria-label="Conversation">
@@ -758,6 +844,8 @@ export default function Chats() {
                             people={peopleOfOpen}
                             viewerKey={viewerKey}
                             canPost={Boolean(open.can.post)}
+                            isDm={open.kind === "dm"}
+                            highlightId={foundId}
                             lastReadId={open.last_read_message_id}
                             onReply={(m) => loadThread(m)}
                             onEdit={(m) => setEditing(m)}
@@ -803,11 +891,50 @@ export default function Chats() {
                         </button>
                     </header>
 
+                    {/* THE MESSAGE THE THREAD IS ABOUT IS A QUOTE, NOT THE
+                        FIRST REPLY. Drawn as its own block at the top, the
+                        way the frozen panel draws it, so that scrolling
+                        through the replies never loses sight of what is
+                        being replied to, and so nobody mistakes the opening
+                        message for somebody's answer. */}
+                    <article className="dz-thread-parent">
+                        <div className="dz-thread-parent-head">
+                            <span className="dz-message-who">
+                                {peopleOfOpen.get(thread.parent.sender.key)
+                                    ? peopleOfOpen.get(thread.parent.sender.key).name
+                                    : (thread.parent.sender.key === viewerKey ? "You" : "Former member")}
+                            </span>
+                            <span className="dz-message-dash" aria-hidden="true">-</span>
+                            <time dateTime={thread.parent.created_time}>
+                                {new Date(thread.parent.created_time)
+                                    .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            </time>
+                        </div>
+
+                        {thread.parent.deleted ? (
+                            <p className="dz-message-gone">This message was deleted.</p>
+                        ) : (
+                            <div
+                                className="dz-prose"
+                                // Written by the server's renderer and by
+                                // nothing else. See MessageList.js.
+                                dangerouslySetInnerHTML={{ __html: thread.parent.body_html || "" }}
+                            />
+                        )}
+
+                        <p className="dz-thread-parent-count">
+                            {thread.replies.length === 0
+                                ? "No replies yet"
+                                : `${thread.replies.length} ${thread.replies.length === 1 ? "reply" : "replies"}`}
+                        </p>
+                    </article>
+
                     <MessageList
-                        messages={[thread.parent, ...thread.replies]}
+                        messages={thread.replies}
                         people={peopleOfOpen}
                         viewerKey={viewerKey}
                         canPost={Boolean(open.can.post)}
+                        isDm={open.kind === "dm"}
                         lastReadId={null}
                         onReply={() => {}}
                         onEdit={(m) => setEditing(m)}
@@ -817,7 +944,6 @@ export default function Chats() {
                         hasOlder={false}
                         loading={false}
                         isThread
-                        repliesAfter={thread.parent.message_id}
                     />
 
                     <Composer
