@@ -32,6 +32,7 @@ const { verifyJWT } = require("./Login_server");
 const dadmin = require("../../server/auth/dadmin");
 const bus = require("../../server/realtime/bus");
 const { getSetting } = require("./utils/settings");
+const { alwaysInEmployees } = require("./utils/always_in");
 const conv = require("./utils/conversations");
 
 const router = express.Router();
@@ -106,14 +107,22 @@ function present(row, actor) {
 const audienceOf = (conversationId) =>
     conv.memberKeysOf(conversationId).then((rows) => rows.map((r) => r.member_key));
 
-// The admins who are in this team and who, by the rule in the plan, belong in
-// every channel and every group inside it. Never in a DM.
+// The people who are in every channel and every group chat without anybody
+// adding them. Never in a DM: a one to one chat is between its two people,
+// and an admin who needs to read one goes through the private chat review
+// flow, which asks and records a reason.
 //
-// The dAdmin tier is the source of truth and it is read through the coupling
-// module, which is the only thing in dChat allowed to read an employee row.
-// A team with no admin mapped to it gets nobody: this adds people who are
-// ALREADY in the team, it does not widen the team.
+// NAMED IN A SETTING, NOT THE WHOLE ADMIN TIER. See utils/always_in.js.
+//
+// AND STILL ONLY PEOPLE WHO ARE ALREADY IN THE TEAM. This adds nobody to the
+// team: if somebody on the always-in list has not been mapped to this team,
+// they are not put into its rooms either. Otherwise creating a channel would
+// be a way to widen a team, which is the one thing every check in this file
+// exists to stop.
 async function autoAddKeys(teamId, excludeKey) {
+    const named = await alwaysInEmployees();
+    if (!named.length) return [];
+
     const rows = await q(
         `SELECT emp_id FROM team_member
           WHERE team_id = ? AND member_type = 'employee' AND removed_time IS NULL`,
@@ -121,14 +130,10 @@ async function autoAddKeys(teamId, excludeKey) {
     );
     if (!rows.length) return [];
 
-    const staff = await dadmin.listLiveEmployees();
-    const adminIds = new Set(
-        staff.filter((p) => p.role === "admin").map((p) => p.emp_id)
-    );
+    const inTeam = new Set(rows.map((r) => r.emp_id));
 
-    return rows
-        .map((r) => r.emp_id)
-        .filter((id) => adminIds.has(id))
+    return named
+        .filter((id) => inTeam.has(id))
         .map((id) => `e:${id}`)
         .filter((key) => key !== excludeKey);
 }

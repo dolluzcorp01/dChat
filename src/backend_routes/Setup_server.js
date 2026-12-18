@@ -31,6 +31,7 @@ const history = require("./utils/setup_history");
 const depr = require("../../server/auth/depr");
 const dadmin = require("../../server/auth/dadmin");
 const mailer = require("./utils/mailer");
+const { alwaysInEmployees } = require("./utils/always_in");
 const {
     DEFAULTS, NOT_YET_IN_FORCE, clearSettingCache, describeSetting, getSetting,
 } = require("./utils/settings");
@@ -658,13 +659,17 @@ router.patch("/users/:id", handle(async (req, res) => {
 //  with Configure Clients and no Teams and Mapping could still change
 //  membership. The client is a query parameter instead.
 //
-//  ADMINS ARE IN EVERY TEAM, AND THEY HAVE ROWS FOR IT. The frozen screen
-//  shows an Admin as "All teams / Always in". That could have been drawn
+//  SOME ADMINS ARE IN EVERY TEAM, AND THEY HAVE ROWS FOR IT. The frozen
+//  screen shows them as "All teams / Always in". That could have been drawn
 //  without storing anything, but then the screen and the data would
-//  disagree, and the data is what the socket reads. So every live Admin gets
-//  a real member row, auto_added = 1, written when a team is created and
+//  disagree, and the data is what the socket reads. So each of them gets a
+//  real member row, auto_added = 1, written when a team is created and
 //  topped up whenever a member list is read. Removing one is refused, which
 //  is what "Always in" means.
+//
+//  WHICH admins is the `always_in_every_team` setting, NOT the whole Admin
+//  tier. This was every live Admin and is no longer: see the header of
+//  utils/always_in.js for why that was too wide a door to leave open.
 
 // Which dChat role to show beside an employee. The tier comes from dAdmin
 // and nothing here can change it; the screen says as much under the table.
@@ -700,22 +705,19 @@ async function teamInScope(req, team_id) {
 // same person in this same team and there is no other owner to overwrite.
 // It clears removed_time, which is the point: an Admin cannot stay removed.
 async function topUpAdmins(team_id, actingEmpId) {
-    let admins = [];
-    try {
-        admins = (await dadmin.listLiveEmployees()).filter((e) => e.role === "admin");
-    } catch (e) {
-        // The directory being unreachable must not stop a member list from
-        // loading. The rows that are already there are still correct.
-        console.error("setup: could not top up admins for a team:", e.message);
-        return;
-    }
-    for (const a of admins) {
+    // The named list, not the tier. alwaysInEmployees never throws: an
+    // unreachable directory gives an empty list, and a member list that
+    // loads with the rows already in place is better than one that will not
+    // load at all.
+    const admins = await alwaysInEmployees();
+
+    for (const emp_id of admins) {
         await q(
             `INSERT INTO team_member (team_id, member_type, emp_id, can_invite, auto_added, added_by)
              VALUES (?, 'employee', ?, 1, 1, ?)
              ON DUPLICATE KEY UPDATE auto_added = 1, can_invite = 1,
                                      removed_time = NULL, removed_by = NULL`,
-            [team_id, a.emp_id, actingEmpId]
+            [team_id, emp_id, actingEmpId]
         );
     }
 }

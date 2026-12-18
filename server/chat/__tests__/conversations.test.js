@@ -68,6 +68,8 @@ const TEAM_MEMBERS = [
     { team_member_id: 1, team_id: 11, member_type: "employee", emp_id: "TEST_EMP1", client_user_id: null, auto_added: 0, can_invite: 0, removed_time: null },
     { team_member_id: 2, team_id: 11, member_type: "employee", emp_id: "TEST_ADMIN", client_user_id: null, auto_added: 1, can_invite: 0, removed_time: null },
     { team_member_id: 3, team_id: 11, member_type: "client_user", emp_id: null, client_user_id: 101, auto_added: 0, can_invite: 0, removed_time: null },
+    { team_member_id: 7, team_id: 11, member_type: "employee", emp_id: "TEST_ADMIN2", client_user_id: null, auto_added: 0, can_invite: 0, removed_time: null },
+    { team_member_id: 8, team_id: 11, member_type: "employee", emp_id: "TEST_MGR", client_user_id: null, auto_added: 0, can_invite: 0, removed_time: null },
     { team_member_id: 4, team_id: 21, member_type: "employee", emp_id: "TEST_EMP2", client_user_id: null, auto_added: 0, can_invite: 0, removed_time: null },
     { team_member_id: 5, team_id: 21, member_type: "employee", emp_id: "TEST_ADMIN", client_user_id: null, auto_added: 1, can_invite: 0, removed_time: null },
     { team_member_id: 6, team_id: 21, member_type: "client_user", emp_id: null, client_user_id: 201, auto_added: 0, can_invite: 0, removed_time: null },
@@ -91,6 +93,15 @@ const CONV_MEMBERS = [
     { conv_member_id: 7, conversation_id: 2002, member_key: "e:TEST_EMP2", member_type: "employee", emp_id: "TEST_EMP2", client_user_id: null, role: "member", auto_added: 0, is_starred: 0, muted_until: null, sort_order: 0, notify_pref: "all", last_read_message_id: null, removed_time: null },
     { conv_member_id: 8, conversation_id: 2002, member_key: "c:201", member_type: "client_user", emp_id: null, client_user_id: 201, role: "member", auto_added: 0, is_starred: 0, muted_until: null, sort_order: 0, notify_pref: "all", last_read_message_id: null, removed_time: null },
 ];
+
+// The settings this world has. Only the ones a test steers are here;
+// everything else falls back to the defaults in utils/settings.js, which is
+// what a real database with no row for a key does too.
+//
+// always_in_every_team is the one that matters in this file. Its real
+// default names one person; here it names the test admin, so the tests are
+// about the RULE rather than about one employee id.
+const SETTINGS = { always_in_every_team: "TEST_ADMIN" };
 
 // Everything written during a test, so a test can prove a write happened AND
 // prove one did not.
@@ -295,7 +306,10 @@ function answer(sql, params) {
         return CLIENT_USERS.filter((u) => ids.includes(Number(u.client_user_id)) && !u.deleted_time);
     }
 
-    if (/FROM setting/.test(s)) return [];
+    if (/FROM setting/.test(s)) {
+        const key = params[0];
+        return key in SETTINGS ? [{ setting_value: String(SETTINGS[key]) }] : [];
+    }
     if (/FROM login_session_revoke/.test(s)) return [];
 
     throw new Error(`the fake database was asked something it does not know: ${s.slice(0, 180)}`);
@@ -321,6 +335,12 @@ const PEOPLE = {
     TEST_ADMIN: { kind: "employee", emp_id: "TEST_ADMIN", name: "TEST Admin", email: "admin@example.invalid", role: "admin", has_app_access: true },
     TEST_EMP1: { kind: "employee", emp_id: "TEST_EMP1", name: "TEST EmpOne", email: "emp1@example.invalid", role: "user", has_app_access: true },
     TEST_EMP2: { kind: "employee", emp_id: "TEST_EMP2", name: "TEST EmpTwo", email: "emp2@example.invalid", role: "user", has_app_access: true },
+    // A second real dAdmin Admin who is NOT on the always-in list. This is
+    // the person the old behaviour would have put into every room.
+    TEST_ADMIN2: { kind: "employee", emp_id: "TEST_ADMIN2", name: "TEST AdminTwo", email: "admin2@example.invalid", role: "admin", has_app_access: true },
+    // A manager who IS on the list in one test, to prove the list cannot
+    // widen access past the Admin tier.
+    TEST_MGR: { kind: "employee", emp_id: "TEST_MGR", name: "TEST Manager", email: "mgr@example.invalid", role: "manager", has_app_access: true },
 };
 
 function preload(request, exports) {
@@ -348,6 +368,8 @@ const jwt = require("jsonwebtoken");
 const conversations = require("../../../src/backend_routes/Conversations_server");
 const workspaces = require("../../../src/backend_routes/Workspaces_server");
 const conv = require("../../../src/backend_routes/utils/conversations");
+const { parseList } = require("../../../src/backend_routes/utils/always_in");
+const { clearSettingCache } = require("../../../src/backend_routes/utils/settings");
 
 // ── The harness ──────────────────────────────────────────────────────────
 
@@ -577,6 +599,133 @@ test("a channel is created with its admins already in it", async () => {
     assert.equal(members.find((m) => m.member_key === "e:TEST_ADMIN").auto_added, 1,
         "the admin was added as an ordinary member, so removing them would stick");
     assert.equal(members.find((m) => m.member_key === "e:TEST_EMP1").role, "owner");
+});
+
+// ── Always in: the named list, not the whole Admin tier ──────────────────
+//  This is the behaviour the first cut of phase 2 got wrong. Every dAdmin
+//  Admin was put into every channel and group, which meant a promotion
+//  granted for an unrelated reason would have silently added somebody to
+//  every client conversation in the suite. These four tests are the fence
+//  around the fix.
+
+test("only the named admin is put in a new channel, not every dAdmin Admin", async () => {
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("POST", "/conversations", {
+            team_id: 11, kind: "channel", name: "alpha-named-only",
+        })
+    );
+    assert.equal(r.status, 201);
+
+    const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
+        .map((m) => m.member_key).sort();
+
+    assert.deepEqual(keys, ["e:TEST_ADMIN", "e:TEST_EMP1"]);
+    assert.ok(!keys.includes("e:TEST_ADMIN2"),
+        "an Admin who is not on the always-in list was added anyway");
+});
+
+test("a group chat follows the same list", async () => {
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("POST", "/conversations", {
+            team_id: 11, kind: "group", members: ["c:101"],
+        })
+    );
+    assert.equal(r.status, 201);
+
+    const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
+        .map((m) => m.member_key).sort();
+    assert.deepEqual(keys, ["c:101", "e:TEST_ADMIN", "e:TEST_EMP1"]);
+    assert.ok(!keys.includes("e:TEST_ADMIN2"),
+        "an Admin who is not on the always-in list joined a group chat anyway");
+});
+
+test("naming somebody who is not an Admin on the list does not let them in", async () => {
+    const was = SETTINGS.always_in_every_team;
+    SETTINGS.always_in_every_team = "TEST_MGR, TEST_ADMIN";
+    clearSettingCache();
+    try {
+        const r = await withServer(async (base) =>
+            as(base, "TEST_EMP1")("POST", "/conversations", {
+                team_id: 11, kind: "channel", name: "alpha-manager-named",
+            })
+        );
+        const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
+            .map((m) => m.member_key).sort();
+
+        // The Admin on the list is in. The manager on the list is not: the
+        // setting chooses from inside the Admin tier and cannot reach past it.
+        assert.deepEqual(keys, ["e:TEST_ADMIN", "e:TEST_EMP1"]);
+        assert.ok(!keys.includes("e:TEST_MGR"),
+            "the always-in setting widened access past the Admin tier");
+    } finally {
+        SETTINGS.always_in_every_team = was;
+        clearSettingCache();
+    }
+});
+
+test("an empty list puts nobody in, and an id not in the team stays out", async () => {
+    const was = SETTINGS.always_in_every_team;
+
+    SETTINGS.always_in_every_team = "";
+    clearSettingCache();
+    try {
+        const r = await withServer(async (base) =>
+            as(base, "TEST_EMP1")("POST", "/conversations", {
+                team_id: 11, kind: "channel", name: "alpha-nobody-always-in",
+            })
+        );
+        const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
+            .map((m) => m.member_key);
+        assert.deepEqual(keys, ["e:TEST_EMP1"], "an empty always-in list still added somebody");
+    } finally {
+        SETTINGS.always_in_every_team = was;
+        clearSettingCache();
+    }
+
+    // TEST_EMP2 is an employee but is in team 21, not 11. Even if the list
+    // named them, a channel in team 11 must not pull them in: creating a
+    // channel is not a way to widen a team.
+    SETTINGS.always_in_every_team = "TEST_EMP2";
+    clearSettingCache();
+    try {
+        const r = await withServer(async (base) =>
+            as(base, "TEST_EMP1")("POST", "/conversations", {
+                team_id: 11, kind: "channel", name: "alpha-outsider-named",
+            })
+        );
+        const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
+            .map((m) => m.member_key);
+        assert.deepEqual(keys, ["e:TEST_EMP1"],
+            "somebody outside the team was pulled into one of its channels");
+    } finally {
+        SETTINGS.always_in_every_team = was;
+        clearSettingCache();
+    }
+});
+
+test("the always-in list is read the way people type it", () => {
+    // Commas, spaces, repeats and case. A list that disagreed with itself
+    // would be a bug nobody could see on the screen.
+    assert.deepEqual(parseList("DZIND002"), ["DZIND002"]);
+    assert.deepEqual(parseList(" dzind002 , DZIND002 "), ["DZIND002"]);
+    assert.deepEqual(parseList("a, b;c d"), ["A", "B", "C", "D"]);
+    assert.deepEqual(parseList(""), []);
+    assert.deepEqual(parseList(null), []);
+});
+
+test("a private chat is never joined by the always-in list", async () => {
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("POST", "/conversations", {
+            team_id: 11, kind: "dm", members: ["c:101"],
+        })
+    );
+    const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
+        .map((m) => m.member_key).sort();
+
+    // Two people, and the admin is not one of them. Reading a DM goes
+    // through the private chat review flow, which asks and records a reason.
+    assert.deepEqual(keys, ["c:101", "e:TEST_EMP1"]);
+    assert.ok(!keys.includes("e:TEST_ADMIN"), "an admin was put inside a private chat");
 });
 
 test("asking for the same DM twice gives the same conversation", async () => {

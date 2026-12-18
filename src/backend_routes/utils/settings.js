@@ -58,6 +58,19 @@ const DEFAULTS = Object.freeze({
     away_after_minutes: "10",
     mailbox_url: "",
 
+    // Who is in every team, every channel and every group chat without
+    // anybody adding them. Employee ids, separated by commas.
+    //
+    // NOT "every Admin", which is what this used to be and what made it
+    // worth a setting. dAdmin's Admin tier is managed for reasons that have
+    // nothing to do with dChat, and a promotion granted elsewhere must not
+    // quietly put somebody into every client conversation in the suite. The
+    // list can only narrow that tier, never widen it: see utils/always_in.js.
+    //
+    // Default: the one person the build is for. Read for real, so it is NOT
+    // in NOT_YET_IN_FORCE.
+    always_in_every_team: "DZIND002",
+
     // Not seeded. Whether a Dolluz employee may sign in with an emailed code
     // alone, with no password.
     //
@@ -184,6 +197,7 @@ const SETTING_LABELS = Object.freeze({
     private_chat_review_mode: ["Private chat review", (v) =>
         ({ ask_first: "ask first", open: "open" }[v] || v)],
     private_chat_urgent_hours: ["Urgent override", (v) => `${v} hours`],
+    always_in_every_team: ["Always in every team", (v) => (v ? v : "nobody")],
 });
 
 function describeSetting(key, value) {
