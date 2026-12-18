@@ -242,9 +242,22 @@ function answer(sql, params) {
         ).map((c) => ({ conversation_id: c.conversation_id }));
     }
 
+    // utils/person_pref.prefsFor. Nobody in these fixtures has set
+    // anything, which is the ordinary case and the one the defaults cover.
+    if (/FROM person_pref\b/.test(s)) return [];
+
     if (/FROM conversation_member\b/.test(s) && /SELECT member_key, member_type/.test(s)) {
         return CONV_MEMBERS.filter(
             (m) => Number(m.conversation_id) === Number(params[0]) && !m.removed_time
+        );
+    }
+
+    // utils/conversations.memberKeysOfMany, which the sidebar uses to name a
+    // DM after the other person.
+    if (/FROM conversation_member\b/.test(s) && /SELECT conversation_id, member_key/.test(s)) {
+        const ids = list(params[0]).map(Number);
+        return CONV_MEMBERS.filter(
+            (m) => ids.includes(Number(m.conversation_id)) && !m.removed_time
         );
     }
 

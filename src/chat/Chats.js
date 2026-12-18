@@ -16,6 +16,14 @@
 //  with a nonce the server uses to refuse a duplicate, so a dropped
 //  connection costs a moment rather than a second copy of the message.
 //
+//  WHAT COMES OFF THE SOCKET DIRECTLY, AND WHY ONLY THESE TWO. Presence and
+//  typing are the only payloads this screen believes without asking again.
+//  Both are facts about a connection rather than about stored data, neither
+//  exists anywhere to re-read, and the worst a wrong one can do is draw a
+//  dot. The server still decides who is told: a typing event is only sent
+//  to people who may read that conversation, and a presence event only
+//  inside the teams that person is in.
+//
 //  THE SOCKET IS A NUDGE, NOT A SOURCE. An event says "something happened in
 //  conversation 4012"; the screen then asks the server what, through the same
 //  scoped routes as everything else. Taking message content straight off a
@@ -25,11 +33,12 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { FiHash, FiLock, FiUsers, FiX, FiStar, FiBellOff, FiArchive, FiLogOut } from "react-icons/fi";
+import { FiX, FiStar, FiBellOff, FiMoreVertical } from "react-icons/fi";
 
 import { api } from "../api";
 import { useSession } from "../session";
 import { getSocket } from "../realtime";
+import Avatar from "./Avatar";
 import ConversationList from "./ConversationList";
 import MessageList from "./MessageList";
 import Composer from "./Composer";
@@ -46,7 +55,7 @@ function makeNonce() {
 }
 
 export default function Chats() {
-    const { viewer } = useSession();
+    const { viewer, prefs, savePrefs } = useSession();
     const navigate = useNavigate();
     const { conversationId } = useParams();
     const openId = conversationId ? Number(conversationId) : null;
@@ -54,6 +63,11 @@ export default function Chats() {
     const [workspaces, setWorkspaces] = useState([]);
     const [conversations, setConversations] = useState([]);
     const [loadingList, setLoadingList] = useState(true);
+    const [presence, setPresence] = useState({});
+    const [previewsHidden, setPreviewsHidden] = useState(Boolean(prefs && prefs.hide_previews));
+    // conversation_id -> { member_key: { name, until } }
+    const [typing, setTyping] = useState({});
+    const [showMenu, setShowMenu] = useState(false);
 
     const [open, setOpen] = useState(null);          // the conversation, with members
     const [messages, setMessages] = useState([]);
@@ -80,6 +94,8 @@ export default function Chats() {
             ]);
             setWorkspaces(spaces.workspaces || []);
             setConversations(rooms.conversations || []);
+            setPresence((was) => ({ ...was, ...(rooms.presence || {}) }));
+            setPreviewsHidden(Boolean(rooms.previews_hidden));
         } catch (e) {
             setNotice(e.message);
         } finally {
@@ -99,6 +115,7 @@ export default function Chats() {
                 api.get(`/api/v1/conversations/${id}/messages?limit=50`),
             ]);
             setOpen({ ...detail.conversation, members: detail.members || [] });
+            setPresence((was) => ({ ...was, ...(detail.presence || {}) }));
             setMessages(page.messages || []);
             setOlder(page.next_before);
         } catch (e) {
@@ -175,11 +192,51 @@ export default function Chats() {
 
         const onConversation = () => loadList();
 
+        // Somebody's dot changed. Kept for every key the screen has heard
+        // about, so a dot stays right when a conversation is reopened.
+        const onPresence = (payload) => {
+            if (!payload || !payload.member_key) return;
+            setPresence((was) => ({ ...was, [payload.member_key]: payload.status }));
+        };
+
+        // Somebody started or stopped typing. Held with an expiry, because a
+        // browser that is closed mid-sentence never sends the stop.
+        const onTyping = (payload) => {
+            if (!payload || !payload.conversation_id || !payload.member_key) return;
+            const id = Number(payload.conversation_id);
+            setTyping((was) => {
+                const room = { ...(was[id] || {}) };
+                if (payload.typing) {
+                    room[payload.member_key] = {
+                        name: payload.name || "Somebody",
+                        until: Date.now() + (Number(payload.expires_in_ms) || 6000),
+                    };
+                } else {
+                    delete room[payload.member_key];
+                }
+                return { ...was, [id]: room };
+            });
+        };
+
+        // Somebody read up to a message. The only thing that changes on this
+        // screen is the "Seen by" line under the reader's own messages, and
+        // the count is the server's to work out, so the open page is asked
+        // again rather than counted here.
+        const onRead = (payload) => {
+            const id = Number(payload && payload.conversation_id);
+            if (id !== openId) return;
+            if (payload.member_key === viewerKey) return;
+            refreshSeen();
+        };
+
         socket.on("message:new", onNew);
         socket.on("message:updated", onChanged);
         socket.on("message:deleted", onChanged);
         socket.on("conversation:new", onConversation);
         socket.on("conversation:updated", onConversation);
+        socket.on("presence:changed", onPresence);
+        socket.on("typing:changed", onTyping);
+        socket.on("conversation:read", onRead);
 
         return () => {
             socket.off("message:new", onNew);
@@ -187,9 +244,59 @@ export default function Chats() {
             socket.off("message:deleted", onChanged);
             socket.off("conversation:new", onConversation);
             socket.off("conversation:updated", onConversation);
+            socket.off("presence:changed", onPresence);
+            socket.off("typing:changed", onTyping);
+            socket.off("conversation:read", onRead);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [openId, thread, loadList]);
+
+    // Expiring the typing flags. One timer for the screen rather than one
+    // per person, and it only runs while somebody is actually typing.
+    const anyTyping = Object.values(typing).some((room) => Object.keys(room || {}).length > 0);
+    useEffect(() => {
+        if (!anyTyping) return undefined;
+        const timer = setInterval(() => {
+            const now = Date.now();
+            setTyping((was) => {
+                let changed = false;
+                const next = {};
+                for (const [id, room] of Object.entries(was)) {
+                    const kept = {};
+                    for (const [key, entry] of Object.entries(room || {})) {
+                        if (entry.until > now) kept[key] = entry;
+                        else changed = true;
+                    }
+                    next[id] = kept;
+                }
+                return changed ? next : was;
+            });
+        }, 1500);
+        return () => clearInterval(timer);
+    }, [anyTyping]);
+
+    // Telling everybody else that this person is typing. The composer calls
+    // it; the server decides who hears it.
+    const sayTyping = useCallback((on) => {
+        const socket = typeof getSocket === "function" ? getSocket() : null;
+        if (!socket || typeof socket.emit !== "function" || !openId) return;
+        socket.emit("typing", { conversation_id: openId, typing: Boolean(on) });
+    }, [openId]);
+
+    // Re-read the open page's "Seen by" counts, which is a property of other
+    // people's reading rather than of the messages themselves.
+    const refreshSeen = useCallback(async () => {
+        if (!openId) return;
+        try {
+            const page = await api.get(`/api/v1/conversations/${openId}/messages?limit=50`);
+            const bySeen = new Map(
+                (page.messages || []).map((m) => [m.message_id, m.seen_by])
+            );
+            setMessages((was) => was.map((m) => (
+                bySeen.has(m.message_id) ? { ...m, seen_by: bySeen.get(m.message_id) } : m
+            )));
+        } catch (e) { /* the next open will be right */ }
+    }, [openId]);
 
     async function appendMessage(messageId) {
         try {
@@ -217,10 +324,14 @@ export default function Chats() {
     }
 
     // ── Actions ──────────────────────────────────────────────────────────
-    async function send(body) {
+    // toThread is explicit rather than read off the thread panel being
+    // open. Both composers are on the screen at once, as they are in F1, so
+    // "is a thread open" stopped being the same question as "which box did
+    // this come from".
+    async function send(body, toThread = false) {
         if (!open) return;
         const nonce = makeNonce();
-        const parentId = thread ? thread.parent.message_id : null;
+        const parentId = toThread && thread ? thread.parent.message_id : null;
 
         // Optimistic. Drawn at once, marked pending, replaced by the stored
         // message when the server answers.
@@ -398,10 +509,10 @@ export default function Chats() {
     }
 
     // ── Names ────────────────────────────────────────────────────────────
-    // A DM and an unnamed group are named by who is in them, read live, so a
-    // renamed person is not stale in somebody's sidebar forever. The list
-    // route does not carry members, so a DM in the sidebar falls back to a
-    // plain label until it is opened. Said rather than hidden.
+    // A DM and an unnamed group are named by who is in them. The list route
+    // now carries the members of every row, so a DM in the sidebar has the
+    // other person's name from the first paint rather than only once it has
+    // been opened.
     const peopleOfOpen = useMemo(() => {
         const map = new Map();
         for (const m of (open && open.members) || []) map.set(m.member_key, m);
@@ -410,12 +521,71 @@ export default function Chats() {
 
     const nameFor = useCallback((room) => {
         if (room.name) return room.name;
-        if (room.conversation_id === openId && open && open.members) {
-            const others = open.members.filter((m) => m.member_key !== viewerKey);
-            if (others.length) return others.map((m) => m.name).join(", ");
-        }
+
+        const members = (room.conversation_id === openId && open && open.members)
+            ? open.members
+            : (room.members || []);
+        const others = members.filter((m) => m.member_key !== viewerKey);
+        if (others.length) return others.map((m) => m.name).join(", ");
+
+        // A DM with nobody else in it is a DM with somebody who has left the
+        // team. It keeps its history and needs a name.
         return room.kind === "dm" ? "Direct message" : "Group chat";
     }, [open, openId, viewerKey]);
+
+    // ── The line under the conversation name ─────────────────────────────
+    // "Neeha, Rajinesh, Shoban and you - 3 online", as F1 writes it. The
+    // count is of people with a live connection, this person included when
+    // they have one, which is the only reading of "3 online" that matches
+    // the three dots drawn beside the names.
+    const headLine = useMemo(() => {
+        if (!open) return "";
+        const members = open.members || [];
+        if (!members.length) return open.team_name || "";
+
+        const others = members.filter((m) => m.member_key !== viewerKey).map((m) => m.name);
+        const mine = members.length !== others.length;
+
+        let who;
+        if (others.length === 0) who = "Just you";
+        else if (others.length <= 3) {
+            who = others.join(", ") + (mine ? " and you" : "");
+        } else {
+            who = `${others.slice(0, 2).join(", ")} and ${others.length - 2} others${mine ? ", and you" : ""}`;
+        }
+
+        const online = members.filter((m) => {
+            const status = presence[m.member_key];
+            return status === "online" || status === "away";
+        }).length;
+
+        return online > 0 ? `${who} - ${online} online` : who;
+    }, [open, presence, viewerKey]);
+
+    // Who is typing in the open conversation, as a sentence.
+    const typingLine = useMemo(() => {
+        const room = typing[openId] || {};
+        const names = Object.values(room).map((t) => t.name);
+        if (!names.length) return "";
+        if (names.length === 1) return `${names[0]} is typing...`;
+        if (names.length === 2) return `${names[0]} and ${names[1]} are typing...`;
+        return "Several people are typing...";
+    }, [typing, openId]);
+
+    async function togglePreviews() {
+        setShowMenu(false);
+        const next = !previewsHidden;
+        setPreviewsHidden(next);
+        const done = await savePrefs({ hide_previews: next });
+        if (!done.ok) {
+            setPreviewsHidden(!next);
+            setNotice(done.message);
+            return;
+        }
+        // The text itself is the server's to send or withhold, so the list
+        // has to be asked again rather than redrawn from what is in hand.
+        loadList();
+    }
 
     const canDelete = Object.assign(
         (message) => remove(message),
@@ -427,6 +597,9 @@ export default function Chats() {
             <ConversationList
                 workspaces={workspaces}
                 conversations={conversations}
+                presence={presence}
+                previewsHidden={previewsHidden}
+                viewerKey={viewerKey}
                 openId={openId}
                 loading={loadingList}
                 nameFor={nameFor}
@@ -437,11 +610,11 @@ export default function Chats() {
             <section className="dz-room-pane" aria-label="Conversation">
                 {!openId ? (
                     <div className="dz-room-blank">
-                        <h2>Pick a conversation</h2>
+                        <h2>Pick a chat</h2>
                         <p>
-                            Your conversations are grouped by workspace on the left. One
-                            workspace is one team, and you only ever see the teams you
-                            are in.
+                            Your chats are on the left, newest first. The tag on a row
+                            says which team it belongs to, and you only ever see the
+                            teams you are in.
                         </p>
                     </div>
                 ) : roomError ? (
@@ -458,36 +631,61 @@ export default function Chats() {
                     <>
                         <header className="dz-room-head">
                             <div className="dz-room-head-main">
-                                <span className="dz-room-head-icon" aria-hidden="true">
-                                    {open.kind === "channel"
-                                        ? (open.is_private ? <FiLock /> : <FiHash />)
-                                        : <FiUsers />}
-                                </span>
+                                <Avatar
+                                    name={nameFor(open)}
+                                    seed={
+                                        open.kind === "dm"
+                                            ? (open.members || []).filter((m) => m.member_key !== viewerKey)
+                                                .map((m) => m.member_key)[0] || `c${open.conversation_id}`
+                                            : `c${open.conversation_id}`
+                                    }
+                                    symbol={open.kind === "channel" ? (open.is_private ? "\u2022" : "#") : null}
+                                    status={
+                                        open.kind === "dm"
+                                            ? presence[(open.members || []).filter((m) => m.member_key !== viewerKey)
+                                                .map((m) => m.member_key)[0]] || "offline"
+                                            : null
+                                    }
+                                    size={44}
+                                />
                                 <div>
-                                    <h2 className="dz-room-head-name">{nameFor(open)}</h2>
+                                    <h2 className="dz-room-head-name">
+                                        {nameFor(open)}
+                                        {open.archived && <span className="dz-room-tag">Archived</span>}
+                                    </h2>
                                     <p className="dz-room-head-sub">
-                                        {open.team_name}
-                                        {open.topic ? ` · ${open.topic}` : ""}
-                                        {open.members ? ` · ${open.members.length} people` : ""}
-                                        {open.archived ? " · Archived" : ""}
+                                        {headLine}
+                                        {open.topic ? ` - ${open.topic}` : ""}
                                     </p>
                                 </div>
                             </div>
 
                             <div className="dz-room-head-tools">
+                                {/* Files are a later step. In the frozen screen
+                                    this is a count, so it is drawn and disabled
+                                    with the reason rather than left out. */}
+                                <button
+                                    type="button"
+                                    className="dz-button dz-button--quiet"
+                                    disabled
+                                    title="The files view arrives in a later step"
+                                >
+                                    Files
+                                </button>
+
                                 {open.is_member && (
                                     <>
                                         <button
                                             type="button"
                                             className={`dz-icon-button${open.is_starred ? " is-on" : ""}`}
                                             onClick={() => setPref({ is_starred: !open.is_starred })}
-                                            title={open.is_starred ? "Remove the star" : "Star this conversation"}
+                                            title={open.is_starred ? "Remove the star" : "Star this chat"}
                                         >
                                             <FiStar aria-hidden="true" />
                                         </button>
                                         <button
                                             type="button"
-                                            className="dz-icon-button"
+                                            className={`dz-icon-button${open.muted_until ? " is-on" : ""}`}
                                             onClick={() => setPref({ mute_minutes: open.muted_until ? 0 : 480 })}
                                             title={open.muted_until ? "Unmute" : "Mute for eight hours"}
                                         >
@@ -495,20 +693,55 @@ export default function Chats() {
                                         </button>
                                     </>
                                 )}
-                                {open.can.archive && (
-                                    <button type="button" className="dz-icon-button" onClick={archive}
-                                        title={open.archived ? "Bring this conversation back" : "Archive this conversation"}>
-                                        <FiArchive aria-hidden="true" />
-                                    </button>
-                                )}
-                                {open.can.leave && (
-                                    <button type="button" className="dz-icon-button" onClick={leave} title="Leave">
-                                        <FiLogOut aria-hidden="true" />
-                                    </button>
-                                )}
+
                                 {!open.is_member && (
-                                    <button type="button" className="dz-button" onClick={join}>Join</button>
+                                    <button type="button" className="dz-button dz-button--primary" onClick={join}>Join</button>
                                 )}
+
+                                <div className="dz-menu-holder">
+                                    <button
+                                        type="button"
+                                        className="dz-icon-button"
+                                        onClick={() => setShowMenu((was) => !was)}
+                                        aria-expanded={showMenu}
+                                        title="More"
+                                    >
+                                        <FiMoreVertical aria-hidden="true" />
+                                        <span className="dz-visually-hidden">More</span>
+                                    </button>
+
+                                    {showMenu && (
+                                        <div className="dz-menu" role="menu">
+                                            <button type="button" role="menuitem" onClick={togglePreviews}>
+                                                {previewsHidden ? "Show message previews" : "Hide message previews"}
+                                                <small>
+                                                    {previewsHidden
+                                                        ? "The last line of each chat appears in the list again."
+                                                        : "The last line of each chat stops being sent to this browser."}
+                                                </small>
+                                            </button>
+
+                                            {open.can.archive && (
+                                                <button type="button" role="menuitem" onClick={() => { setShowMenu(false); archive(); }}>
+                                                    {open.archived ? "Bring this chat back" : "Archive this chat"}
+                                                    <small>
+                                                        {open.archived
+                                                            ? "People can post in it again."
+                                                            : "Nobody can post in it, and you can bring it back."}
+                                                    </small>
+                                                </button>
+                                            )}
+
+                                            {open.can.leave && (
+                                                <button type="button" role="menuitem" className="is-danger"
+                                                    onClick={() => { setShowMenu(false); leave(); }}>
+                                                    Leave this chat
+                                                    <small>You stop seeing it and stop getting its messages.</small>
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
                             </div>
                         </header>
 
@@ -527,17 +760,24 @@ export default function Chats() {
                             loading={loadingRoom}
                         />
 
-                        {!thread && (
-                            <Composer
-                                conversation={open}
-                                editing={editing}
-                                sending={sending}
-                                onSend={send}
-                                onSaveEdit={saveEdit}
-                                onCancelEdit={() => setEditing(null)}
-                                onEditLast={editLast}
-                            />
-                        )}
+                        {/* The typing line sits between the messages and the
+                            box, where F1 puts it, so it does not move the
+                            conversation when it appears and disappears. */}
+                        <div className="dz-typing" aria-live="polite">
+                            {typingLine}
+                        </div>
+
+                        <Composer
+                            conversation={open}
+                            editing={thread ? null : editing}
+                            sending={sending}
+                            onSend={(body) => send(body, false)}
+                            onSaveEdit={saveEdit}
+                            onCancelEdit={() => setEditing(null)}
+                            onEditLast={editLast}
+                            onTyping={sayTyping}
+                            placeholder="Write a message"
+                        />
                     </>
                 )}
             </section>
@@ -566,15 +806,18 @@ export default function Chats() {
                         hasOlder={false}
                         loading={false}
                         isThread
+                        repliesAfter={thread.parent.message_id}
                     />
 
                     <Composer
                         conversation={open}
                         editing={editing}
                         sending={sending}
-                        onSend={send}
+                        onSend={(body) => send(body, true)}
                         onSaveEdit={saveEdit}
                         onCancelEdit={() => setEditing(null)}
+                        placeholder="Reply in thread"
+                        compact
                     />
                 </section>
             )}

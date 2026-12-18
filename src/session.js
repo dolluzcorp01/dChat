@@ -97,6 +97,28 @@ export function SessionProvider({ children }) {
         setState({ status: "out", data: null, notice: "" });
     }, []);
 
+    // One person's own settings, held here because more than one screen
+    // reads them and because the answer arrives with the session anyway.
+    // Changed optimistically, then corrected by whatever the server stored:
+    // a toggle that waits for a round trip feels broken.
+    const savePrefs = useCallback(async (changes) => {
+        setState((prev) => (prev.data
+            ? { ...prev, data: { ...prev.data, prefs: { ...prev.data.prefs, ...changes } } }
+            : prev));
+        try {
+            const data = await api.patch("/api/v1/login/me/prefs", changes);
+            setState((prev) => (prev.data
+                ? { ...prev, data: { ...prev.data, prefs: data.prefs } }
+                : prev));
+            return { ok: true };
+        } catch (e) {
+            // Put it back. A setting that looks saved and is not is worse
+            // than one that says it could not be.
+            await load();
+            return { ok: false, message: e.message };
+        }
+    }, [load]);
+
     const value = useMemo(
         () => ({
             status: state.status,
@@ -106,10 +128,12 @@ export function SessionProvider({ children }) {
             tiles: state.data ? state.data.tiles : [],
             mailboxUrl: state.data ? state.data.mailboxUrl : "",
             portalUrl: state.data ? state.data.portalUrl : "",
+            prefs: (state.data && state.data.prefs) || {},
+            savePrefs,
             refresh: load,
             signOut,
         }),
-        [state, load, signOut]
+        [state, load, signOut, savePrefs]
     );
 
     return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

@@ -58,6 +58,13 @@ const sessionGate = require("../../server/auth/session");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
 const { isOn } = require("./utils/settings");
+const conv = require("./utils/conversations");
+const {
+    KNOWN: PERSON_PREFS,
+    defaults: personPrefDefaults,
+    prefsFor,
+    setPref,
+} = require("./utils/person_pref");
 
 const router = express.Router();
 
@@ -549,7 +556,18 @@ router.get("/me", verifyJWT, async (req, res) => {
     // dAdmin-side setup pages, not this rail.
     const isAdmin = actor.role === "admin" || actor.role === "subadmin";
 
+    // Their own settings, which the screens read as they draw rather than
+    // asking for separately. Never throws: see utils/person_pref.js.
+    let prefs = {};
+    try {
+        prefs = await prefsFor(conv.memberKeyOf(actor));
+    } catch (e) {
+        console.error("person prefs read failed:", e.message);
+        prefs = personPrefDefaults();
+    }
+
     res.json({
+        prefs,
         viewer: {
             kind: "employee",
             emp_id: actor.emp_id,
@@ -575,6 +593,32 @@ router.get("/me", verifyJWT, async (req, res) => {
         mailboxUrl: String(process.env.MAILBOX_URL || "").trim() || "https://mail.zoho.com",
         portalUrl: String(process.env.PORTAL_URL || "").trim() || "https://inside.dolluzcorp.com",
     });
+});
+
+// ── PATCH /me/prefs ──────────────────────────────────────────────────────
+// One person changing their own settings, and only their own: the key is
+// built from the signed-in actor, never from the body, so there is no
+// request shape that saves a setting for somebody else.
+//
+// The list of settings is closed in utils/person_pref.js. An unknown key is
+// refused rather than stored.
+router.patch("/me/prefs", verifyJWT, async (req, res) => {
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const keys = Object.keys(body).filter((k) => Object.prototype.hasOwnProperty.call(PERSON_PREFS, k));
+
+    if (!keys.length) return res.status(400).json({ message: "Nothing to change." });
+
+    try {
+        const me = conv.memberKeyOf(req.actor);
+        for (const key of keys) {
+            const done = await setPref(me, key, body[key]);
+            if (!done.ok) return res.status(503).json({ message: done.message });
+        }
+        res.json({ prefs: await prefsFor(me) });
+    } catch (e) {
+        console.error("person prefs write failed:", e.message);
+        res.status(503).json({ message: "Could not save that setting. Try again shortly." });
+    }
 });
 
 // ── POST /logout ─────────────────────────────────────────────────────────

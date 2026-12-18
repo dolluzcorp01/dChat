@@ -17,10 +17,15 @@
 //  KEYS, as the F1 screens and v6 ask: Enter sends, Shift and Enter make a
 //  new line, Escape leaves an edit, and Up arrow on an empty box starts
 //  editing your own last message.
+//
+//  TYPING IS TOLD, NOT STREAMED. The box says "somebody is typing" at most
+//  once every three seconds while the keys are moving, and says it has
+//  stopped when the box empties, when a message goes, or after a pause. The
+//  server checks who may hear it, so this is a nudge and not a broadcast.
 // ============================================================================
 
-import React, { useEffect, useRef, useState } from "react";
-import { FiSend, FiX, FiPaperclip } from "react-icons/fi";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { FiX, FiPaperclip, FiAlertTriangle } from "react-icons/fi";
 import { pastedText } from "./pasteToMarkdown";
 
 const MAX_BODY = 8000;
@@ -32,7 +37,10 @@ export default function Composer({
     onSaveEdit,
     onCancelEdit,
     onEditLast,
+    onTyping,
     sending,
+    placeholder,
+    compact,
 }) {
     const [text, setText] = useState("");
     const [pasteNote, setPasteNote] = useState("");
@@ -65,6 +73,38 @@ export default function Composer({
         box.style.height = `${Math.min(box.scrollHeight, 220)}px`;
     }, [text]);
 
+    // ── Saying that somebody is typing ───────────────────────────────────
+    // Throttled on the way out and stopped on the way down, so a long
+    // message is a handful of events rather than one per key.
+    const typingSentAt = useRef(0);
+    const typingStopTimer = useRef(null);
+
+    const sayTyping = useCallback((on) => {
+        if (typeof onTyping !== "function") return;
+        if (!on) {
+            typingSentAt.current = 0;
+            onTyping(false);
+            return;
+        }
+        const now = Date.now();
+        if (now - typingSentAt.current < 3000) return;
+        typingSentAt.current = now;
+        onTyping(true);
+    }, [onTyping]);
+
+    // Nobody is left typing forever because they stopped mid-sentence and
+    // went to lunch.
+    useEffect(() => {
+        if (typingStopTimer.current) clearTimeout(typingStopTimer.current);
+        if (!text) return undefined;
+        typingStopTimer.current = setTimeout(() => sayTyping(false), 4000);
+        return () => clearTimeout(typingStopTimer.current);
+    }, [text, sayTyping]);
+
+    // And nobody is left typing because they closed the tab or walked to
+    // another conversation.
+    useEffect(() => () => sayTyping(false), [sayTyping]);
+
     const canPost = conversation && conversation.can && conversation.can.post;
     const tooLong = text.length > MAX_BODY;
     const ready = text.trim().length > 0 && !tooLong && !sending;
@@ -79,6 +119,7 @@ export default function Composer({
             setText("");
             draftRef.current = "";
         }
+        sayTyping(false);
         setPasteNote("");
     }
 
@@ -164,12 +205,12 @@ export default function Composer({
                     className="dz-composer-box"
                     rows={1}
                     value={text}
-                    placeholder={
-                        conversation.kind === "dm"
-                            ? "Write a message"
-                            : `Write to ${conversation.name || "the group"}`
-                    }
-                    onChange={(e) => setText(e.target.value.slice(0, MAX_BODY + 1))}
+                    placeholder={placeholder || "Write a message"}
+                    onChange={(e) => {
+                        const next = e.target.value.slice(0, MAX_BODY + 1);
+                        setText(next);
+                        sayTyping(next.trim().length > 0);
+                    }}
                     onKeyDown={onKeyDown}
                     onPaste={onPaste}
                     aria-label="Write a message"
@@ -189,9 +230,29 @@ export default function Composer({
                         <FiPaperclip aria-hidden="true" />
                     </button>
 
+                    {/* Escalations are a later step. Shown and disabled with
+                        the reason on it, because this button is in the frozen
+                        F1 composer and a composer without it reads as a
+                        different screen.
+
+                        NOT IN A THREAD, though, and F1 agrees: the thread box
+                        is "Reply in thread" and nothing else. An escalation
+                        is raised from the conversation, not from a corner of
+                        it. */}
+                    {!compact && (
+                        <button
+                            type="button"
+                            className="dz-button dz-button--quiet"
+                            disabled
+                            title="Raising an escalation arrives in a later step"
+                        >
+                            <FiAlertTriangle aria-hidden="true" /> Escalate
+                        </button>
+                    )}
+
                     <button
                         type="button"
-                        className="dz-send"
+                        className="dz-button dz-button--primary"
                         onClick={submit}
                         disabled={!ready}
                         title={
@@ -202,8 +263,7 @@ export default function Composer({
                                     : "Send"
                         }
                     >
-                        <FiSend aria-hidden="true" />
-                        <span className="dz-visually-hidden">Send</span>
+                        {editing ? "Save" : "Send"}
                     </button>
                 </div>
             </div>

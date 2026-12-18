@@ -28,6 +28,9 @@ const { renderBody, escapeHtml, plainText, MAX_BODY } = require("../../../src/ba
 // The tags the renderer is allowed to produce, and nothing else may appear.
 const ALLOWED = new Set([
     "p", "br", "strong", "em", "s", "code", "pre", "blockquote", "ul", "ol", "li", "a",
+    // A mention, so it can be coloured. The only class the renderer writes
+    // is dz-mention, and the test below holds it to that.
+    "span",
 ]);
 
 function tagsIn(html) {
@@ -44,7 +47,7 @@ function assertOnlyOurTags(html, what) {
 // REAL tag. Escaped text is not a tag: "&lt;img onerror=x&gt;" reads as an
 // event handler to a careless regex and as four words to a browser, and the
 // difference is the whole point of escaping. So this looks inside < > only.
-const ALLOWED_ATTRS = new Set(["href", "target", "rel"]);
+const ALLOWED_ATTRS = new Set(["href", "target", "rel", "class"]);
 
 function assertNoStrayAttributes(html, what) {
     for (const tag of String(html).matchAll(/<([a-zA-Z][a-zA-Z0-9]*)([^>]*)>/g)) {
@@ -204,4 +207,33 @@ test("the length limit is a real number the routes can quote", () => {
     // route's job, and the renderer must not be the thing that breaks first.
     const long = "a".repeat(MAX_BODY);
     assert.ok(renderBody(long).length > MAX_BODY);
+});
+
+// ── Mentions ─────────────────────────────────────────────────────────────
+
+test("a mention is marked so it can be coloured", () => {
+    const html = renderBody("@Rajinesh can you take the last 6?");
+    assert.match(html, /<span class="dz-mention">@Rajinesh<\/span>/);
+    assertOnlyOurTags(html, "a mention");
+    assertNoStrayAttributes(html, "a mention");
+});
+
+test("the only class the renderer ever writes is dz-mention", () => {
+    for (const text of [...ATTACKS, "@here @channel @a.b_c-d", "**@bold** `@code`"]) {
+        const html = renderBody(text);
+        for (const found of html.matchAll(/class="([^"]*)"/g)) {
+            assert.equal(found[1], "dz-mention", `an unexpected class appeared for: ${text}`);
+        }
+    }
+});
+
+test("an email address is not turned into a mention", () => {
+    const html = renderBody("mail me at neeha@dolluzcorp.invalid");
+    assert.ok(!/dz-mention/.test(html), "an email address was coloured as a mention");
+});
+
+test("an @ inside a link stays inside the link", () => {
+    const html = renderBody("see https://example.invalid/u/@neeha");
+    assert.ok(!/dz-mention/.test(html), "part of a URL was coloured as a mention");
+    assert.match(html, /href="https:\/\/example\.invalid\/u\/@neeha"/);
 });

@@ -268,6 +268,19 @@ function answer(sql, params) {
                   conv_member_id: cm ? cm.conv_member_id : null,
                   conversation_id: c.conversation_id, team_id: c.team_id }];
     }
+    // Messages_server.seenCounts: every other member's read pointer, for
+    // the "Seen by N" line under your own messages.
+    if (/FROM conversation_member\b/.test(s) && /SELECT member_key, last_read_message_id/.test(s)) {
+        return CONV_MEMBERS.filter(
+            (m) => Number(m.conversation_id) === Number(params[0]) &&
+                   !m.removed_time && m.member_key !== params[1]
+        ).map((m) => ({ member_key: m.member_key, last_read_message_id: m.last_read_message_id || null }));
+    }
+
+    // utils/person_pref.prefsFor. Nobody in these fixtures has set
+    // anything, which is the ordinary case and the one the defaults cover.
+    if (/FROM person_pref\b/.test(s)) return [];
+
     if (/FROM conversation_member\b/.test(s) && /SELECT member_key, member_type/.test(s)) {
         return CONV_MEMBERS.filter(
             (m) => Number(m.conversation_id) === Number(params[0]) && !m.removed_time

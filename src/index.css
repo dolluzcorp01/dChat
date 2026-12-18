@@ -211,7 +211,9 @@
     --dz-rail-w: 84px;        /* the left rail, measured off F1 */
     --dz-rail-item-h: 52px;   /* the active pill */
     --dz-rail-pitch: 64px;    /* centre to centre between entries */
-    --dz-list-w: 320px;       /* the conversation list beside it */
+    --dz-list-w: 360px;       /* the chat list beside it. Wide enough for a
+                                 name, a team tag, a time and a preview on one
+                                 row, which 320 was not. */
     --dz-tabbar-h: 60px;      /* the phone tab bar, below 760px */
 
     /* ---- motion --------------------------------------------------------- */

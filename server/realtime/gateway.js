@@ -31,6 +31,17 @@
 //  taken off one team is not being thrown out of dChat, so the connection
 //  stays and simply leaves that team's room, which stops the events.
 //
+//  TWO THINGS THAT LIVE ON THIS CONNECTION AND NOWHERE ELSE: who is online,
+//  and who is typing. Both are true only while a socket is open, so neither
+//  is written down. See realtime/presence.js for why that is the honest
+//  answer rather than the lazy one.
+//
+//  TYPING IS SCOPED LIKE EVERYTHING ELSE. "X is typing" names a person in a
+//  conversation, so it is only ever sent to people who may read that
+//  conversation, and the right to read it is re-read from the database
+//  rather than taken from the event. CLAUDE.md: every socket event is
+//  scoped to the user's teams on the server.
+//
 //  ONE PROCESS. pm2 fork mode, never cluster. Socket.IO in cluster mode
 //  needs an adapter to pass events between workers, and without one the
 //  symptom is messages that arrive for some people and not others,
@@ -40,6 +51,8 @@
 const { Server } = require("socket.io");
 
 const sessionGate = require("../auth/session");
+const presence = require("./presence");
+const conv = require("../../src/backend_routes/utils/conversations");
 const { sameTeams } = require("../../src/backend_routes/utils/teams");
 const { getSetting } = require("../../src/backend_routes/utils/settings");
 
@@ -102,6 +115,19 @@ const personRoom = (actor) =>
     actor.kind === "client" ? `user:c:${actor.client_user_id}` : `user:e:${actor.emp_id}`;
 
 const teamRoom = (teamId) => `team:${teamId}`;
+
+// How long a socket may say "X is typing" into one conversation before its
+// right to be in that conversation is read again. Typing fires every few
+// seconds while somebody types, and a database read per keystroke would
+// make the cheapest event in the app the most expensive one. Ten seconds is
+// well inside the minute CLAUDE.md gives for cutting access, and being
+// taken out of a conversation mid-sentence costs at most one stray dot.
+const TYPING_SCOPE_CACHE_MS = 10 * 1000;
+
+// Nobody's "typing" flag outlives this without being said again. A browser
+// that is closed mid-sentence never sends the stop, so the receiver expires
+// it rather than leaving somebody typing forever.
+const TYPING_TTL_MS = 6 * 1000;
 
 // ── How often to sweep ───────────────────────────────────────────────────
 // Re-read each time round, so changing the setting takes effect on the next
@@ -244,6 +270,107 @@ function attach(httpServer, options = {}) {
             });
         });
 
+        // ── Who is online ────────────────────────────────────────────────
+        // Announced to the team rooms this person is in, and only those. A
+        // dot is a small thing to leak, but "everybody at Dolluz who is at
+        // their desk" is not something a client should be able to collect.
+        const myKey = conv.memberKeyOf(actor);
+
+        function announcePresence() {
+            const payload = { member_key: myKey, status: presence.statusOf(myKey) };
+            for (const id of socket.data.teams) {
+                socket.to(teamRoom(id)).emit("presence:changed", payload);
+            }
+        }
+
+        if (presence.join(myKey, socket.id)) announcePresence();
+
+        // The browser says when its tab has been hidden long enough to call
+        // somebody away. The server does not guess it: a server-side idle
+        // timer would be measuring the connection, not the person.
+        socket.on("presence:away", (payload) => {
+            const away = Boolean(payload && payload.away);
+            if (presence.setAway(myKey, socket.id, away)) announcePresence();
+        });
+
+        // The status of named people, asked for once when a screen opens so
+        // it does not have to wait for somebody to change. Only people the
+        // asker already knows about: the keys come back from routes that
+        // have done their own scoping, and an unknown key simply answers
+        // offline rather than saying whether it exists.
+        socket.on("presence:ask", (payload, ack) => {
+            if (typeof ack !== "function") return;
+            const keys = Array.isArray(payload && payload.member_keys)
+                ? payload.member_keys.slice(0, 200).map((k) => String(k).slice(0, 40))
+                : [];
+            ack({ presence: presence.statusFor(keys) });
+        });
+
+        // ── Who is typing ────────────────────────────────────────────────
+        // The only inbound event in dChat that fans out to other people, so
+        // it is the only one that needs its own scope check. It asks
+        // utils/conversations, the same wall every REST route goes through,
+        // and caches the answer for ten seconds per conversation.
+        const typingScope = new Map();   // conversation_id -> { at, ok, members }
+
+        socket.on("typing", async (payload) => {
+            const id = Number(payload && payload.conversation_id);
+            if (!Number.isInteger(id) || id <= 0) return;
+            const typing = Boolean(payload && payload.typing);
+
+            let scope = typingScope.get(id);
+            if (!scope || Date.now() - scope.at > TYPING_SCOPE_CACHE_MS) {
+                try {
+                    const row = await conv.loadConversation(id, socket.data.actor, socket.data.teams);
+                    // Reading is not enough. Somebody who may read a public
+                    // channel they have not joined is not in it, and should
+                    // not be able to put their name at the bottom of it.
+                    const ok = Boolean(row && row.conv_member_id && !row.archived_time);
+                    const members = ok
+                        ? (await conv.memberKeysOf(id)).map((m) => m.member_key)
+                        : [];
+                    scope = { at: Date.now(), ok, members };
+                    typingScope.set(id, scope);
+                } catch (e) {
+                    // A database that cannot answer is not a reason to
+                    // guess. No dot is the safe answer.
+                    console.error("typing scope check failed:", e.message);
+                    return;
+                }
+            }
+            if (!scope.ok) return;
+
+            for (const key of scope.members) {
+                if (key === myKey) continue;
+                socket.to(`user:${key}`).emit("typing:changed", {
+                    conversation_id: id,
+                    member_key: myKey,
+                    name: actor.name,
+                    typing,
+                    // So the receiver can expire it without a stop event.
+                    expires_in_ms: TYPING_TTL_MS,
+                });
+            }
+        });
+
+        socket.on("disconnect", () => {
+            // Everybody this person was typing to is told at once, rather
+            // than waiting out the six seconds, because a closed tab is a
+            // definite answer and the expiry is only there for the cases
+            // that are not.
+            for (const [id, scope] of typingScope) {
+                if (!scope.ok) continue;
+                for (const key of scope.members) {
+                    if (key === myKey) continue;
+                    socket.to(`user:${key}`).emit("typing:changed", {
+                        conversation_id: id, member_key: myKey, name: actor.name, typing: false,
+                    });
+                }
+            }
+            typingScope.clear();
+            if (presence.leave(myKey, socket.id)) announcePresence();
+        });
+
         socket.emit("session:ready", { teams: socket.data.teams });
     });
 
@@ -349,6 +476,6 @@ function attach(httpServer, options = {}) {
 }
 
 module.exports = {
-    attach, cookiesFrom, teamRoom, personRoom,
+    attach, cookiesFrom, teamRoom, personRoom, presence,
     EVENT_CACHE_MS, DEADLINE_MAX_SECONDS, SWEEP_FRACTION, intervalFor,
 };

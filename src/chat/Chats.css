@@ -22,7 +22,7 @@
 }
 
 .dz-chats:has(.dz-thread) {
-    grid-template-columns: var(--dz-list-w) minmax(0, 1fr) 380px;
+    grid-template-columns: var(--dz-list-w) minmax(0, 1fr) 400px;
 }
 
 /* ---- the list ---------------------------------------------------------- */
@@ -58,45 +58,131 @@
 }
 
 .dz-list-empty,
-.dz-list-group-empty {
+.dz-list-note {
     margin: 0;
-    padding: var(--dz-space-4);
+    padding: var(--dz-space-3) var(--dz-space-4);
     font-size: var(--dz-text-sm);
     color: var(--dz-muted);
     line-height: 1.5;
 }
 
-.dz-list-group {
-    padding: var(--dz-space-3) 0 var(--dz-space-2);
+.dz-list-note {
+    color: var(--dz-faint);
 }
 
-.dz-list-group-title {
-    margin: 0;
-    padding: 0 var(--dz-space-4) var(--dz-space-2);
-    font-size: var(--dz-text-xs);
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+/* The one orange button on this column, as in the frozen screen. A plus
+   sign in its place was smaller, quieter and said less. */
+.dz-new-chat {
+    flex: 0 0 auto;
+}
+
+.dz-search {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    margin: 0 var(--dz-space-4) var(--dz-space-3);
+    padding: 0 var(--dz-space-3);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface-2);
     color: var(--dz-faint);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+}
+
+.dz-search:focus-within {
+    border-color: var(--dz-orange);
+    background: var(--dz-surface);
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+.dz-search input {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 9px 0;
+    border: 0;
+    background: transparent;
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-base);
+}
+
+.dz-search input:focus {
+    outline: none;
+}
+
+.dz-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dz-space-2);
+    padding: 0 var(--dz-space-4) var(--dz-space-3);
+}
+
+.dz-chip {
+    padding: 5px 12px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface);
+    color: var(--dz-muted);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--dz-ease), color var(--dz-ease), border-color var(--dz-ease);
+}
+
+.dz-chip:hover:not(:disabled) {
+    border-color: var(--dz-orange);
+    color: var(--dz-orange-ink);
+}
+
+.dz-chip.is-on {
+    background: var(--dz-navy);
+    border-color: var(--dz-navy);
+    color: #fff;
+}
+
+.dz-chip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.dz-team-filter {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: 0 var(--dz-space-4) var(--dz-space-3);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-team-filter select {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    cursor: pointer;
 }
 
 .dz-list-rooms {
     margin: 0;
-    padding: 0 var(--dz-space-2);
+    padding: 0 var(--dz-space-2) var(--dz-space-4);
     list-style: none;
 }
 
+/* ---- one row ----------------------------------------------------------- */
+
 .dz-room {
     display: flex;
-    align-items: center;
-    gap: var(--dz-space-2);
+    align-items: flex-start;
+    gap: var(--dz-space-3);
     width: 100%;
-    padding: var(--dz-space-2) var(--dz-space-2);
+    padding: var(--dz-space-3);
     border: 0;
-    border-radius: var(--dz-radius-sm);
+    border-radius: var(--dz-radius-md);
     background: transparent;
     color: var(--dz-ink);
     font: inherit;
@@ -111,9 +197,36 @@
 }
 
 .dz-room.is-open {
-    background: var(--dz-rail-active-bg);
-    color: var(--dz-rail-active-ink);
+    background: var(--dz-surface-2);
+    box-shadow: inset 3px 0 0 var(--dz-orange);
+}
+
+.dz-room-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.dz-room-line {
+    display: flex;
+    align-items: baseline;
+    gap: var(--dz-space-2);
+    min-width: 0;
+}
+
+.dz-room-line--second {
+    align-items: center;
+}
+
+.dz-room-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-weight: 600;
+    color: var(--dz-navy);
 }
 
 .dz-room.has-unread .dz-room-name {
@@ -124,43 +237,63 @@
     color: var(--dz-faint);
 }
 
-.dz-room-icon {
-    display: inline-flex;
-    flex: 0 0 auto;
-    color: var(--dz-faint);
-}
-
-.dz-room.is-open .dz-room-icon {
-    color: var(--dz-rail-active-ink);
-}
-
-.dz-room-name {
-    flex: 1 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
+/* Which team this chat lives in. Small, grey and never the loudest thing
+   on the row: it is there to stop somebody typing into the wrong client's
+   window, not to be read on every row. */
 .dz-room-tag {
-    margin-left: var(--dz-space-2);
+    flex: 0 0 auto;
     padding: 1px 6px;
     border-radius: var(--dz-radius-pill);
     background: var(--dz-grey-bg);
     color: var(--dz-muted);
     font-size: var(--dz-text-xs);
     font-weight: 600;
+    white-space: nowrap;
 }
 
-.dz-room-star,
-.dz-room-muted {
+.dz-room-flag {
     display: inline-flex;
     flex: 0 0 auto;
     color: var(--dz-faint);
+    font-size: 12px;
 }
 
-.dz-room-star {
-    color: var(--dz-amber);
+.dz-room-when {
+    margin-left: auto;
+    flex: 0 0 auto;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+    white-space: nowrap;
+}
+
+.dz-room-when.is-loud {
+    color: var(--dz-orange-ink);
+    font-weight: 700;
+}
+
+.dz-room-preview {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-room.has-unread .dz-room-preview {
+    color: var(--dz-ink);
+    font-weight: 600;
+}
+
+.dz-room-preview-who {
+    color: var(--dz-faint);
+    font-weight: 500;
+}
+
+.dz-room-preview-quiet {
+    font-style: italic;
+    color: var(--dz-faint);
 }
 
 .dz-room-count {
@@ -173,6 +306,40 @@
     font-size: var(--dz-text-xs);
     font-weight: 700;
     text-align: center;
+}
+
+/* ---- a face, and its dot ----------------------------------------------- */
+
+.dz-avatar {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    font-family: var(--dz-font-heading);
+    font-weight: 600;
+    line-height: 1;
+    user-select: none;
+}
+
+.dz-avatar-dot {
+    position: absolute;
+    right: -1px;
+    bottom: -1px;
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    border: 2px solid var(--dz-surface);
+    background: var(--dz-grey);
+}
+
+.dz-avatar.is-online .dz-avatar-dot {
+    background: var(--dz-green);
+}
+
+.dz-avatar.is-away .dz-avatar-dot {
+    background: var(--dz-amber);
 }
 
 /* ---- the conversation -------------------------------------------------- */
@@ -679,15 +846,28 @@
 }
 
 .dz-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
     padding: 8px 14px;
     border: 0;
-    border-radius: var(--dz-radius-sm);
+    border-radius: var(--dz-radius-pill);
     background: var(--dz-orange);
     color: #fff;
     font: inherit;
     font-size: var(--dz-text-base);
     font-weight: 600;
+    white-space: nowrap;
     cursor: pointer;
+}
+
+/* The default IS the primary one. The modifier exists so a button that is
+   meant to be the loud one says so where it is written, rather than being
+   loud by accident. */
+.dz-button--primary {
+    background: var(--dz-orange);
+    color: #fff;
 }
 
 .dz-button:hover:not(:disabled) {
@@ -939,4 +1119,253 @@
         z-index: 30;
         border-left: 0;
     }
+}
+
+/* ===========================================================================
+   F1 PARITY. The blocks below bring the screen in line with the frozen
+   "dChat F1 - page 2" design: message bubbles, the seen line, the typing
+   line, the header menu and the orange mention.
+
+   They are at the foot of the file rather than edited into the blocks above
+   because the blocks above are the structure and these are the skin: when
+   the next design arrives, this is the part that changes.
+   =========================================================================== */
+
+/* ---- bubbles ----------------------------------------------------------- */
+
+.dz-message {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 0;
+    border-radius: 0;
+    max-width: 100%;
+}
+
+.dz-message:hover {
+    background: transparent;
+}
+
+.dz-message.is-mine {
+    align-items: flex-end;
+}
+
+.dz-message.has-mention {
+    background: transparent;
+    box-shadow: none;
+}
+
+.dz-message-head {
+    padding: 0 2px var(--dz-space-1);
+}
+
+.dz-message-body {
+    position: relative;
+    max-width: min(620px, 78%);
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
+}
+
+.dz-message.is-mine .dz-message-body {
+    background: var(--dz-navy);
+    color: var(--dz-on-dark);
+}
+
+.dz-message.is-mine .dz-prose code {
+    background: rgba(255, 255, 255, 0.14);
+}
+
+.dz-message.is-mine .dz-prose a {
+    color: #FFC9A6;
+}
+
+.dz-message.is-mine .dz-message-edited {
+    color: var(--dz-on-dark-muted);
+}
+
+/* A mention is highlighted on the message that carries it, not by repainting
+   the whole row: at the F1 size a full orange row next to a navy bubble
+   reads as an error. */
+.dz-message.has-mention .dz-message-body {
+    background: var(--dz-orange-wash);
+    box-shadow: inset 2px 0 0 var(--dz-orange);
+}
+
+/* The mention itself, written by the server's renderer. */
+.dz-mention {
+    color: var(--dz-orange-ink);
+    font-weight: 600;
+}
+
+.dz-message.is-mine .dz-mention {
+    color: #FFB27F;
+}
+
+/* ---- the line under your own message ----------------------------------- */
+
+.dz-message-meta {
+    margin-top: 4px;
+    text-align: right;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-on-dark-muted);
+}
+
+.dz-message-failed {
+    color: #FFB4AC;
+    font-weight: 600;
+}
+
+/* ---- somebody is typing ------------------------------------------------ */
+
+/* It keeps its height whether or not anybody is typing, so the conversation
+   does not jump every time somebody starts and stops. */
+.dz-typing {
+    min-height: 20px;
+    padding: 0 var(--dz-space-5) var(--dz-space-1);
+    font-size: var(--dz-text-sm);
+    font-style: italic;
+    color: var(--dz-muted);
+}
+
+/* ---- the header menu --------------------------------------------------- */
+
+.dz-menu-holder {
+    position: relative;
+}
+
+.dz-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 20;
+    width: 290px;
+    padding: var(--dz-space-2);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-surface);
+    box-shadow: 0 12px 28px rgba(13, 27, 42, 0.16);
+}
+
+.dz-menu button {
+    display: block;
+    width: 100%;
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border: 0;
+    border-radius: var(--dz-radius-sm);
+    background: transparent;
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-base);
+    font-weight: 600;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dz-menu button:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-menu button.is-danger {
+    color: var(--dz-red);
+}
+
+.dz-menu button small {
+    display: block;
+    margin-top: 2px;
+    font-weight: 400;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    line-height: 1.4;
+}
+
+/* ---- the composer, as the frozen screen draws it ----------------------- */
+
+.dz-composer {
+    margin: 0 var(--dz-space-4) var(--dz-space-4);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface-2);
+    padding: 6px 6px 6px var(--dz-space-3);
+}
+
+.dz-composer.is-editing {
+    border-radius: var(--dz-radius-md);
+}
+
+.dz-composer-row {
+    align-items: center;
+}
+
+.dz-composer-box {
+    background: transparent;
+    border: 0;
+    padding: 10px 0;
+}
+
+.dz-composer-box:focus {
+    outline: none;
+    box-shadow: none;
+}
+
+.dz-composer-actions {
+    gap: var(--dz-space-2);
+}
+
+.dz-composer-foot {
+    padding: 0 var(--dz-space-3) 4px;
+}
+
+/* ---- the thread column ------------------------------------------------- */
+
+.dz-thread .dz-messages {
+    padding: var(--dz-space-3);
+}
+
+.dz-thread .dz-message-body {
+    max-width: 100%;
+}
+
+/* The line between a thread's first message and its replies, which is where
+   the frozen screen puts the reply count. */
+.dz-replies-rule {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    margin: var(--dz-space-3) 0;
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    color: var(--dz-muted);
+}
+
+.dz-replies-rule::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--dz-line);
+}
+
+/* The day divider, as a pill rather than a ruled line. The frozen screen
+   draws "Today" as a small grey capsule in the middle of the column, and a
+   full width rule between two bubbles reads as a section break rather than
+   as a date. */
+.dz-day {
+    justify-content: center;
+    text-transform: none;
+    letter-spacing: normal;
+}
+
+.dz-day::before,
+.dz-day::after {
+    content: none;
+}
+
+.dz-day span {
+    padding: 3px 12px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface-2);
+    color: var(--dz-muted);
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
 }

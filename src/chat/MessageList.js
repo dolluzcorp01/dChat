@@ -21,6 +21,11 @@
 //
 //  A DELETED MESSAGE KEEPS ITS PLACE. The server returns the row with no
 //  body, so the tombstone can be drawn and the thread keeps its shape.
+//
+//  "SEEN BY N" IS ON YOUR OWN MESSAGES ONLY, as the F1 screen draws it, and
+//  the server sends it for no others. It counts the people whose read
+//  pointer has passed this message, which is a real count and not an
+//  optimistic one: it moves when somebody actually opens the conversation.
 // ============================================================================
 
 import React, { useEffect, useMemo, useRef } from "react";
@@ -59,6 +64,7 @@ export default function MessageList({
     hasOlder,
     loading,
     isThread,
+    repliesAfter,
 }) {
     const endRef = useRef(null);
     const scrollRef = useRef(null);
@@ -196,6 +202,27 @@ export default function MessageList({
                                 {message.forwarded && (
                                     <span className="dz-message-edited">forwarded</span>
                                 )}
+
+                                {mine && !message.deleted && (
+                                    <div className="dz-message-meta">
+                                        {message.failed ? (
+                                            <span className="dz-message-failed">
+                                                Not sent. {message.failed}
+                                            </span>
+                                        ) : message.pending ? (
+                                            <span>Sending</span>
+                                        ) : (
+                                            <>
+                                                <time dateTime={message.created_time}>
+                                                    {clockOf(message.created_time)}
+                                                </time>
+                                                {typeof message.seen_by === "number" && message.seen_by > 0 && (
+                                                    <span> - Seen by {message.seen_by}</span>
+                                                )}
+                                            </>
+                                        )}
+                                    </div>
+                                )}
                             </div>
 
                             {message.reactions && message.reactions.length > 0 && (
@@ -292,6 +319,14 @@ export default function MessageList({
                                 </div>
                             )}
                         </article>
+                        {repliesAfter === message.message_id && (
+                            <div className="dz-replies-rule" role="separator">
+                                <span>
+                                    {messages.length - 1}{" "}
+                                    {messages.length - 1 === 1 ? "reply" : "replies"}
+                                </span>
+                            </div>
+                        )}
                     </React.Fragment>
                 );
             })}

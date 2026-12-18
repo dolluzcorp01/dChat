@@ -1,152 +1,306 @@
 // ============================================================================
-//  THE LIST BESIDE THE RAIL. Workspaces, and the conversations inside them.
+//  THE CHAT LIST BESIDE THE RAIL.
 //
-//  GROUPED BY WORKSPACE, because one team is one workspace and a flat list
-//  would put two clients' rooms next to each other with nothing between them.
-//  In this app that is not untidiness, it is the thing most likely to make
-//  somebody type into the wrong window.
+//  FLAT, NOT GROUPED BY WORKSPACE. An earlier version of this file grouped
+//  the list under a heading per team, on the reasoning that two clients'
+//  rooms next to each other is how somebody types into the wrong window.
+//  The frozen F1 screen is flat and ordered by what happened last, and it is
+//  right: grouping buries the one conversation that needs you under a
+//  heading for a team that is quiet. The risk it was guarding against is
+//  answered properly instead, by the team tag on every row and the team
+//  filter above them, which say where a chat lives without hiding it.
 //
-//  Within a workspace: starred first, then the person's own drag order, then
-//  most recently spoken in. That order is decided by the server, and this
-//  draws what it is given.
+//  WHAT A ROW SHOWS, in F1 order: face with an online dot, name, team tag,
+//  time of the last message, the last line, and an unread count.
 //
-//  Unread is bold with a count; a mention is an orange badge. Nothing here
-//  shows a preview of the last message, deliberately: a sidebar preview is
-//  the one place in a chat app where a private message is most likely to be
-//  read over somebody's shoulder, and in this app it could be a patient
-//  detail.
+//  THE PREVIEW IS THE SERVER'S TO SEND. "Hide message previews" is a
+//  per-person setting and when it is on the text never leaves the server.
+//  This draws what it is given and has no switch of its own, which is what
+//  makes the setting worth having.
+//
+//  THE CHIPS FILTER, THEY DO NOT FETCH. All, Unread and Groups are applied
+//  here over the list already loaded, so they are instant and cannot show
+//  anything the server did not already decide this person may see.
+//  Escalated is disabled and says why: escalations are a later step, and a
+//  chip that silently matched nothing would read as "you have none".
 // ============================================================================
 
-import React from "react";
-import { FiHash, FiLock, FiUsers, FiStar, FiBellOff, FiPlus } from "react-icons/fi";
+import React, { useMemo, useState } from "react";
+import { FiSearch, FiHash, FiLock, FiStar, FiBellOff } from "react-icons/fi";
 
-function KindIcon({ conversation }) {
-    if (conversation.kind === "dm") return <FiUsers aria-hidden="true" />;
-    if (conversation.kind === "group") return <FiUsers aria-hidden="true" />;
-    if (conversation.is_private) return <FiLock aria-hidden="true" />;
-    return <FiHash aria-hidden="true" />;
+import Avatar from "./Avatar";
+
+// 11:02 today, Mon this week, 14 Dec before that. The F1 sidebar shows all
+// three, and a full date on every row is noise.
+function whenLabel(value) {
+    if (!value) return "";
+    const at = new Date(value);
+    if (Number.isNaN(at.getTime())) return "";
+
+    const now = new Date();
+    const sameDay = at.toDateString() === now.toDateString();
+    if (sameDay) return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+
+    const days = Math.floor((now - at) / 86400000);
+    if (days < 7) return at.toLocaleDateString([], { weekday: "short" });
+    return at.toLocaleDateString([], { day: "numeric", month: "short" });
 }
 
-function kindLabel(conversation) {
-    if (conversation.kind === "dm") return "Direct message";
-    if (conversation.kind === "group") return "Group chat";
-    return conversation.is_private ? "Private channel" : "Channel";
-}
+const isMuted = (room) =>
+    Boolean(room.muted_until) && new Date(room.muted_until).getTime() > Date.now();
 
 export default function ConversationList({
     workspaces,
     conversations,
+    presence,
     openId,
     onOpen,
     onNew,
     loading,
     nameFor,
+    viewerKey,
+    previewsHidden,
 }) {
-    const byTeam = new Map(workspaces.map((w) => [w.team_id, []]));
-    for (const c of conversations) {
-        if (!byTeam.has(c.team_id)) byTeam.set(c.team_id, []);
-        byTeam.get(c.team_id).push(c);
+    const [query, setQuery] = useState("");
+    const [chip, setChip] = useState("all");
+    const [team, setTeam] = useState("all");
+
+    // The client each team belongs to, for the tag on a row. Only shown when
+    // somebody is in more than one: a tag that says the same word on every
+    // row is furniture.
+    const teamTags = useMemo(() => {
+        const map = new Map();
+        for (const w of workspaces) map.set(w.team_id, w.client_name || w.name);
+        return map;
+    }, [workspaces]);
+    const manyTeams = workspaces.length > 1;
+
+    // A DM is named after the other person, so it is also drawn with their
+    // face and their dot. A group gets the first other member's colour and
+    // a count; a channel gets its hash.
+    function faceFor(room) {
+        const others = (room.members || []).filter((m) => m.member_key !== viewerKey);
+        if (room.kind === "channel") {
+            return {
+                symbol: room.is_private ? "\u2022" : "#",
+                icon: room.is_private ? <FiLock /> : <FiHash />,
+                status: null,
+                seed: `c${room.conversation_id}`,
+            };
+        }
+        if (room.kind === "dm" && others.length === 1) {
+            return {
+                symbol: null,
+                status: presence[others[0].member_key] || "offline",
+                seed: others[0].member_key,
+                name: others[0].name,
+            };
+        }
+        return { symbol: null, status: null, seed: `g${room.conversation_id}` };
     }
 
+    const unreadTotal = conversations.reduce((n, r) => n + (Number(r.unread) || 0), 0);
+
+    const shown = useMemo(() => {
+        const needle = query.trim().toLowerCase();
+        return conversations.filter((room) => {
+            if (team !== "all" && Number(room.team_id) !== Number(team)) return false;
+            if (chip === "unread" && !(Number(room.unread) > 0)) return false;
+            if (chip === "groups" && room.kind === "dm") return false;
+            if (!needle) return true;
+
+            const haystack = [
+                nameFor(room),
+                teamTags.get(room.team_id) || "",
+                ...(room.members || []).map((m) => m.name),
+            ].join(" ").toLowerCase();
+            return haystack.includes(needle);
+        });
+    }, [conversations, query, chip, team, nameFor, teamTags]);
+
     return (
-        <aside className="dz-list" aria-label="Conversations">
+        <aside className="dz-list" aria-label="Chats">
             <div className="dz-list-head">
                 <h1 className="dz-list-title">Chats</h1>
                 <button
                     type="button"
-                    className="dz-icon-button"
+                    className="dz-button dz-button--primary dz-new-chat"
                     onClick={onNew}
                     disabled={workspaces.length === 0}
                     title={
                         workspaces.length === 0
-                            ? "You are not in a workspace yet, so there is nowhere to start a conversation"
-                            : "Start a conversation"
+                            ? "You are not in a team yet, so there is nobody to chat with"
+                            : "Start a chat"
                     }
                 >
-                    <FiPlus aria-hidden="true" />
-                    <span className="dz-visually-hidden">Start a conversation</span>
+                    New chat
                 </button>
             </div>
 
+            <div className="dz-search">
+                <FiSearch aria-hidden="true" />
+                <input
+                    type="search"
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    placeholder="Search chats and people"
+                    aria-label="Search chats and people"
+                />
+            </div>
+
+            <div className="dz-chips" role="group" aria-label="Filter the list">
+                <button
+                    type="button"
+                    className={`dz-chip${chip === "all" ? " is-on" : ""}`}
+                    onClick={() => setChip("all")}
+                >
+                    All
+                </button>
+                <button
+                    type="button"
+                    className={`dz-chip${chip === "unread" ? " is-on" : ""}`}
+                    onClick={() => setChip("unread")}
+                >
+                    Unread{unreadTotal > 0 ? ` ${unreadTotal}` : ""}
+                </button>
+                <button
+                    type="button"
+                    className={`dz-chip${chip === "groups" ? " is-on" : ""}`}
+                    onClick={() => setChip("groups")}
+                >
+                    Groups
+                </button>
+                <button
+                    type="button"
+                    className="dz-chip"
+                    disabled
+                    title="Escalations arrive in a later step, so there is nothing to filter by yet"
+                >
+                    Escalated
+                </button>
+            </div>
+
+            {manyTeams && (
+                <div className="dz-team-filter">
+                    <label htmlFor="dz-team-filter">Team</label>
+                    <select
+                        id="dz-team-filter"
+                        value={team}
+                        onChange={(e) => setTeam(e.target.value)}
+                    >
+                        <option value="all">Every team</option>
+                        {workspaces.map((w) => (
+                            <option key={w.team_id} value={w.team_id}>{w.label}</option>
+                        ))}
+                    </select>
+                </div>
+            )}
+
+            {previewsHidden && (
+                <p className="dz-list-note">
+                    Message previews are hidden. You can turn them back on in the
+                    conversation menu.
+                </p>
+            )}
+
             {loading && conversations.length === 0 && (
-                <p className="dz-list-empty">Loading your conversations.</p>
+                <p className="dz-list-empty">Loading your chats.</p>
             )}
 
             {!loading && workspaces.length === 0 && (
                 <p className="dz-list-empty">
-                    You are not in a workspace yet. A Dolluz admin adds people to a
-                    team, and your conversations appear here once they have.
+                    You are not in a team yet. A Dolluz admin adds people to a team,
+                    and your chats appear here once they have.
                 </p>
             )}
 
-            {workspaces.map((workspace) => {
-                const rooms = byTeam.get(workspace.team_id) || [];
-                return (
-                    <section className="dz-list-group" key={workspace.team_id}>
-                        <h2 className="dz-list-group-title" title={workspace.label}>
-                            {workspace.label}
-                        </h2>
+            {!loading && workspaces.length > 0 && conversations.length === 0 && (
+                <p className="dz-list-empty">
+                    No chats yet. Press New chat to start one.
+                </p>
+            )}
 
-                        {rooms.length === 0 ? (
-                            <p className="dz-list-group-empty">
-                                Nothing here yet. Start a conversation to begin.
-                            </p>
-                        ) : (
-                            <ul className="dz-list-rooms">
-                                {rooms.map((room) => {
-                                    const unread = Number(room.unread || 0);
-                                    const muted = room.muted_until &&
-                                        new Date(room.muted_until).getTime() > Date.now();
+            {conversations.length > 0 && shown.length === 0 && (
+                <p className="dz-list-empty">
+                    Nothing matches that. Clear the search or the filters to see
+                    everything again.
+                </p>
+            )}
 
-                                    return (
-                                        <li key={room.conversation_id}>
-                                            <button
-                                                type="button"
-                                                className={
-                                                    "dz-room" +
-                                                    (room.conversation_id === openId ? " is-open" : "") +
-                                                    (unread ? " has-unread" : "") +
-                                                    (room.archived ? " is-archived" : "")
-                                                }
-                                                onClick={() => onOpen(room)}
-                                                aria-current={room.conversation_id === openId ? "true" : undefined}
-                                            >
-                                                <span className="dz-room-icon" title={kindLabel(room)}>
-                                                    <KindIcon conversation={room} />
-                                                </span>
+            <ul className="dz-list-rooms">
+                {shown.map((room) => {
+                    const unread = Number(room.unread || 0);
+                    const face = faceFor(room);
+                    const name = nameFor(room);
+                    const tag = manyTeams ? teamTags.get(room.team_id) : null;
+                    const who = room.last_sender;
 
-                                                <span className="dz-room-name">
-                                                    {nameFor(room)}
-                                                    {room.archived && (
-                                                        <span className="dz-room-tag">Archived</span>
+                    return (
+                        <li key={room.conversation_id}>
+                            <button
+                                type="button"
+                                className={
+                                    "dz-room" +
+                                    (room.conversation_id === openId ? " is-open" : "") +
+                                    (unread ? " has-unread" : "") +
+                                    (room.archived ? " is-archived" : "")
+                                }
+                                onClick={() => onOpen(room)}
+                                aria-current={room.conversation_id === openId ? "true" : undefined}
+                            >
+                                <Avatar
+                                    name={face.name || name}
+                                    seed={face.seed}
+                                    symbol={face.symbol}
+                                    status={face.status}
+                                    size={40}
+                                />
+
+                                <span className="dz-room-text">
+                                    <span className="dz-room-line">
+                                        <span className="dz-room-name">{name}</span>
+                                        {tag && <span className="dz-room-tag">{tag}</span>}
+                                        {room.archived && <span className="dz-room-tag">Archived</span>}
+                                        {room.is_starred && (
+                                            <span className="dz-room-flag" title="Starred"><FiStar aria-hidden="true" /></span>
+                                        )}
+                                        {isMuted(room) && (
+                                            <span className="dz-room-flag" title="Muted"><FiBellOff aria-hidden="true" /></span>
+                                        )}
+                                        <span className={`dz-room-when${unread ? " is-loud" : ""}`}>
+                                            {whenLabel(room.last_message_time)}
+                                        </span>
+                                    </span>
+
+                                    <span className="dz-room-line dz-room-line--second">
+                                        <span className="dz-room-preview">
+                                            {room.preview
+                                                ? <>
+                                                    {who && !who.is_me && room.kind !== "dm" && (
+                                                        <span className="dz-room-preview-who">{who.name}: </span>
                                                     )}
-                                                </span>
-
-                                                {room.is_starred && (
-                                                    <span className="dz-room-star" title="Starred">
-                                                        <FiStar aria-hidden="true" />
-                                                    </span>
-                                                )}
-                                                {muted && (
-                                                    <span className="dz-room-muted" title="Muted">
-                                                        <FiBellOff aria-hidden="true" />
-                                                    </span>
-                                                )}
-                                                {unread > 0 && (
-                                                    <span className="dz-room-count">
-                                                        {unread > 99 ? "99+" : unread}
-                                                        <span className="dz-visually-hidden"> unread</span>
-                                                    </span>
-                                                )}
-                                            </button>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        )}
-                    </section>
-                );
-            })}
+                                                    {who && who.is_me && (
+                                                        <span className="dz-room-preview-who">You: </span>
+                                                    )}
+                                                    {room.preview.text}
+                                                </>
+                                                : room.last_message_time
+                                                    ? <span className="dz-room-preview-quiet">Message hidden</span>
+                                                    : <span className="dz-room-preview-quiet">No messages yet</span>}
+                                        </span>
+                                        {unread > 0 && (
+                                            <span className="dz-room-count">
+                                                {unread > 99 ? "99+" : unread}
+                                                <span className="dz-visually-hidden"> unread</span>
+                                            </span>
+                                        )}
+                                    </span>
+                                </span>
+                            </button>
+                        </li>
+                    );
+                })}
+            </ul>
         </aside>
     );
 }

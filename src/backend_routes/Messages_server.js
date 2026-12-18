@@ -98,7 +98,48 @@ function present(row, actor) {
         pinned: row.pinned === undefined ? undefined : Boolean(row.pinned),
         saved: row.saved === undefined ? undefined : Boolean(row.saved),
         mentions_me: row.mentions_me === undefined ? undefined : Boolean(row.mentions_me),
+        // "Seen by 3", on your own messages only. Worked out from the read
+        // pointers, filled by seenCounts below. Never sent for somebody
+        // else's message: who has read what is between a person and the
+        // thing they wrote, and a reader should not be able to ask the API
+        // who else has caught up.
+        seen_by: mine ? (row.seen_by === undefined ? undefined : Number(row.seen_by)) : undefined,
     };
+}
+
+// ── Seen by N ────────────────────────────────────────────────────────────
+// ONE QUERY FOR A PAGE, not one per message. Every live member's read
+// pointer comes back once, and each of the sender's own messages is counted
+// against that list in memory.
+//
+// WHAT IT COUNTS: other live members whose pointer has reached this message.
+// Not the sender, who has obviously read it, and not people who have left,
+// whose having read it is no longer a fact about this room.
+//
+// WHY NOT message_receipt: that table is one row per message per reader, and
+// at a thousand messages in a busy channel it is a thousand rows to write
+// for a number that is already derivable. See the note on it in handover 012.
+async function seenCounts(rows, actor, conversationId) {
+    const me = conv.memberKeyOf(actor);
+    const mine = rows.filter((r) => r.sender_key === me);
+    if (!mine.length) return rows;
+
+    const readers = await q(
+        `SELECT member_key, last_read_message_id
+           FROM conversation_member
+          WHERE conversation_id = ? AND removed_time IS NULL AND member_key <> ?`,
+        [Number(conversationId), me]
+    );
+
+    const pointers = readers
+        .map((r) => Number(r.last_read_message_id || 0))
+        .filter((n) => n > 0);
+
+    for (const row of mine) {
+        const id = Number(row.message_id);
+        row.seen_by = pointers.reduce((n, upto) => (upto >= id ? n + 1 : n), 0);
+    }
+    return rows;
 }
 
 // Reactions, pins, saves and "did this mention me" for one page of messages,
@@ -255,6 +296,7 @@ byConversation.get("/", async (req, res) => {
         );
 
         await decorate(rows, req.actor);
+        await seenCounts(rows, req.actor, conversation.conversation_id);
 
         res.json({
             messages: rows.map((r) => present(r, req.actor)).reverse(),
@@ -423,6 +465,20 @@ byConversation.post("/read", async (req, res) => {
             [upto, conversation.conv_member_id, upto]
         );
 
+        // Everybody in the room is told, so the "Seen by" line under their
+        // own messages catches up without anybody refreshing. It carries a
+        // member key and a message id and no text, which is all a read
+        // marker ever needs to be.
+        bus.toMembers(
+            await msg.audienceOf(conversation.conversation_id),
+            "conversation:read",
+            {
+                conversation_id: Number(conversation.conversation_id),
+                member_key: conv.memberKeyOf(req.actor),
+                last_read_message_id: upto,
+            }
+        );
+
         res.json({ last_read_message_id: upto });
     } catch (e) {
         console.error("mark read failed:", e.message);
@@ -455,8 +511,17 @@ byMessage.use("/:id", async (req, res, next) => {
 // ── GET /:id ─────────────────────────────────────────────────────────────
 // One message, for a copied link.
 byMessage.get("/:id", async (req, res) => {
-    const rows = await decorate([req.message], req.actor);
-    res.json({ message: present(rows[0], req.actor), conversation_id: Number(req.conversation.conversation_id) });
+    try {
+        const rows = await decorate([req.message], req.actor);
+        await seenCounts(rows, req.actor, req.conversation.conversation_id);
+        res.json({
+            message: present(rows[0], req.actor),
+            conversation_id: Number(req.conversation.conversation_id),
+        });
+    } catch (e) {
+        console.error("message read failed:", e.message);
+        res.status(503).json({ message: "Could not load that message. Try again shortly." });
+    }
 });
 
 // ── GET /:id/replies ─────────────────────────────────────────────────────

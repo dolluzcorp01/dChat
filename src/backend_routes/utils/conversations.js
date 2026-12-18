@@ -200,8 +200,15 @@ async function loadConversation(conversationId, actor, teams) {
 //
 // The unread count leaves out the reader's own messages, because a count
 // that included them would make every person unread to themselves the moment
-// they spoke. It counts rather than reading bodies: nothing in this query
-// touches message text.
+// they spoke.
+//
+// IT DOES READ ONE BODY PER CONVERSATION, which an earlier version of this
+// function deliberately did not. The sidebar in the frozen F1 screen shows
+// the last line of each chat, and a sidebar without it is a list of names
+// with no way to tell which one needs you. The privacy that was being
+// protected is kept by the person, not by the query: "Hide message previews"
+// stops the preview being SENT, in the route above this one. See
+// utils/person_pref.js.
 async function listConversations(actor, teams) {
     if (!Array.isArray(teams) || teams.length === 0) return [];
     const key = memberKeyOf(actor);
@@ -223,9 +230,15 @@ async function listConversations(actor, teams) {
                   WHERE m.conversation_id = c.conversation_id
                     AND m.deleted_time IS NULL
                     AND m.sender_key <> ?
-                    AND m.message_id > IFNULL(cm.last_read_message_id, 0)) AS unread
+                    AND m.message_id > IFNULL(cm.last_read_message_id, 0)) AS unread,
+                lm.sender_key   AS last_sender_key,
+                lm.kind         AS last_kind,
+                lm.body_text    AS last_body_text,
+                lm.attachment_count AS last_attachment_count,
+                lm.deleted_time AS last_deleted_time
            FROM conversation c
            JOIN team t ON t.team_id = c.team_id
+           LEFT JOIN message lm ON lm.message_id = c.last_message_id
            LEFT JOIN conversation_member cm
                   ON cm.conversation_id = c.conversation_id
                  AND cm.member_key = ?
@@ -242,6 +255,35 @@ async function listConversations(actor, teams) {
 
 // The live members of a conversation, as keys. Used to work out who an event
 // goes to and to count a group against its limit.
+// The live members of many conversations at once, for the sidebar: a DM is
+// named after the other person, and a row cannot draw a face or a dot
+// without knowing whose it is. One query for the page rather than one per
+// row.
+//
+// IT DOES NO SCOPING OF ITS OWN. The ids come from listConversations, which
+// has already applied the wall, and handing it an id from a request instead
+// would read the membership of a conversation nobody checked.
+async function memberKeysOfMany(conversationIds) {
+    const ids = (Array.isArray(conversationIds) ? conversationIds : [])
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n > 0);
+    if (!ids.length) return new Map();
+
+    const rows = await q(
+        `SELECT conversation_id, member_key, member_type, emp_id, client_user_id
+           FROM conversation_member
+          WHERE conversation_id IN (?) AND removed_time IS NULL`,
+        [ids]
+    );
+
+    const out = new Map(ids.map((id) => [id, []]));
+    for (const row of rows) {
+        const list = out.get(Number(row.conversation_id));
+        if (list) list.push(row);
+    }
+    return out;
+}
+
 async function memberKeysOf(conversationId) {
     const rows = await q(
         `SELECT member_key, member_type, emp_id, client_user_id, role, auto_added
@@ -287,5 +329,6 @@ module.exports = {
     loadConversation,
     listConversations,
     memberKeysOf,
+    memberKeysOfMany,
     isTeamMember,
 };

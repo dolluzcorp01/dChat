@@ -13,15 +13,11 @@
 //  confirm a private chat exists and would be a slower way of leaking the same
 //  thing. See the header of utils/conversations.js.
 //
-//  NO MESSAGE TEXT IS READ, WRITTEN OR LOGGED IN THIS FILE. Messages are the
-//  next step. The only thing here that touches the message table is a count
-//  of unread, which reads ids and never a body.
-//
-//  WHAT THIS DOES NOT DO YET, said plainly rather than left to be discovered:
-//  there is no message, so a conversation created here is an empty room. The
-//  sidebar can draw it, people can be put in it and taken out of it, and
-//  nobody can see one that is not theirs. That last part is the point of
-//  building this before the first message is sent rather than after.
+//  ONE PIECE OF MESSAGE TEXT IS READ HERE AND NOWHERE ELSE IN THIS FILE: the
+//  last line of each conversation, for the sidebar preview the frozen F1
+//  screen shows. It is never logged, and it is not sent at all to somebody
+//  who has turned "Hide message previews" on. Everything else here reads ids
+//  and counts.
 // ============================================================================
 
 const express = require("express");
@@ -34,6 +30,8 @@ const bus = require("../../server/realtime/bus");
 const { getSetting } = require("./utils/settings");
 const { alwaysInEmployees } = require("./utils/always_in");
 const conv = require("./utils/conversations");
+const { prefsFor } = require("./utils/person_pref");
+const presence = require("../../server/realtime/presence");
 
 const router = express.Router();
 
@@ -165,14 +163,149 @@ async function addMember(conversationId, memberKey, { role = "member", autoAdded
     return true;
 }
 
+// ── Names, for a set of member rows ──────────────────────────────────────
+// Two directories, each through its own module, resolved once for a whole
+// page rather than once per row. Returns a Map of member_key to a name and
+// a side, which is everything the sidebar and a member list draw.
+//
+// A NAME IS NEVER BLANK. Somebody deactivated in dAdmin drops out of the
+// employee list but their rows stay, and a chat row with no name on it is
+// unusable. They get their id, which is at least true.
+async function namesFor(memberRows) {
+    const rows = Array.isArray(memberRows) ? memberRows : [];
+    const empIds = [...new Set(rows.filter((r) => r.member_type === "employee").map((r) => r.emp_id))];
+    const userIds = [...new Set(rows
+        .filter((r) => r.member_type === "client_user")
+        .map((r) => Number(r.client_user_id)))];
+
+    const [staff, users] = await Promise.all([
+        empIds.length ? dadmin.listActiveEmployees() : Promise.resolve([]),
+        userIds.length
+            ? q(`SELECT client_user_id, first_name, last_name, email
+                   FROM client_user
+                  WHERE client_user_id IN (?) AND deleted_time IS NULL`, [userIds])
+            : Promise.resolve([]),
+    ]);
+
+    const byEmp = new Map(staff.map((p) => [p.emp_id, p]));
+    const byUser = new Map(users.map((u) => [Number(u.client_user_id), u]));
+
+    const out = new Map();
+    for (const row of rows) {
+        if (out.has(row.member_key)) continue;
+        if (row.member_type === "employee") {
+            const person = byEmp.get(row.emp_id);
+            out.set(row.member_key, { name: person ? person.name : row.emp_id, side: "Dolluz" });
+        } else {
+            const user = byUser.get(Number(row.client_user_id));
+            const name = user
+                ? (`${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email)
+                : `Client user ${row.client_user_id}`;
+            out.set(row.member_key, { name, side: "Client" });
+        }
+    }
+    return out;
+}
+
+// ── The one line under a conversation's name in the sidebar ──────────────
+// WHAT IT IS NOT: the stored HTML. The preview is plain text, one line,
+// clipped. Putting rendered markup in a sidebar row would mean a link in a
+// message becomes a link in the list, and a long bold run becomes a shouting
+// row, neither of which anybody asked for.
+//
+// A DELETED MESSAGE STILL HAS A PREVIEW, and it says it was deleted. The
+// alternative is a row whose last line is from an hour ago, which reads as
+// nothing having happened since.
+const PREVIEW_MAX = 140;
+
+function previewOf(row) {
+    if (!row.last_message_id) return null;
+    if (row.last_deleted_time) return { kind: "deleted", text: "Message deleted" };
+    if (row.last_kind === "voice") return { kind: "voice", text: "Voice note" };
+    if (row.last_kind === "file" || (!row.last_body_text && row.last_attachment_count)) {
+        return { kind: "file", text: "Sent a file" };
+    }
+
+    const text = String(row.last_body_text || "")
+        .replace(/```[\s\S]*?```/g, " code ")   // a code block is not a preview
+        .replace(/\s+/g, " ")
+        .trim();
+    if (!text) return null;
+    return {
+        kind: "text",
+        text: text.length > PREVIEW_MAX ? `${text.slice(0, PREVIEW_MAX - 1)}\u2026` : text,
+    };
+}
+
 // ── GET / ────────────────────────────────────────────────────────────────
 // The sidebar. Everything this person may see, across every team they are in,
 // in the order the sidebar draws it: starred first, then their own drag
 // order, then most recently spoken in.
+//
+// It carries three things the bare rows do not, because the F1 sidebar draws
+// all three and a second request per row would be a hundred requests:
+//
+//   members   who is in each chat, so a DM can be named after the other
+//             person and a row can draw a face and a dot
+//   preview   the last line, unless this person has turned previews off
+//   presence  online or away, for the people in those lists and nobody else
 router.get("/", async (req, res) => {
     try {
         const rows = await conv.listConversations(req.actor, req.teams);
-        res.json({ conversations: rows.map((r) => present(r, req.actor)) });
+        if (!rows.length) return res.json({ conversations: [], presence: {} });
+
+        const me = conv.memberKeyOf(req.actor);
+        const memberMap = await conv.memberKeysOfMany(rows.map((r) => r.conversation_id));
+
+        // Everybody named anywhere on this page: the members of every room,
+        // plus whoever spoke last in one, who may since have left it.
+        const all = [...memberMap.values()].flat();
+        for (const row of rows) {
+            if (!row.last_sender_key) continue;
+            if (all.some((m) => m.member_key === row.last_sender_key)) continue;
+            const parts = conv.splitMemberKey(row.last_sender_key);
+            if (parts) all.push({ member_key: row.last_sender_key, ...parts });
+        }
+
+        const [names, prefs] = await Promise.all([
+            namesFor(all),
+            prefsFor(me),
+        ]);
+
+        const conversations = rows.map((row) => {
+            const id = Number(row.conversation_id);
+            const members = (memberMap.get(id) || []).map((m) => ({
+                member_key: m.member_key,
+                name: (names.get(m.member_key) || {}).name || m.member_key,
+                side: (names.get(m.member_key) || {}).side || "Dolluz",
+                is_me: m.member_key === me,
+            }));
+
+            const preview = prefs.hide_previews ? null : previewOf(row);
+            const who = row.last_sender_key
+                ? {
+                    member_key: row.last_sender_key,
+                    name: (names.get(row.last_sender_key) || {}).name || row.last_sender_key,
+                    is_me: row.last_sender_key === me,
+                }
+                : null;
+
+            return {
+                ...present(row, req.actor),
+                members,
+                // Sent even when the preview is hidden, because the row
+                // still shows the time and "You:" tells somebody whether
+                // they are waiting on a reply.
+                last_sender: who,
+                preview,
+            };
+        });
+
+        res.json({
+            conversations,
+            presence: presence.statusFor([...new Set([...names.keys()])]),
+            previews_hidden: Boolean(prefs.hide_previews),
+        });
     } catch (e) {
         console.error("conversations list failed:", e.message);
         res.status(503).json({ message: "Could not load your conversations. Try again shortly." });
@@ -380,6 +513,10 @@ router.get("/:id", async (req, res) => {
 
         res.json({
             conversation: present(row, req.actor),
+            // Online or away for the people in THIS room, and nobody else.
+            // Asked for by key, so it cannot become a list of who is at
+            // their desk across the company.
+            presence: presence.statusFor(members.map((m) => m.member_key)),
             members: members.map((m) => {
                 if (m.member_type === "employee") {
                     const p = byEmp.get(m.emp_id);

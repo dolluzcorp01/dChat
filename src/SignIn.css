@@ -332,7 +332,15 @@
 
 /* ── The button ──────────────────────────────────────────────────────── */
 
-.dz-button {
+/* SCOPED TO THE SIGN-IN PAGE, and it has to be. These rules were written
+   when sign-in was the only screen with a button on it, and a full width,
+   44px tall, pill shaped button is right there and nowhere else. Left
+   unscoped they reached into every later screen that used the same class
+   name, and the first one to notice was the chat list, whose New chat
+   button came out as wide as the column. Nothing about the sign-in screen
+   changes here: the same rules, applied to the same page. */
+
+.dz-signin .dz-button {
     width: 100%;
     height: 44px;
     border: 0;
@@ -346,11 +354,11 @@
     transition: background var(--dz-ease);
 }
 
-.dz-button:hover:not(:disabled) {
+.dz-signin .dz-button:hover:not(:disabled) {
     background: var(--dz-orange-dark);
 }
 
-.dz-button:disabled {
+.dz-signin .dz-button:disabled {
     /* Visibly not ready, rather than a dimmed orange that still looks
        pressable. The line underneath says what is missing. */
     background: var(--dz-surface-2);

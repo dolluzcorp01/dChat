@@ -174,6 +174,20 @@ function inline(text) {
                 const rest = match.slice(url.length);
                 return `<a href="${url}" target="_blank" rel="noopener noreferrer nofollow">${url}</a>${rest}`;
             }
+        )
+        // A mention, so it can be the orange the F1 screen shows. LAST, and
+        // only at the start of a word, which is what keeps it off the two
+        // things that also contain an @: an email address, where the @ has a
+        // letter in front of it, and a link, where it has a slash.
+        //
+        // IT MARKS, IT DOES NOT RESOLVE. Whether somebody was really
+        // mentioned is message_mention, written by the server from the
+        // membership of the room. This is the colour, and colouring a name
+        // nobody can be notified at is a cosmetic mistake rather than a
+        // privacy one.
+        .replace(
+            /(^|[\s(])@([A-Za-z0-9][A-Za-z0-9._-]{0,39})/g,
+            '$1<span class="dz-mention">@$2</span>'
         );
 }
 
