@@ -46,7 +46,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 
 const getDBConnection = require("../../../config/db");
-const gate = require("../../gate");
+const gate = require("../gate");
 const { teamIdsFor } = require("../../../src/backend_routes/utils/teams");
 
 // Every row this file creates carries it, and cleanup deletes by it.
@@ -88,7 +88,12 @@ async function wipe() {
     await q(`DELETE FROM team WHERE client_id IN (${mine})`);
     await q(`DELETE FROM client_user WHERE client_id IN (${mine})`);
     await q(`DELETE FROM setting WHERE client_id IN (${mine})`);
-    await q(`DELETE FROM setup_history WHERE client_id IN (${mine})`);
+    // setup_history is deliberately NOT deleted here. It is append only: a
+    // trigger in handover 007 refuses DELETE outright, so a line that tried
+    // would abort the whole cleanup the first time a row existed. This file
+    // seeds by direct INSERT and never goes through the setup routes, so it
+    // writes no history rows to begin with. If a future test here does call
+    // a route, its history rows stay, which is what append only means.
     await q(`DELETE FROM client WHERE short_code LIKE '${TAG}%'`);
 }
 
