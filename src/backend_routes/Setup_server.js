@@ -28,7 +28,7 @@ const { rateLimit } = require("express-rate-limit");
 const getDBConnection = require("../../config/db");
 const gate = require("../../server/setup/gate");
 const history = require("./utils/setup_history");
-const { DEFAULTS, clearSettingCache } = require("./utils/settings");
+const { DEFAULTS, NOT_YET_IN_FORCE, clearSettingCache, describeSetting } = require("./utils/settings");
 
 const router = express.Router();
 
@@ -511,6 +511,10 @@ router.get("/settings", handle(async (req, res) => {
                 key,
                 value: row ? row.setting_value : DEFAULTS[key],
                 isDefault: !row,
+                // Whether anything actually reads this yet. The screen marks
+                // the ones that do not, so a saved setting cannot be mistaken
+                // for a setting in force.
+                inForce: !NOT_YET_IN_FORCE.has(key),
                 updated_by: row ? row.updated_by : null,
                 updated_time: row ? row.updated_time : null,
             };
@@ -547,7 +551,7 @@ router.put("/settings", handle(async (req, res) => {
              ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)`,
             [key, value, req.setupActor.emp_id, req.setupActor.emp_id]
         );
-        changed.push(`${key} set to ${value}`);
+        changed.push(describeSetting(key, value));
     }
 
     // The ten second read cache would otherwise make a saved setting look

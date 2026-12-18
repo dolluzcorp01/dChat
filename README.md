@@ -14,9 +14,10 @@ over anything older.
 
 ## Status
 
-Phase 1, step 8 of 10. The runtime, the design tokens and app shell, the
+Phase 1, step 9 of 10. The runtime, the design tokens and app shell, the
 handover SQL, the two coupling modules, staff sign-in, the one minute
-cut-off, dChat's place inside dAdmin and the setup API are in. A Dolluz employee with dChat access can sign in with their
+cut-off, dChat's place inside dAdmin, the setup API and three of its five
+admin screens are in. A Dolluz employee with dChat access can sign in with their
 password and an emailed code, see the left rail the server allows them, and
 sign out. The destinations behind the rail are still placeholders:
 conversations arrive in phase 2.
@@ -35,10 +36,16 @@ against the directory itself, limits a Sub Admin to the clients listed for
 them, and records every change in a trail that cannot be edited or deleted.
 dAdmin never reads or writes the dchat database.
 
-Step 8 covers clients, their email domains, their users, the settings and the
-trail. Teams and invites are not here: an invite cannot exist without a team
-to point at, so both land with the teams work in step 10 along with the
-isolation tests that prove a Sub Admin cannot see past their own scope.
+Configure Clients, Settings and Setup History are built. Teams and Mapping
+and Invites and Access are not: an invite cannot exist without a team to
+point at, so both screens land with the teams work in step 10, along with
+the isolation tests that prove a Sub Admin cannot see past their own scope.
+
+Most of what the Settings screen offers is marked "Not in force yet". Those
+settings are saved now and read when messaging, files and calls arrive in
+phase 2. The marker comes from a list on the dChat server rather than from
+the screen, so a setting stops being marked in the same change that starts
+reading it.
 
 ## What is in here
 

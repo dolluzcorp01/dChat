@@ -135,3 +135,32 @@ test("deleted and inactive people are excluded by the query, not by the decision
     assert.match(fn, /active = 1/);
     assert.match(fn, /LIMIT 1/);
 });
+
+// ── What the trail says a setting change was ─────────────────────────────
+// Appended here rather than in a file of its own because it is the same
+// idea: a decision that is pure, and that only a test handing it real
+// values can check.
+
+const { describeSetting, DEFAULTS, SETTING_LABELS } = require("../../../src/backend_routes/utils/settings");
+
+test("a setting change is recorded in English, not in column names", () => {
+    assert.equal(describeSetting("max_file_mb", "25"), "Max file size set to 25 MB");
+    assert.equal(describeSetting("retention_mode", "1y"), "Keep messages and files set to 1 year");
+    assert.equal(describeSetting("virus_scan_enabled", "0"), "Virus scanning set to off");
+    assert.equal(describeSetting("allow_delete_own", "1"), "Users deleting their own messages set to on");
+    assert.equal(describeSetting("notify_unread_minutes", "0"), "Email if a mention or DM is unread for set to never");
+    assert.equal(describeSetting("escalation_alerts_to", "all_admins"), "Escalation alerts set to All dChat Admins");
+    assert.equal(describeSetting("mailbox_url", ""), "Mailbox URL set to cleared");
+});
+
+test("every setting the screen can write has a plain English label", () => {
+    // The trail is append-only, so a line worded badly is worded badly
+    // forever. A new setting without a label would quietly write its own
+    // column name into the record.
+    const missing = Object.keys(DEFAULTS).filter((k) => !(k in SETTING_LABELS));
+    assert.deepEqual(missing, [], `settings with no label: ${missing.join(", ")}`);
+});
+
+test("an unknown key still says something rather than nothing", () => {
+    assert.equal(describeSetting("not_a_real_key", "7"), "not_a_real_key set to 7");
+});

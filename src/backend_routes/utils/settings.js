@@ -37,6 +37,27 @@ const DEFAULTS = Object.freeze({
     group_member_limit: "12",
     session_recheck_seconds: "60",
 
+    // ── Drawn on the frozen Settings screen ──────────────────────────────
+    // None of these is read by anything yet, because the features they
+    // govern are phase 2. They are here, and savable, because the admin's
+    // decision is real now and losing it until the feature ships would mean
+    // asking for it twice. NOT_YET_IN_FORCE below is what keeps that honest:
+    // the Settings screen marks every one of them, so nobody believes a
+    // setting is doing something it is not.
+    //
+    // When a feature lands, its key comes OUT of NOT_YET_IN_FORCE in the
+    // same change that starts reading it. That is the whole contract.
+    retention_mode: "forever",
+    message_edit_window_hours: "24",
+    allow_delete_own: "1",
+    max_file_mb: "25",
+    allowed_file_types: "pdf, docx, xlsx, csv, png, jpg",
+    notify_unread_minutes: "15",
+    escalation_alerts_to: "all_admins",
+    escalation_email_copy: "1",
+    away_after_minutes: "10",
+    mailbox_url: "",
+
     // Not seeded. Whether a Dolluz employee may sign in with an emailed code
     // alone, with no password.
     //
@@ -52,6 +73,33 @@ const DEFAULTS = Object.freeze({
     // and that flow is built in its own step.
     staff_code_only_signin: "0",
 });
+
+// Settings that are stored and shown but that NOTHING READS YET, because the
+// feature they govern has not been built. The Settings screen puts a marker
+// against each one.
+//
+// This list exists so the marker cannot drift from the truth. The temptation
+// is to write the note in the screen's markup, where it becomes a comment
+// nobody updates and the screen quietly starts lying about which settings
+// are live. Here it sits next to the defaults, in the file a developer has
+// to open anyway when they start reading a setting.
+const NOT_YET_IN_FORCE = new Set([
+    "retention_mode",
+    "message_edit_window_hours",
+    "allow_delete_own",
+    "max_file_mb",
+    "allowed_file_types",
+    "notify_unread_minutes",
+    "escalation_alerts_to",
+    "escalation_email_copy",
+    "away_after_minutes",
+    "mailbox_url",
+    "group_member_limit",
+    // virus_scan_enabled is NOT in this list. It is read, and the answer is
+    // no: it stays off until the server has the memory for a scanner, which
+    // is a standing rule rather than a thing waiting to be built. The frozen
+    // screen draws it switched ON; the rule wins and the screen says why.
+]);
 
 const CACHE_MS = 10 * 1000;
 const cache = new Map();   // key -> { value, until }
@@ -94,4 +142,49 @@ function clearSettingCache() {
     cache.clear();
 }
 
-module.exports = { getSetting, isOn, clearSettingCache, DEFAULTS };
+// ── Saying what changed, in English ──────────────────────────────────────
+// The setup trail is read by people, not by the code that wrote it. A line
+// saying "max_file_mb set to 25" makes the reader translate a column name
+// in their head; "Max file size set to 25 MB" does not. The trail is also
+// append-only, so a badly worded line is there forever.
+//
+// A key with no entry here falls back to its own name, which is ugly on
+// purpose: it is a visible reminder to add one rather than a silent gap.
+const ON_OFF = (v) => (v === "1" ? "on" : "off");
+const MINUTES = (v) => (v === "0" ? "never" : `${v} minutes`);
+
+const SETTING_LABELS = Object.freeze({
+    retention_mode: ["Keep messages and files", (v) =>
+        ({ forever: "Forever", "1y": "1 year", "2y": "2 years", "7y": "7 years" }[v] || v)],
+    message_edit_window_hours: ["Message edit window", (v) =>
+        (v === "0" ? "not allowed" : `${v} hours`)],
+    allow_delete_own: ["Users deleting their own messages", ON_OFF],
+    max_file_mb: ["Max file size", (v) => `${v} MB`],
+    allowed_file_types: ["Allowed file types", (v) => v],
+    virus_scan_enabled: ["Virus scanning", ON_OFF],
+    notify_unread_minutes: ["Email if a mention or DM is unread for", MINUTES],
+    escalation_alerts_to: ["Escalation alerts", (v) =>
+        ({ all_admins: "All dChat Admins", escalation_owner: "the escalation owner only" }[v] || v)],
+    escalation_email_copy: ["Email copy of every escalation", ON_OFF],
+    away_after_minutes: ["Show as away after idle", MINUTES],
+    mailbox_url: ["Mailbox URL", (v) => (v ? v : "cleared")],
+    group_member_limit: ["Group member limit", (v) => `${v} people`],
+    session_recheck_seconds: ["Session re-check", (v) => `every ${v} seconds`],
+    staff_code_only_signin: ["Code-only sign-in for staff", ON_OFF],
+    private_chat_review_mode: ["Private chat review", (v) =>
+        ({ ask_first: "ask first", open: "open" }[v] || v)],
+    private_chat_urgent_hours: ["Urgent override", (v) => `${v} hours`],
+});
+
+function describeSetting(key, value) {
+    const entry = SETTING_LABELS[key];
+    if (!entry) return `${key} set to ${value}`;
+    const [label, format] = entry;
+    return `${label} set to ${format(String(value))}`;
+}
+
+module.exports = {
+    getSetting, isOn, clearSettingCache,
+    DEFAULTS, NOT_YET_IN_FORCE,
+    describeSetting, SETTING_LABELS,
+};
