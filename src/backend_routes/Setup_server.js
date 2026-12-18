@@ -7,12 +7,10 @@
 //  enough. Every write records who made it in the setup trail, in the same
 //  statement path as the change, so a change cannot land untracked.
 //
-//  WHAT IS HERE, AND WHAT IS NOT. Clients, their email domains, their users,
-//  the settings and the trail. Teams, team membership and client invites are
-//  NOT here: client_invite cannot exist without a team row to point at, so
-//  both land with the teams work and its isolation tests rather than being
-//  half built now. The gate, the scoping and the trail are already general,
-//  so those routes are additions to this file and nothing else.
+//  WHAT IS HERE. Clients, their email domains, their users, teams, team
+//  membership, invites, blocked addresses, the settings and the trail. In
+//  other words everything the five dChat pages in dAdmin need, behind one
+//  gate, with one trail.
 //
 //  A SUB ADMIN SEES ONLY THEIR OWN CLIENTS. Not a shorter menu: a shorter
 //  answer. Every read is filtered and every write is checked against
@@ -22,6 +20,8 @@
 //  two can be lined up, but it is stored here and dEpr is read only, always.
 // ============================================================================
 
+const crypto = require("crypto");
+
 const express = require("express");
 const { rateLimit } = require("express-rate-limit");
 
@@ -29,7 +29,11 @@ const getDBConnection = require("../../config/db");
 const gate = require("../../server/setup/gate");
 const history = require("./utils/setup_history");
 const depr = require("../../server/auth/depr");
-const { DEFAULTS, NOT_YET_IN_FORCE, clearSettingCache, describeSetting } = require("./utils/settings");
+const dadmin = require("../../server/auth/dadmin");
+const mailer = require("./utils/mailer");
+const {
+    DEFAULTS, NOT_YET_IN_FORCE, clearSettingCache, describeSetting, getSetting,
+} = require("./utils/settings");
 
 const router = express.Router();
 
@@ -643,6 +647,1242 @@ router.patch("/users/:id", handle(async (req, res) => {
     res.json({ client_user_id: userId, changed: true, sessionsClosed: ending });
 }));
 
+// ── Teams ────────────────────────────────────────────────────────────────
+//  A team is the unit of privacy in dChat. Everything a person can see, in
+//  the app and over the socket, is decided by which teams they are in, so
+//  these routes are the ones the isolation tests point at hardest.
+//
+//  WHY TEAMS ARE NOT NESTED UNDER /clients. dAdmin maps a URL prefix to the
+//  page that guards it, and /clients belongs to Configure Clients. A team
+//  route under /clients would be guarded by the wrong page, so a Sub Admin
+//  with Configure Clients and no Teams and Mapping could still change
+//  membership. The client is a query parameter instead.
+//
+//  ADMINS ARE IN EVERY TEAM, AND THEY HAVE ROWS FOR IT. The frozen screen
+//  shows an Admin as "All teams / Always in". That could have been drawn
+//  without storing anything, but then the screen and the data would
+//  disagree, and the data is what the socket reads. So every live Admin gets
+//  a real member row, auto_added = 1, written when a team is created and
+//  topped up whenever a member list is read. Removing one is refused, which
+//  is what "Always in" means.
+
+// Which dChat role to show beside an employee. The tier comes from dAdmin
+// and nothing here can change it; the screen says as much under the table.
+const ROLE_LABEL = Object.freeze({
+    admin: "Super admin",
+    subadmin: "Sub-admin",
+    manager: "dChat User",
+    user: "dChat User",
+});
+
+async function teamInScope(req, team_id) {
+    const id = idOf(team_id);
+    if (!id) return null;
+    const rows = await q(
+        `SELECT t.team_id, t.client_id, t.name, t.lead_emp_id, t.status, c.name AS client_name
+           FROM team t
+           JOIN client c ON c.client_id = t.client_id
+          WHERE t.team_id = ? AND t.deleted_time IS NULL AND c.deleted_time IS NULL
+          LIMIT 1`,
+        [id]
+    );
+    if (!rows[0]) return null;
+    if (!gate.canUseTeam(req.setupScope, rows[0].team_id, rows[0].client_id)) return null;
+    return rows[0];
+}
+
+// Every live Admin gets a member row in this team. Runs when a team is made
+// and again whenever its members are listed, so somebody promoted to Admin
+// last week is in the team today without anybody remembering to add them.
+//
+// ON DUPLICATE KEY UPDATE is safe here, unlike the domain case: the unique
+// key is (team_id, member_key), so the row it would collide with is this
+// same person in this same team and there is no other owner to overwrite.
+// It clears removed_time, which is the point: an Admin cannot stay removed.
+async function topUpAdmins(team_id, actingEmpId) {
+    let admins = [];
+    try {
+        admins = (await dadmin.listLiveEmployees()).filter((e) => e.role === "admin");
+    } catch (e) {
+        // The directory being unreachable must not stop a member list from
+        // loading. The rows that are already there are still correct.
+        console.error("setup: could not top up admins for a team:", e.message);
+        return;
+    }
+    for (const a of admins) {
+        await q(
+            `INSERT INTO team_member (team_id, member_type, emp_id, can_invite, auto_added, added_by)
+             VALUES (?, 'employee', ?, 1, 1, ?)
+             ON DUPLICATE KEY UPDATE auto_added = 1, can_invite = 1,
+                                     removed_time = NULL, removed_by = NULL`,
+            [team_id, a.emp_id, actingEmpId]
+        );
+    }
+}
+
+router.get("/teams", handle(async (req, res) => {
+    const askedClient = req.query.client_id ? idOf(req.query.client_id) : null;
+    if (req.query.client_id && !askedClient) return bad(res, "That is not a client.");
+
+    const where = ["t.deleted_time IS NULL", "c.deleted_time IS NULL"];
+    const params = [];
+    if (askedClient) {
+        const client = await clientInScope(req, askedClient);
+        if (!client) return notFound(res);
+        where.push("t.client_id = ?");
+        params.push(client.client_id);
+    } else {
+        // No client asked for: every team the caller may administer. A Sub
+        // Admin granted one team sees that team, not its whole client.
+        const scope = req.setupScope;
+        if (!scope.all) {
+            const clients = scope.clients.size ? [...scope.clients] : [-1];
+            const teams = scope.teams.size ? [...scope.teams] : [-1];
+            where.push("(t.client_id IN (?) OR t.team_id IN (?))");
+            params.push(clients, teams);
+        }
+    }
+
+    const rows = await q(
+        `SELECT t.team_id, t.client_id, t.name, t.lead_emp_id, t.status, t.created_time,
+                c.name AS client_name,
+                (SELECT COUNT(*) FROM team_member tm
+                  WHERE tm.team_id = t.team_id AND tm.removed_time IS NULL) AS members,
+                (SELECT COUNT(*) FROM client_invite ci
+                  WHERE ci.team_id = t.team_id AND ci.status = 'sent') AS pending_invites
+           FROM team t
+           JOIN client c ON c.client_id = t.client_id
+          WHERE ${where.join(" AND ")}
+          ORDER BY c.name, t.name`,
+        params
+    );
+
+    // The lead's name, resolved once for the whole list rather than per row.
+    const names = new Map();
+    try {
+        for (const e of await dadmin.listLiveEmployees()) names.set(e.emp_id, e.name);
+    } catch (e) {
+        console.error("setup: team list could not resolve lead names:", e.message);
+    }
+
+    res.json({
+        teams: rows.map((t) => ({
+            ...t,
+            members: Number(t.members),
+            pending_invites: Number(t.pending_invites),
+            lead_name: t.lead_emp_id ? (names.get(t.lead_emp_id) || t.lead_emp_id) : null,
+        })),
+    });
+}));
+
+router.post("/teams", handle(async (req, res) => {
+    const client = await clientInScope(req, req.body?.client_id);
+    if (!client) return notFound(res);
+
+    // A TEAM GRANT IS NOT A CLIENT GRANT. scopeFor lets a team grant imply
+    // its client so a Sub Admin can read the client's name instead of
+    // seeing "unknown" everywhere. Creating a team is not reading: a Sub
+    // Admin given one team could otherwise make themselves a second one,
+    // and then a third, inside a client nobody granted them. Making a team
+    // needs the client itself.
+    const scope = req.setupScope;
+    if (!scope.all && !scope.clients.has(Number(client.client_id))) {
+        return outOfScope(res);
+    }
+    if (!scope.all) {
+        const granted = await q(
+            `SELECT scope_id FROM admin_scope
+              WHERE emp_id = ? AND client_id = ? AND removed_time IS NULL
+              LIMIT 1`,
+            [req.setupActor.emp_id, client.client_id]
+        );
+        if (!granted.length) return outOfScope(res);
+    }
+
+    const name = text(req.body?.name, 120);
+    if (!name) return bad(res, "Enter a name for the team.");
+
+    const lead = req.body?.lead_emp_id ? text(req.body.lead_emp_id, 20) : null;
+    if (lead) {
+        const who = await dadmin.employeeForSetup(lead);
+        if (!who) return bad(res, "That team lead is not an employee with dChat switched on.");
+    }
+
+    const result = await q(
+        `INSERT INTO team (client_id, name, lead_emp_id, status, created_by)
+         VALUES (?, ?, ?, 'active', ?)`,
+        [client.client_id, name, lead, req.setupActor.emp_id]
+    );
+    const team_id = result.insertId;
+
+    await topUpAdmins(team_id, req.setupActor.emp_id);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Team created",
+        entity_type: "team",
+        entity_id: String(team_id),
+        client_id: client.client_id,
+        team_id,
+        summary: `${name} created in ${client.name}`,
+    });
+
+    res.status(201).json({ team_id, name, client_id: client.client_id });
+}));
+
+router.patch("/teams/:id", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+
+    const sets = [];
+    const params = [];
+    const said = [];
+
+    if (req.body?.name !== undefined) {
+        const name = text(req.body.name, 120);
+        if (!name) return bad(res, "Enter a name for the team.");
+        if (name !== team.name) {
+            sets.push("name = ?"); params.push(name);
+            said.push(`renamed from ${team.name} to ${name}`);
+        }
+    }
+
+    if (req.body?.lead_emp_id !== undefined) {
+        const lead = req.body.lead_emp_id ? text(req.body.lead_emp_id, 20) : null;
+        if (lead) {
+            const who = await dadmin.employeeForSetup(lead);
+            if (!who) return bad(res, "That team lead is not an employee with dChat switched on.");
+        }
+        if (lead !== team.lead_emp_id) {
+            sets.push("lead_emp_id = ?"); params.push(lead);
+            said.push(lead ? `lead set to ${lead}` : "lead cleared");
+        }
+    }
+
+    if (req.body?.status !== undefined) {
+        const status = String(req.body.status || "");
+        if (!["active", "archived"].includes(status)) {
+            return bad(res, "A team is active or archived.");
+        }
+        if (status !== team.status) {
+            sets.push("status = ?"); params.push(status);
+            // Archiving is an access change, not a label. teamIdsFor counts
+            // an archived team as out, so everybody in it loses it at the
+            // next re-check, which is inside the minute dChat promises.
+            said.push(status === "archived"
+                ? "archived, members lose it within a minute"
+                : "reopened");
+        }
+    }
+
+    if (!sets.length) return res.json({ team_id: team.team_id, changed: false });
+
+    sets.push("updated_by = ?"); params.push(req.setupActor.emp_id);
+    params.push(team.team_id);
+    await q(`UPDATE team SET ${sets.join(", ")} WHERE team_id = ?`, params);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Team changed",
+        entity_type: "team",
+        entity_id: String(team.team_id),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `${team.name}: ${said.join(", ")}`,
+    });
+
+    res.json({ team_id: team.team_id, changed: true });
+}));
+
+// Delete, as opposed to archive. Only an empty team with no invites behind
+// it, because anything else is history somebody may need, and archive
+// already covers "stop using this one".
+router.delete("/teams/:id", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+
+    const [people] = await q(
+        `SELECT COUNT(*) AS n FROM team_member
+          WHERE team_id = ? AND removed_time IS NULL AND auto_added = 0`,
+        [team.team_id]
+    );
+    const [invites] = await q(
+        `SELECT COUNT(*) AS n FROM client_invite WHERE team_id = ?`,
+        [team.team_id]
+    );
+    if (Number(people.n) > 0 || Number(invites.n) > 0) {
+        return res.status(409).json({
+            message: "This team has people or invites in it. Archive it instead, which keeps the record.",
+        });
+    }
+
+    await q(
+        `UPDATE team SET deleted_time = NOW(3), updated_by = ? WHERE team_id = ?`,
+        [req.setupActor.emp_id, team.team_id]
+    );
+    // The auto-added admin rows go with it, or the team would still count
+    // towards their membership list.
+    await q(
+        `UPDATE team_member SET removed_time = NOW(3), removed_by = ?
+          WHERE team_id = ? AND removed_time IS NULL`,
+        [req.setupActor.emp_id, team.team_id]
+    );
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Team deleted",
+        entity_type: "team",
+        entity_id: String(team.team_id),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `${team.name} deleted while empty`,
+    });
+
+    res.json({ team_id: team.team_id, deleted: true });
+}));
+
+// ── Team members ─────────────────────────────────────────────────────────
+
+router.get("/teams/:id/members", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+
+    await topUpAdmins(team.team_id, req.setupActor.emp_id);
+
+    const rows = await q(
+        `SELECT tm.team_member_id, tm.member_type, tm.emp_id, tm.client_user_id,
+                tm.can_invite, tm.auto_added, tm.added_time,
+                cu.email AS client_email, cu.first_name, cu.last_name, cu.status AS client_status
+           FROM team_member tm
+           LEFT JOIN client_user cu ON cu.client_user_id = tm.client_user_id
+          WHERE tm.team_id = ? AND tm.removed_time IS NULL
+          ORDER BY tm.member_type, tm.added_time`,
+        [team.team_id]
+    );
+
+    // Which other teams each of these people is in. One query for the whole
+    // table rather than one per row.
+    const otherRows = rows.length
+        ? await q(
+            `SELECT tm.member_key, t.name
+               FROM team_member tm
+               JOIN team t ON t.team_id = tm.team_id
+              WHERE tm.removed_time IS NULL AND t.deleted_time IS NULL
+                AND t.team_id <> ? AND t.client_id = ?
+                AND tm.member_key IN (?)`,
+            [team.team_id, team.client_id,
+             rows.map((r) => (r.member_type === "employee" ? `e:${r.emp_id}` : `c:${r.client_user_id}`))]
+        )
+        : [];
+    const others = new Map();
+    for (const o of otherRows) {
+        if (!others.has(o.member_key)) others.set(o.member_key, []);
+        others.get(o.member_key).push(o.name);
+    }
+
+    const staff = new Map();
+    try {
+        for (const e of await dadmin.listLiveEmployees()) staff.set(e.emp_id, e);
+    } catch (e) {
+        console.error("setup: member list could not resolve employees:", e.message);
+    }
+
+    const members = rows.map((r) => {
+        const employee = r.member_type === "employee";
+        const who = employee ? staff.get(r.emp_id) : null;
+        const key = employee ? `e:${r.emp_id}` : `c:${r.client_user_id}`;
+        const name = employee
+            ? (who ? who.name : r.emp_id)
+            : ([r.first_name, r.last_name].filter(Boolean).join(" ").trim() || r.client_email);
+        return {
+            team_member_id: r.team_member_id,
+            member_type: r.member_type,
+            name,
+            // An employee is shown by employee id and a client user by
+            // address, which is what the frozen screen does and what each
+            // kind is actually known by.
+            subtitle: employee ? r.emp_id : r.client_email,
+            side: employee ? "Dolluz" : "Client",
+            dchat_role: employee ? (who ? ROLE_LABEL[who.role] : "dChat User") : "Client",
+            can_invite: Boolean(Number(r.can_invite)),
+            // An auto-added Admin is in every team by rule, so the screen
+            // says "Always in" and Remove is refused for them.
+            always_in: Boolean(Number(r.auto_added)),
+            other_teams: others.get(key) || [],
+            status: employee ? (who ? "active" : "not in dChat") : r.client_status,
+        };
+    });
+
+    res.json({
+        team: { team_id: team.team_id, name: team.name, client_id: team.client_id, client_name: team.client_name, status: team.status },
+        members,
+    });
+}));
+
+router.post("/teams/:id/members", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+    if (team.status !== "active") {
+        return bad(res, "This team is archived. Reopen it before adding anybody.");
+    }
+
+    const kind = String(req.body?.member_type || "");
+    if (!["employee", "client_user"].includes(kind)) {
+        return bad(res, "Say whether this is an employee or a client user.");
+    }
+
+    let empId = null;
+    let clientUserId = null;
+    let who = "";
+
+    if (kind === "employee") {
+        empId = text(req.body?.emp_id, 20);
+        if (!empId) return bad(res, "Pick an employee.");
+        const person = await dadmin.employeeForSetup(empId);
+        // dChat switched off is the whole point of the app column: an
+        // employee without it cannot sign in, so mapping them to a team
+        // would be a row that does nothing and a name on a screen that
+        // never appears in the chat.
+        if (!person) return bad(res, "That employee is not active with dChat switched on.");
+        who = person.name;
+    } else {
+        clientUserId = idOf(req.body?.client_user_id);
+        if (!clientUserId) return bad(res, "Pick a client user.");
+        const rows = await q(
+            `SELECT client_user_id, client_id, email, first_name, last_name, status
+               FROM client_user
+              WHERE client_user_id = ? AND deleted_time IS NULL
+              LIMIT 1`,
+            [clientUserId]
+        );
+        const user = rows[0];
+        if (!user) return bad(res, "That client user no longer exists.");
+        // A client user belongs to exactly one client. Putting one in
+        // another client's team would be the isolation failure this whole
+        // app exists to prevent, so it is checked here and tested for.
+        if (user.client_id !== team.client_id) {
+            return bad(res, "That person belongs to another client and cannot join this team.");
+        }
+        if (user.status === "blocked" || user.status === "deactivated") {
+            return bad(res, "That person is blocked or deactivated. Reactivate them first.");
+        }
+        who = [user.first_name, user.last_name].filter(Boolean).join(" ").trim() || user.email;
+    }
+
+    const canInvite = req.body?.can_invite ? 1 : 0;
+
+    // Re-adding somebody who was removed clears removed_time rather than
+    // making a second row, which is why the unique key leaves it out.
+    await q(
+        `INSERT INTO team_member (team_id, member_type, emp_id, client_user_id, can_invite, added_by)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE can_invite = VALUES(can_invite),
+                                 added_by = VALUES(added_by), added_time = NOW(3),
+                                 removed_time = NULL, removed_by = NULL`,
+        [team.team_id, kind, empId, clientUserId, canInvite, req.setupActor.emp_id]
+    );
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: kind === "employee" ? "Employee mapped" : "Client user added",
+        entity_type: "team_member",
+        entity_id: String(empId || clientUserId),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `${who} added to ${team.name}`,
+    });
+
+    res.status(201).json({ team_id: team.team_id, added: who });
+}));
+
+router.patch("/teams/:id/members/:memberId", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+
+    const memberId = idOf(req.params.memberId);
+    if (!memberId) return notFound(res);
+
+    const rows = await q(
+        `SELECT team_member_id, team_id, member_type, emp_id, client_user_id, can_invite
+           FROM team_member
+          WHERE team_member_id = ? AND removed_time IS NULL
+          LIMIT 1`,
+        [memberId]
+    );
+    const member = rows[0];
+    // The team is read from the URL and the member is checked to be in it.
+    // Without this, a member id from another team would be editable by
+    // anybody who could name a team of their own.
+    if (!member || member.team_id !== team.team_id) return notFound(res);
+
+    const canInvite = req.body?.can_invite ? 1 : 0;
+    if (canInvite === Number(member.can_invite)) {
+        return res.json({ team_member_id: memberId, changed: false });
+    }
+
+    await q(`UPDATE team_member SET can_invite = ? WHERE team_member_id = ?`, [canInvite, memberId]);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Invite rights changed",
+        entity_type: "team_member",
+        entity_id: String(memberId),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `${member.emp_id || `client user ${member.client_user_id}`} `
+            + `${canInvite ? "can now invite" : "can no longer invite"} in ${team.name}`,
+    });
+
+    res.json({ team_member_id: memberId, changed: true, can_invite: Boolean(canInvite) });
+}));
+
+router.delete("/teams/:id/members/:memberId", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+
+    const memberId = idOf(req.params.memberId);
+    if (!memberId) return notFound(res);
+
+    const rows = await q(
+        `SELECT tm.team_member_id, tm.team_id, tm.member_type, tm.emp_id, tm.client_user_id,
+                tm.auto_added, cu.email, cu.first_name, cu.last_name
+           FROM team_member tm
+           LEFT JOIN client_user cu ON cu.client_user_id = tm.client_user_id
+          WHERE tm.team_member_id = ? AND tm.removed_time IS NULL
+          LIMIT 1`,
+        [memberId]
+    );
+    const member = rows[0];
+    if (!member || member.team_id !== team.team_id) return notFound(res);
+
+    if (Number(member.auto_added)) {
+        return res.status(409).json({
+            message: "Admins are in every team and cannot be removed from one. "
+                + "Change their role in dAdmin instead.",
+        });
+    }
+
+    await q(
+        `UPDATE team_member SET removed_time = NOW(3), removed_by = ? WHERE team_member_id = ?`,
+        [req.setupActor.emp_id, memberId]
+    );
+
+    const who = member.member_type === "employee"
+        ? member.emp_id
+        : ([member.first_name, member.last_name].filter(Boolean).join(" ").trim() || member.email);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Member removed",
+        entity_type: "team_member",
+        entity_id: String(memberId),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `${who} removed from ${team.name}, out of its chats within a minute`,
+    });
+
+    res.json({ team_member_id: memberId, removed: true });
+}));
+
+// Who could still be added to this team: the client's own people who are not
+// in it, and the employees with dChat switched on who are not in it.
+router.get("/teams/:id/candidates", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+
+    const inTeam = await q(
+        `SELECT member_type, emp_id, client_user_id FROM team_member
+          WHERE team_id = ? AND removed_time IS NULL`,
+        [team.team_id]
+    );
+    const haveEmp = new Set(inTeam.filter((r) => r.member_type === "employee").map((r) => r.emp_id));
+    const haveUser = new Set(inTeam.filter((r) => r.member_type === "client_user").map((r) => Number(r.client_user_id)));
+
+    const users = await q(
+        `SELECT client_user_id, email, first_name, last_name, status
+           FROM client_user
+          WHERE client_id = ? AND deleted_time IS NULL AND status IN ('invited', 'active')
+          ORDER BY first_name, email`,
+        [team.client_id]
+    );
+
+    let employees = [];
+    try {
+        employees = await dadmin.listLiveEmployees();
+    } catch (e) {
+        console.error("setup: candidate list could not reach the directory:", e.message);
+    }
+
+    res.json({
+        client_users: users.map((u) => ({
+            client_user_id: u.client_user_id,
+            name: [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || u.email,
+            email: u.email,
+            status: u.status,
+            already_added: haveUser.has(Number(u.client_user_id)),
+        })),
+        employees: employees.map((e) => ({
+            emp_id: e.emp_id,
+            name: e.name,
+            email: e.email,
+            dchat_role: ROLE_LABEL[e.role] || "dChat User",
+            already_added: haveEmp.has(e.emp_id),
+        })),
+    });
+}));
+
+// ── Invites and access ───────────────────────────────────────────────────
+//  An invite is the only way a client-side person gets into dChat. There is
+//  no self sign-up and no approval queue: a lead or an admin invites an
+//  address, the person follows the link and sets a password.
+//
+//  THREE RULES, ALL ENFORCED HERE AND NONE OF THEM IN THE BROWSER.
+//    1. The address must be at one of the client's own domains. Anything
+//       else and "a private workspace for this client" is not true.
+//    2. A blocked address cannot be invited, and blocking one ends every
+//       session it has within the minute.
+//    3. The token is never stored. Only its hash is, exactly as a password
+//       would be, so a leak of this table does not let anybody in.
+//
+//  THE LINK IS NEVER LOGGED AND NEVER PUT IN THE SETUP TRAIL. The trail says
+//  who was invited and when. The thing that would let somebody become them
+//  lives in one email and nowhere else.
+
+const INVITE_PAGE_KEY = "invites";
+
+const emailOf = (v) => {
+    if (typeof v !== "string") return null;
+    const e = v.trim().toLowerCase();
+    if (e.length < 6 || e.length > 180) return null;
+    if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(e)) return null;
+    return e;
+};
+
+const domainOf = (email) => String(email).split("@")[1] || "";
+
+async function inviteHours() {
+    const raw = await getSetting("invite_expiry_hours");
+    const n = Number(raw);
+    return Number.isFinite(n) && n >= 1 && n <= 720 ? Math.floor(n) : 72;
+}
+
+// The one place an invite is created, used by both the Invites screen and
+// the Add user button on Configure Clients. Two screens, one set of rules.
+async function createInvite(req, { team, email, resendOf = null }) {
+    const allowed = await q(
+        `SELECT domain FROM client_domain WHERE client_id = ? AND removed_time IS NULL`,
+        [team.client_id]
+    );
+    if (!allowed.length) {
+        return { error: "This client has no allowed email domain yet. Add one on Configure Clients first." };
+    }
+    if (!allowed.some((d) => d.domain === domainOf(email))) {
+        return {
+            error: `Only addresses at ${allowed.map((d) => d.domain).join(" or ")} can be invited to this client.`,
+        };
+    }
+
+    const blocked = await q(
+        `SELECT block_id FROM blocked_email
+          WHERE client_id = ? AND email = ? AND unblocked_time IS NULL
+          LIMIT 1`,
+        [team.client_id, email]
+    );
+    if (blocked.length) {
+        return { error: "That address is blocked. Unblock it first if you want to invite them." };
+    }
+
+    const existing = await q(
+        `SELECT client_user_id, status FROM client_user
+          WHERE email = ? AND deleted_time IS NULL
+          LIMIT 1`,
+        [email]
+    );
+    if (existing[0] && existing[0].status === "active") {
+        // Already has an account. Adding them to the team is the right
+        // action, and saying so is more use than "already exists".
+        return { error: "That person already has a dChat account. Add them to the team from Teams and Mapping." };
+    }
+
+    const hours = await inviteHours();
+    const token = crypto.randomBytes(32).toString("base64url");
+    const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
+
+    // Any invite still outstanding for this address in this team is retired,
+    // so a resend cannot leave two live links to the same account.
+    await q(
+        `UPDATE client_invite SET status = 'revoked', updated_by = ?
+          WHERE team_id = ? AND email = ? AND status = 'sent'`,
+        [req.setupActor.emp_id, team.team_id, email]
+    );
+
+    const result = await q(
+        `INSERT INTO client_invite (team_id, email, invited_by, token_hash, expires_at, status, replaced_invite_id)
+         VALUES (?, ?, ?, ?, NOW() + INTERVAL ? HOUR, 'sent', ?)`,
+        [team.team_id, email, req.setupActor.emp_id, tokenHash, hours, resendOf]
+    );
+
+    // The row for the person, so the invite has somewhere to land and the
+    // client's user list shows them as invited straight away.
+    let clientUserId = existing[0] ? existing[0].client_user_id : null;
+    if (!clientUserId) {
+        const made = await q(
+            `INSERT INTO client_user (client_id, email, status, created_by)
+             VALUES (?, ?, 'invited', ?)`,
+            [team.client_id, email, req.setupActor.emp_id]
+        );
+        clientUserId = made.insertId;
+    }
+
+    // In the team from the start, so the invite is an invite to somewhere
+    // rather than an account with nothing in it.
+    await q(
+        `INSERT INTO team_member (team_id, member_type, client_user_id, added_by)
+         VALUES (?, 'client_user', ?, ?)
+         ON DUPLICATE KEY UPDATE removed_time = NULL, removed_by = NULL, added_time = NOW(3)`,
+        [team.team_id, clientUserId, req.setupActor.emp_id]
+    );
+
+    // The email. It carries the inviter's name, the client's name and the
+    // link, and nothing else: no team name, no message text, no detail of
+    // why. Reply-To is the inviter, so a confused invitee reaches a person.
+    try {
+        await mailer.sendTemplate({
+            to: email,
+            template: "client_invite",
+            replyTo: req.setupActor.email || null,
+            vars: {
+                inviterName: req.setupActor.name,
+                clientName: team.client_name,
+                hours,
+                link: `${String(process.env.DCHAT_APP_URL || "https://dchat.dolluzcorp.com").replace(/\/+$/, "")}/invite/${token}`,
+            },
+        });
+    } catch (e) {
+        // The invite row is real whether or not the mail went. Saying it
+        // failed is better than rolling back a valid invite, because Resend
+        // is right there and the person may already be expecting it.
+        console.error("setup: invite email could not be sent:", e.message);
+        return { invite_id: result.insertId, client_user_id: clientUserId, hours, mailed: false };
+    }
+
+    return { invite_id: result.insertId, client_user_id: clientUserId, hours, mailed: true };
+}
+
+// Everything the Invites and Access screen draws: the four tiles, the list,
+// and the blocked addresses, which share the table with the invites because
+// on that screen they are one list of "who can get in".
+router.get("/invites", handle(async (req, res) => {
+    const scope = req.setupScope;
+    const where = ["t.deleted_time IS NULL", "c.deleted_time IS NULL"];
+    const params = [];
+
+    if (req.query.client_id) {
+        const client = await clientInScope(req, req.query.client_id);
+        if (!client) return notFound(res);
+        where.push("c.client_id = ?");
+        params.push(client.client_id);
+    } else if (!scope.all) {
+        where.push("(c.client_id IN (?) OR t.team_id IN (?))");
+        params.push(scope.clients.size ? [...scope.clients] : [-1]);
+        params.push(scope.teams.size ? [...scope.teams] : [-1]);
+    }
+
+    const status = String(req.query.status || "");
+    if (["sent", "joined", "expired", "revoked", "blocked"].includes(status)) {
+        where.push("ci.status = ?");
+        params.push(status);
+    }
+
+    const search = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
+    if (search) {
+        where.push("ci.email LIKE ?");
+        params.push(`%${search}%`);
+    }
+
+    // An invite past its date is expired whether or not anything has got
+    // round to saying so, and a screen that calls it "Sent" is wrong. The
+    // status is corrected on the way out rather than by a nightly job that
+    // may not have run.
+    const rows = await q(
+        `SELECT ci.invite_id, ci.email, ci.invited_by, ci.status, ci.expires_at,
+                ci.created_time, ci.joined_time,
+                CASE WHEN ci.status = 'sent' AND ci.expires_at < NOW() THEN 1 ELSE 0 END AS past_due,
+                t.team_id, t.name AS team_name, c.client_id, c.name AS client_name
+           FROM client_invite ci
+           JOIN team t   ON t.team_id = ci.team_id
+           JOIN client c ON c.client_id = t.client_id
+          WHERE ${where.join(" AND ")}
+          ORDER BY ci.created_time DESC
+          LIMIT 400`,
+        params
+    );
+
+    // The blocked list, scoped the same way.
+    const blockWhere = ["b.unblocked_time IS NULL", "c.deleted_time IS NULL"];
+    const blockParams = [];
+    if (req.query.client_id) {
+        blockWhere.push("b.client_id = ?");
+        blockParams.push(idOf(req.query.client_id));
+    } else if (!scope.all) {
+        blockWhere.push("b.client_id IN (?)");
+        blockParams.push(scope.clients.size ? [...scope.clients] : [-1]);
+    }
+    const blocks = await q(
+        `SELECT b.block_id, b.email, b.reason, b.blocked_by, b.blocked_time,
+                c.client_id, c.name AS client_name
+           FROM blocked_email b
+           JOIN client c ON c.client_id = b.client_id
+          WHERE ${blockWhere.join(" AND ")}
+          ORDER BY b.blocked_time DESC
+          LIMIT 200`,
+        blockParams
+    );
+
+    // When this admin last looked, for the "new since your last visit" tile
+    // and the badge in the menu. Reading does NOT move it: the stamp moves
+    // only when the screen says it has been seen, or opening the page would
+    // clear the badge before anybody had read a line of it.
+    const seen = await q(
+        `SELECT seen_time FROM admin_page_visit WHERE emp_id = ? AND page_key = ? LIMIT 1`,
+        [req.setupActor.emp_id, INVITE_PAGE_KEY]
+    );
+    const lastSeen = seen[0] ? seen[0].seen_time : null;
+
+    const names = new Map();
+    try {
+        for (const e of await dadmin.listLiveEmployees()) names.set(e.emp_id, e.name);
+    } catch (e) {
+        console.error("setup: invite list could not resolve inviter names:", e.message);
+    }
+
+    const invites = rows.map((r) => ({
+        invite_id: r.invite_id,
+        email: r.email,
+        invited_by: r.invited_by,
+        // An invite sent by a client lead has no employee id behind it, so
+        // the address stands in rather than a blank column.
+        invited_by_name: names.get(r.invited_by) || r.invited_by,
+        status: Number(r.past_due) ? "expired" : r.status,
+        expires_at: r.expires_at,
+        created_time: r.created_time,
+        joined_time: r.joined_time,
+        team_id: r.team_id,
+        workspace: `${r.client_name} - ${r.team_name}`,
+        client_id: r.client_id,
+        client_name: r.client_name,
+        is_new: Boolean(lastSeen && new Date(r.created_time) > new Date(lastSeen)),
+    }));
+
+    const monthStart = new Date();
+    monthStart.setDate(1);
+    monthStart.setHours(0, 0, 0, 0);
+
+    res.json({
+        invites,
+        // The same name resolution the invites get. Without it the blocked
+        // rows in the same table said "DZIND148" beside names.
+        blocks: blocks.map((b) => ({ ...b, blocked_by_name: names.get(b.blocked_by) || b.blocked_by })),
+        lastSeen,
+        counts: {
+            new_since_last_visit: invites.filter((i) => i.is_new).length,
+            pending: invites.filter((i) => i.status === "sent").length,
+            joined_this_month: invites.filter(
+                (i) => i.joined_time && new Date(i.joined_time) >= monthStart
+            ).length,
+            blocked: blocks.length,
+        },
+    });
+}));
+
+// Just the number, for the menu badge. Its own route so the menu does not
+// have to load the whole screen to draw "(3 new)".
+router.get("/invites/badge", handle(async (req, res) => {
+    const scope = req.setupScope;
+    const where = ["ci.status = 'sent'", "t.deleted_time IS NULL", "c.deleted_time IS NULL"];
+    const params = [];
+    if (!scope.all) {
+        where.push("(c.client_id IN (?) OR t.team_id IN (?))");
+        params.push(scope.clients.size ? [...scope.clients] : [-1]);
+        params.push(scope.teams.size ? [...scope.teams] : [-1]);
+    }
+
+    const seen = await q(
+        `SELECT seen_time FROM admin_page_visit WHERE emp_id = ? AND page_key = ? LIMIT 1`,
+        [req.setupActor.emp_id, INVITE_PAGE_KEY]
+    );
+    if (seen[0]) {
+        where.push("ci.created_time > ?");
+        params.push(seen[0].seen_time);
+    }
+
+    const [row] = await q(
+        `SELECT COUNT(*) AS n
+           FROM client_invite ci
+           JOIN team t   ON t.team_id = ci.team_id
+           JOIN client c ON c.client_id = t.client_id
+          WHERE ${where.join(" AND ")}`,
+        params
+    );
+    // "count" is the name dAdmin's shared badge helper reads, and every
+    // other app in the suite answers with it. new_invites is the same
+    // number under a name that says what it is, for anything reading this
+    // route directly.
+    res.json({ count: Number(row.n), new_invites: Number(row.n) });
+}));
+
+// The screen says it has been read. Separate from the read so the badge
+// clears when somebody has actually looked, not when a tab was opened.
+router.post("/invites/seen", handle(async (req, res) => {
+    await q(
+        `INSERT INTO admin_page_visit (emp_id, page_key, seen_time)
+         VALUES (?, ?, NOW(3))
+         ON DUPLICATE KEY UPDATE seen_time = NOW(3)`,
+        [req.setupActor.emp_id, INVITE_PAGE_KEY]
+    );
+    res.json({ seen: true });
+}));
+
+router.post("/invites", handle(async (req, res) => {
+    const team = await teamInScope(req, req.body?.team_id);
+    if (!team) return notFound(res);
+    if (team.status !== "active") {
+        return bad(res, "This team is archived. Reopen it before inviting anybody.");
+    }
+
+    const email = emailOf(req.body?.email);
+    if (!email) return bad(res, "Enter a valid email address.");
+
+    const made = await createInvite(req, { team, email });
+    if (made.error) return bad(res, made.error);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "User invited",
+        entity_type: "client_invite",
+        entity_id: String(made.invite_id),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `${email} invited to ${team.name}, link valid ${made.hours} hours`,
+    });
+
+    res.status(201).json({ invite_id: made.invite_id, email, mailed: made.mailed });
+}));
+
+// Who this client's people are, according to dEpr, so "+ Add user" offers
+// the names already on file instead of asking somebody to retype an address
+// they will get slightly wrong.
+//
+// READ ONLY, THROUGH server/auth/depr.js, AND NOTHING NEW GRANTED. Handover
+// 006 already allows SELECT on the stakeholders and client_contacts
+// tables in dEpr.
+//
+// A client with no dEpr link gets an empty list and a reason, not an error:
+// typing an address by hand is a first-class way to invite somebody.
+router.get("/clients/:id/people", handle(async (req, res) => {
+    const client = await clientInScope(req, req.params.id);
+    if (!client) return notFound(res);
+
+    const [already, domains] = await Promise.all([
+        q(`SELECT email, status FROM client_user WHERE client_id = ? AND deleted_time IS NULL`,
+          [client.client_id]),
+        q(`SELECT domain FROM client_domain WHERE client_id = ? AND removed_time IS NULL`,
+          [client.client_id]),
+    ]);
+    const have = new Map(already.map((u) => [String(u.email).toLowerCase(), u.status]));
+    const allowed = new Set(domains.map((d) => d.domain));
+
+    if (!client.depr_client_id) {
+        return res.json({
+            linked: false,
+            why: "This client is not linked to dEpr, so there are no names to offer. Type the address instead.",
+            stakeholders: [], contacts: [], domains: [...allowed],
+        });
+    }
+
+    let stakeholders = [];
+    let contacts = [];
+    try {
+        [stakeholders, contacts] = await Promise.all([
+            depr.listStakeholders(client.depr_client_id),
+            depr.listContacts(client.depr_client_id),
+        ]);
+    } catch (e) {
+        console.error("setup: could not read the client's people from dEpr:", e.message);
+        return res.status(503).json({
+            message: "dChat cannot reach dEpr right now. You can still invite somebody by typing their address.",
+        });
+    }
+
+    // dEpr contact ids and stakeholder ids are different lengths and a
+    // contact may have no id at all, so the address is the key here. It is
+    // also what an invite is actually addressed to.
+    const shape = (p, group) => {
+        const email = String(p.email || "").trim().toLowerCase();
+        return {
+            email,
+            name: [p.first_name, p.last_name].filter(Boolean).join(" ").trim() || email,
+            designation: p.designation || p.type || p.department || null,
+            group,
+            already_added: email ? have.has(email) : false,
+            current_status: email ? (have.get(email) || null) : null,
+            // Flagged rather than hidden. A contact at the wrong domain is
+            // a dEpr record worth seeing, and the reason it cannot be
+            // invited belongs beside it.
+            outside_domain: Boolean(email) && !allowed.has(email.split("@")[1]),
+            no_email: !email,
+        };
+    };
+
+    res.json({
+        linked: true,
+        domains: [...allowed],
+        stakeholders: stakeholders.map((p) => shape(p, "Stakeholders")),
+        contacts: contacts.map((p) => shape(p, "Contacts")),
+    });
+}));
+
+// Invite somebody straight from a client, which is what "+ Add user" on
+// Configure Clients does. Same rules, same function; the only difference is
+// which dAdmin page guards the URL.
+router.post("/clients/:id/users", handle(async (req, res) => {
+    const client = await clientInScope(req, req.params.id);
+    if (!client) return notFound(res);
+
+    const team = await teamInScope(req, req.body?.team_id);
+    if (!team || team.client_id !== client.client_id) {
+        return bad(res, "Pick a team for this person. An invite is an invite to a team.");
+    }
+
+    const email = emailOf(req.body?.email);
+    if (!email) return bad(res, "Enter a valid email address.");
+
+    const made = await createInvite(req, { team, email });
+    if (made.error) return bad(res, made.error);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "User invited",
+        entity_type: "client_invite",
+        entity_id: String(made.invite_id),
+        client_id: client.client_id,
+        team_id: team.team_id,
+        summary: `${email} invited to ${team.name}, link valid ${made.hours} hours`,
+    });
+
+    res.status(201).json({ invite_id: made.invite_id, email, mailed: made.mailed });
+}));
+
+// One place to read an invite with its team and its scope check, so the
+// three actions below cannot each get it slightly differently wrong.
+async function inviteInScope(req, invite_id) {
+    const id = idOf(invite_id);
+    if (!id) return null;
+    const rows = await q(
+        `SELECT ci.invite_id, ci.email, ci.status, ci.team_id,
+                t.client_id, t.name AS team_name, t.status AS team_status,
+                c.name AS client_name
+           FROM client_invite ci
+           JOIN team t   ON t.team_id = ci.team_id
+           JOIN client c ON c.client_id = t.client_id
+          WHERE ci.invite_id = ? AND t.deleted_time IS NULL AND c.deleted_time IS NULL
+          LIMIT 1`,
+        [id]
+    );
+    if (!rows[0]) return null;
+    if (!gate.canUseTeam(req.setupScope, rows[0].team_id, rows[0].client_id)) return null;
+    return rows[0];
+}
+
+router.post("/invites/:id/resend", handle(async (req, res) => {
+    const invite = await inviteInScope(req, req.params.id);
+    if (!invite) return notFound(res);
+    if (invite.status === "joined") return bad(res, "That person has already joined.");
+    if (invite.status === "blocked") return bad(res, "That address is blocked. Unblock it first.");
+
+    const team = {
+        team_id: invite.team_id,
+        client_id: invite.client_id,
+        name: invite.team_name,
+        client_name: invite.client_name,
+    };
+    const made = await createInvite(req, { team, email: invite.email, resendOf: invite.invite_id });
+    if (made.error) return bad(res, made.error);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Invite resent",
+        entity_type: "client_invite",
+        entity_id: String(made.invite_id),
+        client_id: invite.client_id,
+        team_id: invite.team_id,
+        summary: `${invite.email} invited again to ${invite.team_name}, link valid ${made.hours} hours`,
+    });
+
+    res.json({ invite_id: made.invite_id, email: invite.email, mailed: made.mailed });
+}));
+
+router.post("/invites/:id/revoke", handle(async (req, res) => {
+    const invite = await inviteInScope(req, req.params.id);
+    if (!invite) return notFound(res);
+    if (invite.status !== "sent") {
+        return bad(res, "Only an invite that is still waiting can be revoked.");
+    }
+
+    await q(
+        `UPDATE client_invite SET status = 'revoked', updated_by = ? WHERE invite_id = ?`,
+        [req.setupActor.emp_id, invite.invite_id]
+    );
+
+    // The placeholder account the invite created goes too, unless they have
+    // somehow set a password already. Leaving it would show a person in the
+    // client's user list who was never really invited.
+    await q(
+        `UPDATE client_user
+            SET deleted_time = NOW(3), updated_by = ?
+          WHERE email = ? AND status = 'invited' AND password_hash IS NULL
+            AND deleted_time IS NULL`,
+        [req.setupActor.emp_id, invite.email]
+    );
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Invite revoked",
+        entity_type: "client_invite",
+        entity_id: String(invite.invite_id),
+        client_id: invite.client_id,
+        team_id: invite.team_id,
+        summary: `${invite.email} revoked before joining ${invite.team_name}`,
+    });
+
+    res.json({ invite_id: invite.invite_id, revoked: true });
+}));
+
+// Block is the strong one: the address cannot be invited again, cannot sign
+// in, and every session it has ends inside the minute.
+router.post("/invites/:id/block", handle(async (req, res) => {
+    const invite = await inviteInScope(req, req.params.id);
+    if (!invite) return notFound(res);
+
+    const reason = req.body?.reason ? text(req.body.reason, 255) : null;
+    await blockAddress(req, {
+        client_id: invite.client_id,
+        client_name: invite.client_name,
+        email: invite.email,
+        reason,
+    });
+
+    await q(
+        `UPDATE client_invite SET status = 'blocked', updated_by = ?
+          WHERE email = ? AND status IN ('sent', 'expired')`,
+        [req.setupActor.emp_id, invite.email]
+    );
+
+    res.json({ email: invite.email, blocked: true });
+}));
+
+// Block an address with no invite behind it, for somebody an admin knows
+// should never get in. Same effects, reachable from the same screen.
+router.post("/blocks", handle(async (req, res) => {
+    const client = await clientInScope(req, req.body?.client_id);
+    if (!client) return notFound(res);
+
+    const email = emailOf(req.body?.email);
+    if (!email) return bad(res, "Enter a valid email address.");
+
+    const reason = req.body?.reason ? text(req.body.reason, 255) : null;
+    await blockAddress(req, {
+        client_id: client.client_id,
+        client_name: client.name,
+        email,
+        reason,
+    });
+    await q(
+        `UPDATE client_invite ci
+           JOIN team t ON t.team_id = ci.team_id
+            SET ci.status = 'blocked', ci.updated_by = ?
+          WHERE ci.email = ? AND t.client_id = ? AND ci.status IN ('sent', 'expired')`,
+        [req.setupActor.emp_id, email, client.client_id]
+    );
+
+    res.status(201).json({ email, blocked: true });
+}));
+
+// The three things blocking does, in one place so no caller can do two of
+// them and forget the third.
+async function blockAddress(req, { client_id, client_name, email, reason }) {
+    const already = await q(
+        `SELECT block_id FROM blocked_email
+          WHERE client_id = ? AND email = ? AND unblocked_time IS NULL
+          LIMIT 1`,
+        [client_id, email]
+    );
+    if (!already.length) {
+        await q(
+            `INSERT INTO blocked_email (client_id, email, reason, blocked_by)
+             VALUES (?, ?, ?, ?)`,
+            [client_id, email, reason, req.setupActor.emp_id]
+        );
+    }
+
+    // The session half. Without this, blocking would stop the next sign-in
+    // and leave the tab they are sitting in working until it felt like
+    // stopping, which is not what anybody reading the word "block" expects.
+    await q(
+        `UPDATE client_user
+            SET status = 'blocked', sessions_revoked_at = NOW(3), updated_by = ?
+          WHERE email = ? AND client_id = ? AND deleted_time IS NULL`,
+        [req.setupActor.emp_id, email, client_id]
+    );
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Email blocked",
+        entity_type: "blocked_email",
+        entity_id: email,
+        client_id,
+        summary: `${email} blocked for ${client_name}, sessions closed`
+            + (reason ? `, reason: ${reason}` : ""),
+    });
+}
+
+router.post("/blocks/:id/unblock", handle(async (req, res) => {
+    const blockId = idOf(req.params.id);
+    if (!blockId) return notFound(res);
+
+    const rows = await q(
+        `SELECT b.block_id, b.client_id, b.email, c.name AS client_name
+           FROM blocked_email b
+           JOIN client c ON c.client_id = b.client_id
+          WHERE b.block_id = ? AND b.unblocked_time IS NULL
+          LIMIT 1`,
+        [blockId]
+    );
+    const block = rows[0];
+    if (!block) return notFound(res);
+    if (!gate.canUseClient(req.setupScope, block.client_id)) return outOfScope(res);
+
+    await q(
+        `UPDATE blocked_email SET unblocked_time = NOW(3), unblocked_by = ?
+          WHERE block_id = ?`,
+        [req.setupActor.emp_id, blockId]
+    );
+
+    // Unblocking lets them be invited again. It does NOT quietly switch a
+    // blocked account back on: somebody has to invite or reactivate them,
+    // which is a decision with a name against it.
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Email unblocked",
+        entity_type: "blocked_email",
+        entity_id: block.email,
+        client_id: block.client_id,
+        summary: `${block.email} unblocked for ${block.client_name}, can be invited again`,
+    });
+
+    res.json({ block_id: blockId, unblocked: true });
+}));
+
 // ── Settings ─────────────────────────────────────────────────────────────
 // The writable keys are exactly the ones the code has a safe default for.
 // A key nobody has declared is refused rather than stored, because a stored
@@ -773,7 +2013,6 @@ router.get("/history", handle(async (req, res) => {
     const names = new Map();
     for (const r of rows) names.set(r.actor_emp_id, r.actor_emp_id);
     if (names.size) {
-        const dadmin = require("../../server/auth/dadmin");
         const live = await dadmin.listLiveEmployees();
         for (const e of live) if (names.has(e.emp_id)) names.set(e.emp_id, e.name);
     }

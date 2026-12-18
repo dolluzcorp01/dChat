@@ -94,6 +94,43 @@ const TEMPLATES = Object.freeze({
             ),
         }),
     },
+
+    client_invite: {
+        // The inviter's name is here because the person receiving this needs
+        // to know who asked for them, and because an invite from a stranger
+        // is the one most likely to be ignored or reported. The team name is
+        // NOT here: a team name can carry a client's project or a condition,
+        // and no email of ours carries either.
+        safeKeys: ["hours"],
+        build: ({ inviterName, clientName, hours, link }) => ({
+            subject: `${inviterName} invited you to dChat`,
+            text:
+                `${inviterName} has invited you to the ${clientName} workspace on dChat, `
+                + `the private chat Dolluz Corp uses with its clients.\n\n`
+                + `Open this link to join. It stops working in ${hours} hours:\n${link}\n\n`
+                + `If you were not expecting this, ignore this email and tell your Dolluz contact.`,
+            html: shell(
+                "You have been invited to dChat",
+                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   <strong>${inviterName}</strong> has invited you to the
+                   <strong>${clientName}</strong> workspace on dChat, the private chat
+                   Dolluz Corp uses with its clients.
+                 </div>
+                 <div style="text-align:center;margin:24px 0">
+                   <a href="${link}"
+                      style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
+                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                     Join dChat
+                   </a>
+                 </div>
+                 <div style="font-size:12px;color:#7A8795;line-height:1.7">
+                   The link stops working in <strong>${hours} hours</strong>. Ask whoever invited
+                   you for a new one if that happens. If you were not expecting this, ignore this
+                   email and tell your Dolluz contact.
+                 </div>`
+            ),
+        }),
+    },
 });
 
 // ── The outbox row ───────────────────────────────────────────────────────

@@ -72,6 +72,12 @@ const DEFAULTS = Object.freeze({
     // password until they set one, so a code is the only thing they can have,
     // and that flow is built in its own step.
     staff_code_only_signin: "0",
+
+    // How long an invite link works for. 72 hours is what the frozen Invites
+    // screen states in its own words, so it is the default here rather than
+    // a number chosen separately that would then contradict the screen.
+    // Read for real by the invite routes, so it is NOT in NOT_YET_IN_FORCE.
+    invite_expiry_hours: "72",
 });
 
 // Settings that are stored and shown but that NOTHING READS YET, because the
@@ -170,6 +176,7 @@ const SETTING_LABELS = Object.freeze({
     mailbox_url: ["Mailbox URL", (v) => (v ? v : "cleared")],
     group_member_limit: ["Group member limit", (v) => `${v} people`],
     session_recheck_seconds: ["Session re-check", (v) => `every ${v} seconds`],
+    invite_expiry_hours: ["Invite link lifetime", (v) => `${v} hours`],
     staff_code_only_signin: ["Code-only sign-in for staff", ON_OFF],
     private_chat_review_mode: ["Private chat review", (v) =>
         ({ ask_first: "ask first", open: "open" }[v] || v)],

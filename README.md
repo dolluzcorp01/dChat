@@ -14,13 +14,16 @@ over anything older.
 
 ## Status
 
-Phase 1, step 9 of 10. The runtime, the design tokens and app shell, the
-handover SQL, the two coupling modules, staff sign-in, the one minute
-cut-off, dChat's place inside dAdmin, the setup API and three of its five
-admin screens are in. A Dolluz employee with dChat access can sign in with their
-password and an emailed code, see the left rail the server allows them, and
-sign out. The destinations behind the rail are still placeholders:
-conversations arrive in phase 2.
+Phase 1 is built: all ten steps. The runtime, the design tokens and app
+shell, the handover SQL, the two coupling modules, staff sign-in, the one
+minute cut-off, dChat's place inside dAdmin, the setup API, all five admin
+screens, teams and membership, invites and blocks, and the isolation tests
+that guard the lot. A Dolluz employee with dChat access can sign in with
+their password and an emailed code, see the left rail the server allows
+them, and sign out. An admin can set up a client end to end in dAdmin:
+create the workspace from dEpr, give it teams, map employees to them and
+invite the client's own people. The destinations behind the rail are still
+placeholders: conversations arrive in phase 2.
 
 Taking somebody's access away now reaches them while they are sitting there.
 Revoking a session, deactivating an employee or switching dChat off for them

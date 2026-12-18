@@ -266,6 +266,27 @@ async function employeeByEmail(email) {
 
 // The people directory and the "map an employee to a team" picker in dAdmin.
 // Everyone who can use dChat, nobody who cannot.
+// The same row, asked for a different reason, and named for that reason.
+//
+// liveEmployee answers "may this person START a session", which is a
+// sign-in question and belongs to the sign-in door alone; a boundary test
+// keeps every other file away from it. The setup screens ask something
+// else: "is this a real employee I can make a team lead, or map into a
+// team". Same row, no session in sight. Sharing the name would have meant
+// widening that test until it stopped saying anything.
+async function employeeForSetup(emp_id) {
+    if (typeof emp_id !== "string" || !emp_id.trim()) return null;
+    const rows = await q(
+        `${SELECT_EMPLOYEE}
+          WHERE emp_id = ? AND deleted_time IS NULL AND active = 1
+          LIMIT 1`,
+        [emp_id.trim()]
+    );
+    const actor = toActor(rows[0]);
+    if (!actor || !actor.has_app_access) return null;
+    return actor;
+}
+
 async function listLiveEmployees() {
     const rows = await q(
         `${SELECT_EMPLOYEE}
@@ -585,6 +606,7 @@ module.exports = {
     SETUP_TIERS,
     employeeByEmail,
     verifyPassword,
+    employeeForSetup,
     listLiveEmployees,
     allowedPages,
     appTilesFor,

@@ -70,7 +70,26 @@ const ROUTES = [
     ["POST", "/clients/1/domains"],
     ["DELETE", "/clients/1/domains/1"],
     ["GET", "/clients/1/users"],
+    ["POST", "/clients/1/users"],
     ["PATCH", "/users/1"],
+    ["GET", "/teams"],
+    ["POST", "/teams"],
+    ["PATCH", "/teams/1"],
+    ["DELETE", "/teams/1"],
+    ["GET", "/teams/1/members"],
+    ["POST", "/teams/1/members"],
+    ["PATCH", "/teams/1/members/1"],
+    ["DELETE", "/teams/1/members/1"],
+    ["GET", "/teams/1/candidates"],
+    ["GET", "/invites"],
+    ["POST", "/invites"],
+    ["GET", "/invites/badge"],
+    ["POST", "/invites/seen"],
+    ["POST", "/invites/1/resend"],
+    ["POST", "/invites/1/revoke"],
+    ["POST", "/invites/1/block"],
+    ["POST", "/blocks"],
+    ["POST", "/blocks/1/unblock"],
     ["GET", "/settings"],
     ["PUT", "/settings"],
     ["GET", "/history"],
@@ -146,24 +165,104 @@ test("with the right key, a route reaches the directory and says so honestly", a
 
 // ── Every change is recorded, and recorded against a person ──────────────
 
+// A line comment can say "ON DUPLICATE KEY UPDATE" while the code below it
+// does nothing of the sort, and a scan that cannot tell the two apart
+// accuses the wrong function. Every "does this write?" question below is
+// asked of the code only.
+const stripComments = (t) => t.replace(/^\s*\/\/.*$/gm, "");
+const writesToDb = (t) => /INSERT INTO|UPDATE\s+\w|DELETE FROM/i.test(stripComments(t));
+
+// admin_page_visit holds one fact: when this admin last opened a page. It
+// is not setup state, nobody else can see it, and a trail entry every time
+// a page is marked as read would bury the entries that matter.
+const onlyTouchesVisits = (t) => {
+    // ON DUPLICATE KEY UPDATE is part of the INSERT above it, not a second
+    // statement, and reading it as one made this see a table called
+    // "seen_time".
+    const code = stripComments(t).replace(/ON DUPLICATE KEY UPDATE/gi, "");
+    const writes = code.match(/(?:INSERT INTO|UPDATE|DELETE FROM)\s+`?(\w+)`?/gi) || [];
+    return writes.length > 0 && writes.every((w) => /admin_page_visit/i.test(w));
+};
+
+// Each route's OWN body, ending at the "}));" that closes its handler.
+// Slicing merely at the next router. line would hand a route every helper
+// function written after it, which first showed up as a GET being accused
+// of writing to the database because an INSERT in a later helper fell
+// inside its slice.
+function routeBlocks() {
+    const parts = SOURCE.split(/\nrouter\.(?=get|post|patch|put|delete)/).slice(1);
+    return parts.map((part) => {
+        const end = part.indexOf("\n}));");
+        return end >= 0 ? part.slice(0, end) : part;
+    });
+}
+
+// Everything that is NOT inside a route handler: the helper functions.
+function helperSource() {
+    const parts = SOURCE.split(/\nrouter\.(?=get|post|patch|put|delete)/);
+    const outside = [parts[0]];
+    for (const part of parts.slice(1)) {
+        const end = part.indexOf("\n}));");
+        if (end >= 0) outside.push(part.slice(end));
+    }
+    return outside.join("\n");
+}
+
 test("every route that changes something records who changed it", () => {
-    // Split the file at each route declaration and check the writing ones.
-    const blocks = SOURCE.split(/\nrouter\.(?=get|post|patch|put|delete)/).slice(1);
+    const blocks = routeBlocks();
     assert.ok(blocks.length >= ROUTES.length, "expected one block per route");
 
     for (const block of blocks) {
         const head = block.slice(0, block.indexOf("\n"));
-        const writes = /INSERT INTO|UPDATE\s+\w|DELETE FROM/i.test(block);
-        if (!writes) continue;
-        assert.match(
-            block,
-            /history\.record\(/,
+        if (!writesToDb(block)) continue;
+        if (onlyTouchesVisits(block)) continue;
+        // A route may record the change itself, or hand the whole job to a
+        // helper that records it. Both are named here so neither can be a
+        // quiet way of writing without a trail.
+        const recordsHere = /history\.record\(/.test(block);
+        const viaHelper = /\b(createInvite|blockAddress)\(/.test(block);
+        assert.ok(
+            recordsHere || viaHelper,
             `a route writes to the database without recording it: ${head}`
         );
+        if (recordsHere) {
+            assert.match(
+                block,
+                /actor: req\.setupActor/,
+                `a route records a change without naming the admin behind it: ${head}`
+            );
+        }
+    }
+});
+
+test("a helper that writes either records the change or says why it does not", () => {
+    // The routes are covered above. This covers the functions they call,
+    // which is where a write can hide from a per-route scan.
+    //
+    // topUpAdmins is the one deliberate exception and it is here by name:
+    // it adds the Admin rows that make "Admins are in every team" true,
+    // writes nothing a person chose, and runs on a plain page load, so a
+    // trail entry every time somebody opens a team would bury the entries
+    // that matter.
+    const EXPECTED_SILENT = ["topUpAdmins"];
+    const helpers = helperSource();
+
+    const names = [...helpers.matchAll(/\basync function (\w+)\s*\(/g)].map((m) => m[1]);
+    assert.ok(names.includes("topUpAdmins"), "the helper scan found nothing, so it proves nothing");
+
+    for (const name of names) {
+        const start = helpers.indexOf(`async function ${name}`);
+        const next = names
+            .map((n) => helpers.indexOf(`async function ${n}`))
+            .filter((i) => i > start)
+            .sort((a, b) => a - b)[0];
+        const body = helpers.slice(start, next === undefined ? helpers.length : next);
+        if (!writesToDb(body)) continue;
+        if (EXPECTED_SILENT.includes(name)) continue;
         assert.match(
-            block,
-            /actor: req\.setupActor/,
-            `a route records a change without naming the admin behind it: ${head}`
+            body,
+            /history\.record\(|return \{ invite_id/,
+            `${name} writes to the database and records nothing`
         );
     }
 });
@@ -177,10 +276,29 @@ test("the trail is never written with an actor the request did not prove", () =>
     for (const a of actors) {
         assert.equal(a, "req.setupActor", `a change was recorded against ${a}`);
     }
+    // The acting admin can only ever be the one the gate proved.
     assert.ok(
-        !/req\.body[^\n]*emp_id/i.test(SOURCE),
-        "an employee id is being read out of a request body"
+        !/setupActor\s*=/.test(SOURCE),
+        "something assigns req.setupActor instead of using what the gate attached"
     );
+
+    // An employee id MAY come out of a body when it names a target rather
+    // than the actor: who to make team lead, who to map to a team. Those two
+    // are listed here, and each has to be checked against the directory
+    // before it is stored, so a made-up id cannot become a member row.
+    const TARGETS = ["req.body?.lead_emp_id", "req.body.lead_emp_id", "req.body?.emp_id"];
+    const fromBody = [...SOURCE.matchAll(/req\.body\??\.[A-Za-z_]*emp_id/g)].map((m) => m[0]);
+    for (const found of fromBody) {
+        assert.ok(TARGETS.includes(found), `an employee id is read from a request body as ${found}`);
+    }
+    assert.ok(
+        /dadmin\.employeeForSetup\(/.test(SOURCE),
+        "an employee id arrives from a body and is never checked against the directory"
+    );
+
+    // created_by, added_by and the rest are the actor's, never the caller's.
+    const stamped = [...SOURCE.matchAll(/(created_by|updated_by|added_by|removed_by|blocked_by|unblocked_by|invited_by)[^\n]*req\.body/g)];
+    assert.equal(stamped.length, 0, "a who-did-it column is being filled from the request body");
 });
 
 // ── SQL ──────────────────────────────────────────────────────────────────
@@ -188,11 +306,24 @@ test("the trail is never written with an actor the request did not prove", () =>
 test("no value from a request is ever pasted into SQL", () => {
     // Backticked SQL with ${...} in it, other than the two fragments this
     // file builds from its own fixed strings.
-    const allowed = new Set(["${where}", "${sets.join(\", \")}", "${where.join(\" AND \")}", "${ending ? \", sessions_revoked_at = NOW(3)\" : \"\"}"]);
+    const allowed = new Set([
+        "${where}",
+        "${sets.join(\", \")}",
+        "${where.join(\" AND \")}",
+        "${blockWhere.join(\" AND \")}",
+        "${ending ? \", sessions_revoked_at = NOW(3)\" : \"\"}",
+    ]);
     const interpolations = [...SOURCE.matchAll(/\$\{[^}]*\}/g)].map((m) => m[0]);
 
-    // Only look at the ones inside SQL strings.
-    const sqlChunks = [...SOURCE.matchAll(/`(?:[^`\\]|\\.)*?(?:SELECT|INSERT|UPDATE|DELETE)(?:[^`\\]|\\.)*?`/gis)].map((m) => m[0]);
+    // Only look at the ones inside SQL strings. The source is split on the
+    // backtick itself, so odd pieces are the insides of template literals
+    // and nothing can run from one literal into the next. An earlier version
+    // matched across two literals and reported a sentence in a trail summary
+    // as if it were SQL.
+    const sqlChunks = SOURCE.split("`")
+        .filter((_, i) => i % 2 === 1)
+        .filter((lit) => /\b(SELECT|INSERT INTO|UPDATE|DELETE FROM)\b/i.test(lit));
+    assert.ok(sqlChunks.length >= 20, "the SQL scan found almost nothing, so it proves nothing");
     for (const chunk of sqlChunks) {
         for (const found of chunk.match(/\$\{[^}]*\}/g) || []) {
             assert.ok(allowed.has(found), `SQL interpolates ${found}`);
@@ -205,7 +336,7 @@ test("the only interpolated SQL fragments are built from fixed strings", () => {
     // where / sets are assembled by pushing literals like "name = ?" and
     // pushing the value onto params. If a push ever carried a value instead
     // of a placeholder, the test above would still pass, so check the pushes.
-    const pushes = [...SOURCE.matchAll(/(?:sets|where)\.push\((.*?)\);/g)].map((m) => m[1].trim());
+    const pushes = [...SOURCE.matchAll(/(?:sets|where|blockWhere)\.push\((.*?)\);/g)].map((m) => m[1].trim());
     assert.ok(pushes.length >= 5, "expected the fragments this file builds");
     for (const p of pushes) {
         assert.ok(
@@ -236,17 +367,27 @@ test("the settings screen is shown every declared setting, not only the saved on
 // ── Scope ────────────────────────────────────────────────────────────────
 
 test("every route that names a client checks the scope, and every list filters by it", () => {
-    const blocks = SOURCE.split(/\nrouter\.(?=get|post|patch|put|delete)/).slice(1);
+    const blocks = routeBlocks();
     for (const block of blocks) {
         const head = block.slice(0, block.indexOf("\n"));
-        if (/\/ping/.test(head) || /\/settings/.test(head) || /depr-clients/.test(head)) continue;
+        // /ping says who you are, /settings is global and Admin only,
+        // /depr-clients is a dEpr read, and /invites/seen writes nothing but
+        // this admin's own "I have read this page" stamp, keyed by the
+        // employee id the gate proved. None of them names a client.
+        if (/\/ping/.test(head) || /\/settings/.test(head)
+            || /depr-clients/.test(head) || /invites\/seen/.test(head)) continue;
 
         const namesOne = /:id/.test(head);
         // Creating a client names no client, so the check that belongs there
         // is the tier one: a Sub Admin creating a client would be minting
         // their own scope.
+        // A team route checks the team, which checks the client behind it;
+        // an invite route checks the invite's team the same way. Each of
+        // these ends in canUseClient or canUseTeam on the server.
         const checked =
             /clientInScope\(|canUseClient\(|clientFilter\(/.test(block) ||
+            /teamInScope\(|canUseTeam\(|inviteInScope\(/.test(block) ||
+            /scope\.clients|scope\.teams/.test(block) ||
             /setupActor\.tier !== "admin"/.test(block);
         assert.ok(
             checked,
@@ -254,8 +395,8 @@ test("every route that names a client checks the scope, and every list filters b
         );
         if (namesOne) {
             assert.ok(
-                /clientInScope\(|canUseClient\(/.test(block),
-                `a route takes a client or user id without checking it: ${head}`
+                /clientInScope\(|canUseClient\(|teamInScope\(|inviteInScope\(/.test(block),
+                `a route takes a client, team, user or invite id without checking it: ${head}`
             );
         }
     }
