@@ -198,6 +198,38 @@ async function liveEmployee(emp_id) {
     return actor;
 }
 
+// The setup caller.
+//
+// Who dAdmin is allowed to act as when it forwards a setup call. Everything
+// liveEmployee demands - real, not deleted, active, dChat switched on - plus
+// a tier of Admin or Sub Admin, because changing who a client is and who can
+// talk to them is not a thing a Manager or a User gets to do.
+//
+// It lives HERE rather than in the setup guard for one reason: this file is
+// the only place in dChat allowed to read an employee row, and a guard that
+// did its own lookup would be a second answer to "who is this person", which
+// is exactly the thing the boundary tests exist to prevent.
+//
+// Returns null for anyone who fails any part of it. The caller cannot tell
+// which part, and does not need to: the answer to the admin is the same
+// either way.
+async function setupActor(emp_id) {
+    if (typeof emp_id !== "string" || !emp_id.trim()) return null;
+    const rows = await q(
+        `${SELECT_EMPLOYEE}
+          WHERE emp_id = ? AND deleted_time IS NULL AND active = 1
+          LIMIT 1`,
+        [emp_id.trim()]
+    );
+    const actor = toActor(rows[0]);
+    if (!actor || !actor.has_app_access) return null;
+
+    const tier = roleTier(actor.role);
+    if (tier !== "admin" && tier !== "subadmin") return null;
+
+    return { ...actor, tier };
+}
+
 // Sign-in lookup. Deliberately does NOT apply the access rule: the sign-in
 // route needs the same answer, the same wording and the same timing whether
 // the address belongs to nobody, to a leaver or to somebody without the dChat
@@ -533,6 +565,7 @@ module.exports = {
     ROLE_TIER,
     roleTier,
     liveEmployee,
+    setupActor,
     employeeByEmail,
     verifyPassword,
     listLiveEmployees,

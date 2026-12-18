@@ -30,7 +30,7 @@
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
-    "test:server": "node --test \"server/auth/__tests__/*.test.js\" \"server/realtime/__tests__/*.test.js\"",
+    "test:server": "node --test \"server/auth/__tests__/*.test.js\" \"server/realtime/__tests__/*.test.js\" \"server/setup/__tests__/*.test.js\"",
     "test:grants": "node --test server/auth/__tests__/grants.dbtest.js",
     "eject": "react-scripts eject"
   },

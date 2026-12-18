@@ -69,11 +69,16 @@ process.on("unhandledRejection", (reason) => {
 // step 5; CLIENT_JWT_SECRET with client sign-in; the shared setup key with
 // the dAdmin proxy in step 8.
 //
+// DCHAT_SETUP_KEY is required rather than optional even though the setup
+// gate already refuses everything without it. "Refuses everything" and
+// "not configured" look identical from dAdmin, and the difference is an
+// afternoon: one is a wrong key, the other is no key at all.
+//
 // JWT_SECRET is the shared suite key, on purpose and as the one exception to
 // "generate new secrets for dChat". Without it the portal cookie dChat
 // writes could not be read by any sibling app, and single sign-on would
 // quietly stop working rather than fail loudly.
-const REQUIRED_ENV = ["DB_HOST", "DB_USER", "DB_NAME", "JWT_SECRET"];
+const REQUIRED_ENV = ["DB_HOST", "DB_USER", "DB_NAME", "JWT_SECRET", "DCHAT_SETUP_KEY"];
 
 // Production also needs the CA file the database certificate is checked
 // against. config/db.js throws without it rather than accepting any
@@ -311,6 +316,12 @@ app.get("/api/health", async (req, res) => {
 // Step 8 mounts the setup API, called only by dAdmin's backend with the
 // shared key. Everything else arrives with its own step.
 app.use("/api/v1/login", require("./src/backend_routes/Login_server"));
+
+// Server to server only. No cookie is read here and no browser session is
+// involved: the caller proves itself with the shared key and names the admin
+// it is acting for, and dChat checks that admin against the directory itself.
+// See server/setup/gate.js.
+app.use("/api/v1/setup", require("./src/backend_routes/Setup_server"));
 
 // ── Housekeeping ─────────────────────────────────────────────────────────
 // The lockout table should be the size of "who is having trouble right now",

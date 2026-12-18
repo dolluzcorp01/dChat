@@ -14,9 +14,9 @@ over anything older.
 
 ## Status
 
-Phase 1, step 6 of 10. The runtime, the design tokens and app shell, the
-handover SQL, the two coupling modules, staff sign-in and the one minute
-cut-off are in. A Dolluz employee with dChat access can sign in with their
+Phase 1, step 8 of 10. The runtime, the design tokens and app shell, the
+handover SQL, the two coupling modules, staff sign-in, the one minute
+cut-off, dChat's place inside dAdmin and the setup API are in. A Dolluz employee with dChat access can sign in with their
 password and an emailed code, see the left rail the server allows them, and
 sign out. The destinations behind the rail are still placeholders:
 conversations arrive in phase 2.
@@ -27,6 +27,18 @@ ends their open connection and returns their browser to the sign-in screen,
 with the reason, inside the minute. Removing somebody from a team does not
 sign them out, but it does stop that team's events reaching them, just as
 quickly.
+
+dChat's setup lives on five pages inside dAdmin, under Management Apps. Those
+screens call dAdmin's own backend, which forwards to dChat server to server
+with a shared key and the acting admin's employee id. dChat checks that admin
+against the directory itself, limits a Sub Admin to the clients listed for
+them, and records every change in a trail that cannot be edited or deleted.
+dAdmin never reads or writes the dchat database.
+
+Step 8 covers clients, their email domains, their users, the settings and the
+trail. Teams and invites are not here: an invite cannot exist without a team
+to point at, so both land with the teams work in step 10 along with the
+isolation tests that prove a Sub Admin cannot see past their own scope.
 
 ## What is in here
 
@@ -40,6 +52,7 @@ One folder holds both halves, as every other dApp does.
 | `src/backend_routes/` | API route modules, and shared helpers under `utils/`. |
 | `server/auth/` | All coupling to dAdmin and dEpr, and the gate: the one place that decides whether somebody is still allowed. |
 | `server/realtime/` | The Socket.IO gateway and the sixty second sweep. Same Express server, same process. |
+| `server/setup/` | The setup gate: who may change dChat's setup, and over which clients. Called only by dAdmin's backend. |
 | `sql/handover/` | Database changes for someone to run by hand. |
 | `docs/` | The build plan. Not committed while this repo is public. |
 
@@ -74,6 +87,13 @@ node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
 That is `CLIENT_JWT_SECRET` and `DCHAT_SETUP_KEY`. Run it twice and use a
 different value for each: they protect different things, and one leaking must
 not hand over the other.
+
+**`DCHAT_SETUP_KEY` goes in dAdmin's `.env` too, with the same value**, next to
+`DCHAT_API_URL` (locally `http://localhost:4015`, in production
+`https://dchat.dolluzcorp.com`). dAdmin's setup screens are refused by dChat
+without it. dChat itself will not start without the key, on purpose: a missing
+key and a wrong key look identical from dAdmin, and the difference is an
+afternoon.
 
 **DB_USER must not be root.** The server refuses to start as root, and says so.
 Root bypasses every grant in `sql/handover`, so the limits dChat relies on
