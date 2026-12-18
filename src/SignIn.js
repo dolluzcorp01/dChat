@@ -93,27 +93,68 @@ export default function SignIn() {
         return () => clearTimeout(t);
     }, [resendIn]);
 
-    const emailLooksLikeOne = /.+@.+\..+/.test(email.trim());
-    const canSubmitPassword = emailLooksLikeOne && password.length > 0 && !busy;
-    const canSubmitCode = /^\d{6}$/.test(code) && !busy;
-
-    // What a disabled button is waiting for. CLAUDE.md: a disabled control
-    // says what is missing rather than sitting there inert.
-    let passwordHint = "";
-    if (!email.trim()) passwordHint = "Enter your work email.";
-    else if (!emailLooksLikeOne) passwordHint = "That does not look like an email address.";
-    else if (!password) passwordHint = "Enter your password.";
+    // ── THE SIGN IN BUTTON IS NEVER DISABLED BY WHAT IS IN THE FIELDS ────
+    //
+    // It used to be, and the hook above was supposed to keep React's idea of
+    // the fields level with what the browser had filled in. In real Chrome,
+    // with a real saved password, it still lost the race often enough to
+    // matter: the field held an email, the button was grey, and the only way
+    // out was to retype something that already looked right. A disabled
+    // button is the worst possible place for that bug, because there is
+    // nothing to press to find out what is wrong.
+    //
+    // So the button is enabled whenever the form is not already working, and
+    // the values are read OFF THE INPUTS at the moment it is pressed, which
+    // is the one moment the DOM is certainly right. The state is still there
+    // and still synced; it is no longer the thing that decides. Validation
+    // happens on the press and says what is missing, in the same words the
+    // hint used to.
+    //
+    // CLAUDE.md asks that a disabled button say what is missing. This button
+    // answers that by not being disabled.
+    // What is in a field RIGHT NOW: the DOM first, because an autofill writes
+    // there and may not have reached React yet, and the state as the fallback
+    // for a field that is not currently rendered.
+    const liveValue = (ref, fallback) => {
+        const el = ref && ref.current;
+        return typeof (el && el.value) === "string" ? el.value : fallback;
+    };
 
     async function submitPassword(e) {
         e.preventDefault();
-        if (!canSubmitPassword) return;
+        if (busy) return;
+
+        const typedEmail = liveValue(emailRef, email).trim();
+        const typedPassword = liveValue(passwordRef, password);
+
+        // Put the state back in step with the fields, so what is on screen
+        // and what the component believes cannot disagree after this point.
+        if (typedEmail !== email) setEmail(typedEmail);
+        if (typedPassword !== password) setPassword(typedPassword);
+
+        if (!typedEmail) {
+            setError("Enter your work email.");
+            if (emailRef.current) emailRef.current.focus();
+            return;
+        }
+        if (!/.+@.+\..+/.test(typedEmail)) {
+            setError("That does not look like an email address.");
+            if (emailRef.current) emailRef.current.focus();
+            return;
+        }
+        if (!typedPassword) {
+            setError("Enter your password.");
+            if (passwordRef.current) passwordRef.current.focus();
+            return;
+        }
+
         setBusy(true);
         setError("");
         setSaid("");
         try {
             const answer = await api.post("/api/v1/login/password", {
-                email: email.trim(),
-                password,
+                email: typedEmail,
+                password: typedPassword,
                 remember,
             });
             if (answer.stage === "signed-in") {
@@ -137,11 +178,23 @@ export default function SignIn() {
 
     async function submitCode(e) {
         e.preventDefault();
-        if (!canSubmitCode) return;
+        if (busy) return;
+
+        // Same rule for the code: a browser that reads a one time code out of
+        // the mailbox fills it the same silent way.
+        const typedCode = liveValue(codeRef, code).replace(/\D/g, "").slice(0, 6);
+        if (typedCode !== code) setCode(typedCode);
+
+        if (!/^\d{6}$/.test(typedCode)) {
+            setError("Enter the six digit code from your email.");
+            if (codeRef.current) codeRef.current.focus();
+            return;
+        }
+
         setBusy(true);
         setError("");
         try {
-            await api.post("/api/v1/login/code/verify", { challenge, code, trustDevice });
+            await api.post("/api/v1/login/code/verify", { challenge, code: typedCode, trustDevice });
             await refresh();
         } catch (err) {
             setError(err.message);
@@ -300,12 +353,9 @@ export default function SignIn() {
 
                             {error && <p className="dz-signin-error" role="alert">{error}</p>}
 
-                            <button type="submit" className="dz-button" disabled={!canSubmitPassword}>
+                            <button type="submit" className="dz-button" disabled={busy}>
                                 {busy ? "Checking..." : "Sign in"}
                             </button>
-                            {passwordHint && !busy && (
-                                <p className="dz-signin-hint">{passwordHint}</p>
-                            )}
 
                             <p className="dz-signin-note">
                                 New here? Use the invite link from your email. It expires in 72
@@ -353,12 +403,9 @@ export default function SignIn() {
 
                             {error && <p className="dz-signin-error" role="alert">{error}</p>}
 
-                            <button type="submit" className="dz-button" disabled={!canSubmitCode}>
+                            <button type="submit" className="dz-button" disabled={busy}>
                                 {busy ? "Checking..." : "Sign in"}
                             </button>
-                            {!canSubmitCode && !busy && (
-                                <p className="dz-signin-hint">Enter the six digit code from your email.</p>
-                            )}
 
                             <div className="dz-signin-resend">
                                 {resendIn > 0 ? (

@@ -123,10 +123,6 @@ export default function MessageList({
                 </div>
             )}
 
-            {!hasOlder && messages.length > 0 && !isThread && (
-                <p className="dz-messages-start">This is the beginning of the conversation.</p>
-            )}
-
             {messages.length === 0 && !loading && (
                 <p className="dz-messages-empty">
                     {isThread
@@ -152,7 +148,11 @@ export default function MessageList({
 
                 return (
                     <React.Fragment key={message.message_id}>
-                        {newDay && (
+                        {/* No date divider inside a thread. A thread is a
+                            handful of replies to one message, and the frozen
+                            panel has none: a "Today" pill at the top of four
+                            lines is a label for nothing. */}
+                        {newDay && !isThread && (
                             <div className="dz-day" role="separator">
                                 <span>{dayLabel(message.created_time)}</span>
                             </div>
@@ -173,12 +173,17 @@ export default function MessageList({
                             }
                             id={`message-${message.message_id}`}
                         >
-                            {!grouped && (
+                            {/* YOUR OWN MESSAGES CARRY NO NAME. The frozen
+                                screen puts the name and the time above
+                                somebody else's bubble and nothing above
+                                yours: the time and the read count live
+                                inside your own bubble instead. A line
+                                saying "You" over every message you send is
+                                a line nobody reads. */}
+                            {!grouped && !mine && (
                                 <div className="dz-message-head">
                                     <span className="dz-message-who">{nameOf(message.sender.key)}</span>
-                                    {people.get(message.sender.key)?.side === "Client" && (
-                                        <span className="dz-side-tag">Client</span>
-                                    )}
+                                    <span className="dz-message-dash" aria-hidden="true">-</span>
                                     <time className="dz-message-when" dateTime={message.created_time}>
                                         {clockOf(message.created_time)}
                                     </time>
@@ -194,6 +199,20 @@ export default function MessageList({
                                         // See the note at the top of this file.
                                         dangerouslySetInnerHTML={{ __html: message.body_html || "" }}
                                     />
+                                )}
+
+                                {/* Inside the bubble, as the frozen screen
+                                    draws it: the replies belong to this
+                                    message, and a link floating under the
+                                    bubble reads as a separate thing. */}
+                                {message.reply_count > 0 && !isThread && !message.deleted && (
+                                    <button
+                                        type="button"
+                                        className="dz-thread-link"
+                                        onClick={() => onReply(message)}
+                                    >
+                                        {message.reply_count} {message.reply_count === 1 ? "reply" : "replies"}
+                                    </button>
                                 )}
 
                                 {message.edited && !message.deleted && (
@@ -241,16 +260,6 @@ export default function MessageList({
                                         </button>
                                     ))}
                                 </div>
-                            )}
-
-                            {message.reply_count > 0 && !isThread && (
-                                <button
-                                    type="button"
-                                    className="dz-thread-link"
-                                    onClick={() => onReply(message)}
-                                >
-                                    {message.reply_count} {message.reply_count === 1 ? "reply" : "replies"}
-                                </button>
                             )}
 
                             {!message.deleted && (

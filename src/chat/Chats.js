@@ -33,7 +33,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { FiX, FiStar, FiBellOff, FiMoreVertical } from "react-icons/fi";
+import { FiMoreVertical } from "react-icons/fi";
 
 import { api } from "../api";
 import { useSession } from "../session";
@@ -661,41 +661,25 @@ export default function Chats() {
                             </div>
 
                             <div className="dz-room-head-tools">
-                                {/* Files are a later step. In the frozen screen
-                                    this is a count, so it is drawn and disabled
-                                    with the reason rather than left out. */}
+                                {/* The frozen header carries one control and
+                                    a menu. Everything else that used to sit
+                                    here - star, mute, archive, leave, hide
+                                    previews - is in the menu: a row of icons
+                                    whose meaning has to be hovered for is not
+                                    a header, it is a puzzle. */}
                                 <button
                                     type="button"
-                                    className="dz-button dz-button--quiet"
+                                    className="dz-button dz-button--outline"
                                     disabled
                                     title="The files view arrives in a later step"
                                 >
                                     Files
                                 </button>
 
-                                {open.is_member && (
-                                    <>
-                                        <button
-                                            type="button"
-                                            className={`dz-icon-button${open.is_starred ? " is-on" : ""}`}
-                                            onClick={() => setPref({ is_starred: !open.is_starred })}
-                                            title={open.is_starred ? "Remove the star" : "Star this chat"}
-                                        >
-                                            <FiStar aria-hidden="true" />
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={`dz-icon-button${open.muted_until ? " is-on" : ""}`}
-                                            onClick={() => setPref({ mute_minutes: open.muted_until ? 0 : 480 })}
-                                            title={open.muted_until ? "Unmute" : "Mute for eight hours"}
-                                        >
-                                            <FiBellOff aria-hidden="true" />
-                                        </button>
-                                    </>
-                                )}
-
                                 {!open.is_member && (
-                                    <button type="button" className="dz-button dz-button--primary" onClick={join}>Join</button>
+                                    <button type="button" className="dz-button dz-button--primary" onClick={join}>
+                                        Join
+                                    </button>
                                 )}
 
                                 <div className="dz-menu-holder">
@@ -712,6 +696,30 @@ export default function Chats() {
 
                                     {showMenu && (
                                         <div className="dz-menu" role="menu">
+                                            {open.is_member && (
+                                                <>
+                                                    <button type="button" role="menuitem"
+                                                        onClick={() => { setShowMenu(false); setPref({ is_starred: !open.is_starred }); }}>
+                                                        {open.is_starred ? "Remove the star" : "Star this chat"}
+                                                        <small>
+                                                            {open.is_starred
+                                                                ? "It stops being held at the top of your list."
+                                                                : "It is held at the top of your list."}
+                                                        </small>
+                                                    </button>
+
+                                                    <button type="button" role="menuitem"
+                                                        onClick={() => { setShowMenu(false); setPref({ mute_minutes: open.muted_until ? 0 : 480 }); }}>
+                                                        {open.muted_until ? "Unmute this chat" : "Mute for eight hours"}
+                                                        <small>
+                                                            {open.muted_until
+                                                                ? "You are told about new messages again."
+                                                                : "No badge and no notification. The messages still arrive."}
+                                                        </small>
+                                                    </button>
+                                                </>
+                                            )}
+
                                             <button type="button" role="menuitem" onClick={togglePreviews}>
                                                 {previewsHidden ? "Show message previews" : "Hide message previews"}
                                                 <small>
@@ -786,9 +794,12 @@ export default function Chats() {
                 <section className="dz-thread" aria-label="Thread">
                     <header className="dz-thread-head">
                         <h2>Thread</h2>
-                        <button type="button" className="dz-icon-button" onClick={() => setThread(null)} title="Close the thread">
-                            <FiX aria-hidden="true" />
-                            <span className="dz-visually-hidden">Close the thread</span>
+                        <button
+                            type="button"
+                            className="dz-button dz-button--outline dz-button--small"
+                            onClick={() => setThread(null)}
+                        >
+                            Close
                         </button>
                     </header>
 

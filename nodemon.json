@@ -1,0 +1,24 @@
+{
+  "_comment": [
+    "What the backend watches while you are working on it.",
+    "WATCHED, AND NOTHING ELSE. server.js, the pool factory, the routes and",
+    "the server-side modules. src/ as a whole is NOT watched: most of it is",
+    "the React app, which has its own reloader on port 3000, and watching it",
+    "would restart the API every time a stylesheet changed.",
+    "sql/ and the test folders are left out for the same reason: editing a",
+    "handover file or a test does not change what the running server does."
+  ],
+  "watch": [
+    "server.js",
+    "config",
+    "server",
+    "src/backend_routes"
+  ],
+  "ext": "js,json",
+  "ignore": [
+    "**/__tests__/**",
+    "node_modules",
+    "build"
+  ],
+  "delay": 400
+}

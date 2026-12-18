@@ -366,13 +366,6 @@
     cursor: not-allowed;
 }
 
-.dz-signin-hint {
-    font-size: var(--dz-text-xs);
-    color: var(--dz-faint);
-    text-align: center;
-    margin: var(--dz-space-2) 0 0;
-}
-
 .dz-signin-error {
     font-size: var(--dz-text-sm);
     line-height: 1.6;

@@ -1320,7 +1320,7 @@
 /* ---- the thread column ------------------------------------------------- */
 
 .dz-thread .dz-messages {
-    padding: var(--dz-space-3);
+    padding: var(--dz-space-2) var(--dz-space-4);
 }
 
 .dz-thread .dz-message-body {
@@ -1368,4 +1368,395 @@
     color: var(--dz-muted);
     font-size: var(--dz-text-sm);
     font-weight: 600;
+}
+
+/* ===========================================================================
+   F1 PARITY, SECOND PASS. Pavithran put the two screens side by side and
+   listed what still differed. This block is that list.
+
+   THE SHAPE OF THE SCREEN IS CARDS ON PAPER, not panels divided by rules.
+   The frozen screen has no hairline anywhere in the chat column: the paper
+   behind everything does the separating, and what matters sits on a white
+   card above it. Every border-bottom and border-right below is being turned
+   OFF for that reason, not hidden by accident.
+   =========================================================================== */
+
+/* ---- 1. the list column: paper, and no lines --------------------------- */
+
+.dz-list {
+    background: var(--dz-paper);
+    border-right: 0;
+    padding-bottom: var(--dz-space-4);
+}
+
+.dz-list-head {
+    background: transparent;
+    border-bottom: 0;
+    padding: var(--dz-space-4) var(--dz-space-4) var(--dz-space-3);
+}
+
+.dz-search {
+    border-color: var(--dz-line-2);
+    background: var(--dz-surface);
+}
+
+.dz-search:focus-within {
+    border-color: var(--dz-line);
+    box-shadow: none;
+}
+
+.dz-search:focus-within:has(input:focus-visible) {
+    border-color: var(--dz-orange);
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+/* ---- 2. the selected row: a white card ---------------------------------- */
+
+.dz-room {
+    border-radius: 14px;
+}
+
+.dz-room:hover {
+    background: rgba(255, 255, 255, 0.6);
+}
+
+.dz-room.is-open,
+.dz-room.is-open:hover {
+    background: var(--dz-surface);
+    box-shadow: 0 1px 2px rgba(13, 27, 42, 0.06), 0 6px 16px rgba(13, 27, 42, 0.08);
+}
+
+/* ---- 3. the conversation: a card floating on the paper ------------------ */
+
+.dz-chats {
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-3) var(--dz-space-3) var(--dz-space-3) 0;
+}
+
+.dz-room-pane,
+.dz-thread {
+    background: var(--dz-surface);
+    border: 0;
+    border-radius: 18px;
+    box-shadow: 0 1px 2px rgba(13, 27, 42, 0.05), 0 10px 30px rgba(13, 27, 42, 0.07);
+    overflow: hidden;
+}
+
+.dz-room-head,
+.dz-thread-head {
+    border-bottom: 0;
+    padding: var(--dz-space-4) var(--dz-space-4) var(--dz-space-2);
+}
+
+/* ---- 4. the chips ------------------------------------------------------- */
+
+.dz-chip {
+    background: var(--dz-surface);
+    border-color: var(--dz-line-2);
+}
+
+.dz-chip:hover:not(:disabled) {
+    border-color: var(--dz-line);
+    color: var(--dz-ink);
+}
+
+.dz-chip.is-on,
+.dz-chip.is-on:hover {
+    background: var(--dz-navy);
+    border-color: var(--dz-navy);
+    color: #fff;
+}
+
+/* A ring for somebody on a keyboard, and nothing at all for a mouse. The
+   global focus style is orange at an offset, which around a navy chip reads
+   as a rendering fault rather than as focus. */
+.dz-chip:focus {
+    outline: none;
+}
+
+.dz-chip:focus-visible {
+    outline: 2px solid var(--dz-orange);
+    outline-offset: 2px;
+}
+
+.dz-chip.is-on:focus-visible {
+    outline-color: #fff;
+    outline-offset: -4px;
+}
+
+/* ---- 5. the team picker ------------------------------------------------- */
+
+.dz-team-filter {
+    padding: 0 var(--dz-space-4) var(--dz-space-3);
+}
+
+.dz-drop {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+}
+
+.dz-drop-label {
+    flex: 0 0 auto;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-drop-button {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dz-space-2);
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 6px 10px;
+    border: 1px solid var(--dz-line);
+    border-radius: 6px;
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    cursor: pointer;
+}
+
+.dz-drop-button:hover,
+.dz-drop-button.is-open {
+    border-color: var(--dz-muted);
+}
+
+.dz-drop-value {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-drop-list {
+    position: absolute;
+    z-index: 25;
+    top: calc(100% + 4px);
+    right: 0;
+    left: auto;
+    min-width: 200px;
+    max-height: 260px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 4px;
+    list-style: none;
+    border: 1px solid var(--dz-line);
+    border-radius: 8px;
+    background: var(--dz-surface);
+    box-shadow: 0 10px 24px rgba(13, 27, 42, 0.14);
+}
+
+.dz-drop-option {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dz-space-2);
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    text-align: left;
+    cursor: pointer;
+}
+
+.dz-drop-option.is-cursor {
+    background: var(--dz-surface-2);
+}
+
+.dz-drop-option.is-chosen {
+    font-weight: 600;
+    color: var(--dz-navy);
+}
+
+/* ---- 6. the two kinds of message --------------------------------------- */
+
+.dz-message-head {
+    gap: 6px;
+    color: var(--dz-muted);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-message-dash {
+    color: var(--dz-faint);
+}
+
+.dz-message-when {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+/* ---- 7. the composer, one pill ----------------------------------------- */
+
+.dz-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0 var(--dz-space-4) var(--dz-space-4);
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.dz-composer-row {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: 6px 8px 6px 10px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface-2);
+}
+
+.dz-composer-row:focus-within {
+    border-color: var(--dz-muted);
+}
+
+.dz-composer-clip {
+    flex: 0 0 auto;
+}
+
+.dz-composer-box {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-height: 120px;
+    padding: 8px 0;
+    border: 0;
+    background: transparent;
+    resize: none;
+    font: inherit;
+    font-size: var(--dz-text-base);
+    color: var(--dz-ink);
+}
+
+.dz-composer-warn,
+.dz-composer-note {
+    margin: 0;
+    padding: 0 var(--dz-space-4);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-composer-warn {
+    color: var(--dz-red);
+}
+
+.dz-composer-note {
+    color: var(--dz-muted);
+}
+
+.dz-composer--shut {
+    padding: var(--dz-space-3);
+    border: 1px dashed var(--dz-line);
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-surface-2);
+}
+
+/* An outline pill, for the second button in a pair. */
+.dz-button--outline {
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    border: 1px solid var(--dz-line);
+}
+
+.dz-button--outline:hover:not(:disabled) {
+    background: var(--dz-surface-2);
+}
+
+.dz-button--outline:disabled {
+    background: var(--dz-surface);
+    color: var(--dz-faint);
+    border-color: var(--dz-line-2);
+}
+
+/* ---- the typing line sits inside the card ------------------------------- */
+
+.dz-typing {
+    padding: 0 var(--dz-space-5) 4px;
+}
+
+/* The Send pill stays orange even when it is not ready. The frozen screen
+   has an orange Send, and a grey slab in its place reads as a different
+   control rather than as the same one waiting. It is still properly
+   disabled, and still says what is missing when you point at it. */
+.dz-composer .dz-button--primary:disabled {
+    background: var(--dz-orange);
+    color: #fff;
+    opacity: 0.45;
+}
+
+/* ===========================================================================
+   MEASURED AGAINST F1 PAGE 2 AT 1440 BY 900, not guessed. The frozen page
+   renders to exactly that size, so the two can be compared pixel for pixel,
+   and these are the numbers that came out of doing it.
+
+   list column   paper, 85 to 448
+   conversation  a white card, 450 to 1126, 16px clear top and bottom
+   thread        1128 to the edge, ON THE PAPER with no card of its own
+   =========================================================================== */
+
+.dz-chats {
+    gap: 8px;
+    padding: 16px 16px 16px 0;
+}
+
+.dz-chats:has(.dz-thread) {
+    /* 306 and no right padding puts the card's right edge on 1126, which is
+       where the frozen page puts it at this width. */
+    grid-template-columns: var(--dz-list-w) minmax(0, 1fr) 306px;
+    padding-right: 0;
+}
+
+/* The thread is not a card. It is the paper, with the conversation's own
+   edge doing the separating, which is what the frozen page draws. */
+.dz-thread {
+    background: transparent;
+    box-shadow: none;
+    border-radius: 0;
+}
+
+.dz-thread-head {
+    padding: var(--dz-space-3) var(--dz-space-4) var(--dz-space-2);
+}
+
+.dz-thread .dz-composer {
+    margin: 0 var(--dz-space-4) var(--dz-space-3) var(--dz-space-4);
+}
+
+.dz-thread .dz-composer-row {
+    background: var(--dz-surface);
+}
+
+/* A touch taller, to sit where the frozen composer sits. */
+.dz-composer-row {
+    padding: 7px 8px 7px 12px;
+}
+
+.dz-button--small {
+    padding: 5px 12px;
+    font-size: var(--dz-text-sm);
+}
+
+/* The replies link, inside the bubble it belongs to. */
+.dz-thread-link {
+    display: block;
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dz-orange-ink);
+    font: inherit;
+    font-size: var(--dz-text-base);
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.dz-message.is-mine .dz-thread-link {
+    color: #FFC9A6;
 }

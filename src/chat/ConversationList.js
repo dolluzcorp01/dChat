@@ -29,6 +29,7 @@ import React, { useMemo, useState } from "react";
 import { FiSearch, FiHash, FiLock, FiStar, FiBellOff } from "react-icons/fi";
 
 import Avatar from "./Avatar";
+import Dropdown from "./Dropdown";
 
 // 11:02 today, Mon this week, 14 Dec before that. The F1 sidebar shows all
 // three, and a full date on every row is noise.
@@ -182,17 +183,16 @@ export default function ConversationList({
 
             {manyTeams && (
                 <div className="dz-team-filter">
-                    <label htmlFor="dz-team-filter">Team</label>
-                    <select
+                    <Dropdown
                         id="dz-team-filter"
+                        label="Team"
                         value={team}
-                        onChange={(e) => setTeam(e.target.value)}
-                    >
-                        <option value="all">Every team</option>
-                        {workspaces.map((w) => (
-                            <option key={w.team_id} value={w.team_id}>{w.label}</option>
-                        ))}
-                    </select>
+                        onChange={setTeam}
+                        options={[
+                            { value: "all", label: "Every team" },
+                            ...workspaces.map((w) => ({ value: String(w.team_id), label: w.label })),
+                        ]}
+                    />
                 </div>
             )}
 

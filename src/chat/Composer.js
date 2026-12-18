@@ -25,7 +25,7 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FiX, FiPaperclip, FiAlertTriangle } from "react-icons/fi";
+import { FiX, FiPaperclip } from "react-icons/fi";
 import { pastedText } from "./pasteToMarkdown";
 
 const MAX_BODY = 8000;
@@ -199,13 +199,41 @@ export default function Composer({
                 </div>
             )}
 
+            {tooLong && (
+                <p className="dz-composer-warn" role="alert">
+                    That is {text.length} characters. The limit is {MAX_BODY}, so send it in two.
+                </p>
+            )}
+
+            {pasteNote && !tooLong && (
+                <p className="dz-composer-note">{pasteNote}</p>
+            )}
+
             <div className="dz-composer-row">
+                {/* Files are the next step. Shown and disabled, saying so,
+                    rather than hidden: a chat with no visible way to attach
+                    anything reads as a chat that cannot. */}
+                <button
+                    type="button"
+                    className="dz-icon-button dz-composer-clip"
+                    disabled
+                    title="Attaching files arrives in the next step"
+                    aria-label="Attach a file. Not available yet"
+                >
+                    <FiPaperclip aria-hidden="true" />
+                </button>
+
                 <textarea
                     ref={boxRef}
                     className="dz-composer-box"
                     rows={1}
                     value={text}
                     placeholder={placeholder || "Write a message"}
+                    // THE SHORTCUTS ARE A TOOLTIP, NOT A LINE UNDER THE BOX.
+                    // A permanent line of hints below the composer is read
+                    // once and then becomes furniture, and it broke the one
+                    // rounded pill the frozen screen draws.
+                    title={"Enter sends. Shift and Enter make a new line. **bold**, *italic*, `code`."}
                     onChange={(e) => {
                         const next = e.target.value.slice(0, MAX_BODY + 1);
                         setText(next);
@@ -217,19 +245,6 @@ export default function Composer({
                 />
 
                 <div className="dz-composer-actions">
-                    {/* Files are the next step. Shown and disabled, saying so,
-                        rather than hidden: a chat with no visible way to
-                        attach anything reads as a chat that cannot. */}
-                    <button
-                        type="button"
-                        className="dz-icon-button"
-                        disabled
-                        title="Attaching files arrives in the next step"
-                        aria-label="Attach a file. Not available yet"
-                    >
-                        <FiPaperclip aria-hidden="true" />
-                    </button>
-
                     {/* Escalations are a later step. Shown and disabled with
                         the reason on it, because this button is in the frozen
                         F1 composer and a composer without it reads as a
@@ -242,11 +257,11 @@ export default function Composer({
                     {!compact && (
                         <button
                             type="button"
-                            className="dz-button dz-button--quiet"
+                            className="dz-button dz-button--outline"
                             disabled
                             title="Raising an escalation arrives in a later step"
                         >
-                            <FiAlertTriangle aria-hidden="true" /> Escalate
+                            Escalate
                         </button>
                     )}
 
@@ -266,20 +281,6 @@ export default function Composer({
                         {editing ? "Save" : "Send"}
                     </button>
                 </div>
-            </div>
-
-            <div className="dz-composer-foot">
-                {tooLong ? (
-                    <span className="dz-composer-warn">
-                        That is {text.length} characters. The limit is {MAX_BODY}, so send it in two.
-                    </span>
-                ) : pasteNote ? (
-                    <span className="dz-composer-note">{pasteNote}</span>
-                ) : (
-                    <span className="dz-composer-hint">
-                        Enter sends. Shift and Enter make a new line. **bold**, *italic*, `code`.
-                    </span>
-                )}
             </div>
         </div>
     );

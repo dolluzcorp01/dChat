@@ -12,7 +12,7 @@
 // Nothing in this file proves anybody is kept out of anything.
 
 import React from "react";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import App from "./App";
 
@@ -120,21 +120,35 @@ describe("sign-in", () => {
         expect(noRailLink("Chats")).toBe(true);
     });
 
-    test("the button is disabled until there is something to send, and says what is missing", async () => {
+    // THE BUTTON IS NOT DISABLED BY WHAT IS IN THE FIELDS, and that is the
+    // fix rather than a regression. Gating it on React state lost a race
+    // with Chrome's autofill in the real browser, and a grey button is the
+    // worst place for that bug: there is nothing to press to find out what
+    // is wrong. It is pressable, it reads the fields when pressed, and it
+    // says what is missing.
+    test("pressing Sign in with nothing filled in says what is missing and sends nothing", async () => {
         signedOut();
         render(<App />);
         await screen.findByRole("heading", { name: "Sign in" });
 
         const button = screen.getByRole("button", { name: "Sign in" });
-        expect(button).toBeDisabled();
-        expect(screen.getByText("Enter your work email.")).toBeInTheDocument();
-
-        await userEvent.type(screen.getByLabelText("Work email"), "neeha@dolluzcorp.com");
-        expect(button).toBeDisabled();
-        expect(screen.getByText("Enter your password.")).toBeInTheDocument();
-
-        await userEvent.type(screen.getByLabelText("Password"), "hunter2");
         expect(button).toBeEnabled();
+
+        await userEvent.click(button);
+        expect(await screen.findByText("Enter your work email.")).toBeInTheDocument();
+        expect(global.fetch).not.toHaveBeenCalledWith(
+            expect.stringContaining("/login/password"),
+            expect.anything()
+        );
+
+        await userEvent.type(screen.getByLabelText("Work email"), "not-an-email");
+        await userEvent.click(button);
+        expect(await screen.findByText("That does not look like an email address.")).toBeInTheDocument();
+
+        await userEvent.clear(screen.getByLabelText("Work email"));
+        await userEvent.type(screen.getByLabelText("Work email"), "neeha@dolluzcorp.com");
+        await userEvent.click(button);
+        expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
     });
 
     test("the code-only tab is disabled and the reason is on the screen", async () => {
@@ -399,7 +413,7 @@ test("a connection the server cuts returns the app to sign-in, saying why", asyn
 
 // ── Autofill, on the real sign-in screen ───────────────────────────
 
-test("a browser filling a saved email and password enables Sign in", async () => {
+test("a browser filling a saved email and password signs in on the first press", async () => {
     // The hook has its own tests against a harness. This one is the screen
     // itself, because the bug was reported here: Chrome filled both fields
     // and the button stayed disabled saying "Enter your work email" over a
@@ -414,16 +428,23 @@ test("a browser filling a saved email and password enables Sign in", async () =>
     const password = screen.getByLabelText("Password");
     const button = screen.getByRole("button", { name: "Sign in" });
 
-    expect(button).toBeDisabled();
-
+    // The screen has had no change event, so React still believes both
+    // fields are empty. The press has to work anyway.
     await act(async () => {
         email.value = "neeha@dolluzcorp.com";
         password.value = "whatever-was-saved";
-        // Every browser sets the pseudo-class; not every one fires the
-        // animation. A touch anywhere on the page is the backstop.
-        fireEvent.pointerDown(document.body);
     });
 
-    expect(button).toBeEnabled();
+    routes["/login/password"] = [200, { stage: "code", challenge: "x", sentTo: "n...@dolluzcorp.com" }];
+    await userEvent.click(button);
+
+    await waitFor(() => {
+        const call = global.fetch.mock.calls.find((c) => String(c[0]).includes("/login/password"));
+        expect(call).toBeTruthy();
+        expect(JSON.parse(call[1].body)).toMatchObject({
+            email: "neeha@dolluzcorp.com",
+            password: "whatever-was-saved",
+        });
+    });
     expect(screen.queryByText("Enter your work email.")).not.toBeInTheDocument();
 });

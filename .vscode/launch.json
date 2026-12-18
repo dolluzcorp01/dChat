@@ -2,7 +2,31 @@
     "version": "0.2.0",
     "configurations": [
         {
+            // F5. The backend, under nodemon, so saving a route restarts it
+            // and the debugger reattaches by itself. What it watches is in
+            // nodemon.json: server.js, config, server and the backend routes,
+            // and deliberately not the React app, which reloads itself.
+            //
+            // runtimeExecutable is the local nodemon, not a global one, so it
+            // works on a machine that has only ever run npm install here.
             "name": "Run Backend",
+            "type": "node",
+            "request": "launch",
+            "runtimeExecutable": "${workspaceFolder}/node_modules/.bin/nodemon",
+            "runtimeArgs": ["--inspect"],
+            "program": "${workspaceFolder}/server.js",
+            "cwd": "${workspaceFolder}",
+            "skipFiles": [
+                "<node_internals>/**"
+            ],
+            "console": "integratedTerminal",
+            "internalConsoleOptions": "neverOpen",
+            "restart": true
+        },
+        {
+            // The same server without nodemon, for the rare case where a
+            // restart loop is itself the thing being debugged.
+            "name": "Run Backend (no restart)",
             "type": "node",
             "request": "launch",
             "program": "${workspaceFolder}/server.js",
@@ -10,8 +34,7 @@
             "skipFiles": [
                 "<node_internals>/**"
             ],
-            "console": "integratedTerminal",
-            "restart": true
+            "console": "integratedTerminal"
         }
     ]
 }
