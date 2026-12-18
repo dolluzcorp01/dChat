@@ -333,6 +333,19 @@ app.use("/api/v1/setup", require("./src/backend_routes/Setup_server"));
 // header of src/backend_routes/utils/conversations.js for the one rule both
 // of them go through.
 app.use("/api/v1/workspaces", require("./src/backend_routes/Workspaces_server"));
+
+// Messages hang off a conversation for listing and sending, and off their own
+// id for everything else. The nested one is mounted FIRST so the path is read
+// as "messages inside this conversation" rather than being offered to the
+// conversation router's own /:id, which matches one segment and would not
+// take it anyway. Explicit, because that is a thing a reader should not have
+// to work out from Express's matching rules.
+{
+    const messages = require("./src/backend_routes/Messages_server");
+    app.use("/api/v1/conversations/:id/messages", messages.byConversation);
+    app.use("/api/v1/messages", messages.byMessage);
+}
+
 app.use("/api/v1/conversations", require("./src/backend_routes/Conversations_server"));
 
 // ── Housekeeping ─────────────────────────────────────────────────────────

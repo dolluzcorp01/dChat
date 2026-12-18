@@ -1,0 +1,835 @@
+// ============================================================================
+//  MESSAGES. Sending, reading back, editing, deleting, threads, reactions,
+//  mentions, pins, saved messages, forwarding and read receipts.
+//
+//  TWO ROUTERS, because the two halves are reached differently:
+//    byConversation  /api/v1/conversations/:id/messages   list, send, read
+//    byMessage       /api/v1/messages/:id                 everything else
+//  Both sit behind verifyJWT and both get from an id to a row only through
+//  utils/messages.loadMessage, which gets there only through
+//  utils/conversations.loadConversation. A message id is a number somebody
+//  can count upwards through, so there is exactly one door and it is the
+//  same door the conversation uses.
+//
+//  THE SERVER NEVER ACCEPTS HTML. It takes text and generates the HTML. The
+//  reasoning is at the top of utils/messages.js and it is the single most
+//  important decision in this file.
+//
+//  NO MESSAGE TEXT IS EVER LOGGED. Not in an error, not in an audit row, not
+//  in the outbox. An audit row carries ids and counts; a notification says
+//  only that there is something to read. CLAUDE.md, twice over.
+//
+//  TWO SETTINGS START BEING READ HERE and both come out of NOT_YET_IN_FORCE
+//  in the same change, which is the contract utils/settings.js describes:
+//  message_edit_window_hours and allow_delete_own.
+// ============================================================================
+
+const express = require("express");
+const { rateLimit } = require("express-rate-limit");
+
+const getDBConnection = require("../../config/db");
+const { verifyJWT } = require("./Login_server");
+const bus = require("../../server/realtime/bus");
+const { getSetting } = require("./utils/settings");
+const conv = require("./utils/conversations");
+const msg = require("./utils/messages");
+
+const getDb = () => getDBConnection(process.env.DB_NAME);
+
+const q = (sql, params = []) =>
+    new Promise((resolve, reject) =>
+        getDb().query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
+    );
+
+// Sending is the one route in dChat that a person hits repeatedly and fast.
+// Tight enough to stop a script, loose enough that nobody typing can feel it:
+// sixty a minute is a message a second, sustained, for a minute.
+const sendLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 60,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "You are sending too fast. Give it a moment." },
+});
+
+const NOT_FOUND = "Message not found.";
+const CONV_NOT_FOUND = "Conversation not found.";
+
+// ── Shaping ──────────────────────────────────────────────────────────────
+// What the browser is told about a message. Built here rather than returning
+// the row, so a column added later is not served to everybody by accident.
+//
+// A DELETED MESSAGE KEEPS ITS PLACE AND LOSES ITS CONTENT. The row is still
+// returned, because the thread it was in has to keep its shape and "this
+// message was deleted" has to be drawable. Neither body comes back: a
+// deleted message must not be readable through the API that draws the
+// tombstone.
+function present(row, actor) {
+    const mine = row.sender_key === conv.memberKeyOf(actor);
+    const deleted = Boolean(row.deleted_time);
+
+    return {
+        message_id: Number(row.message_id),
+        conversation_id: Number(row.conversation_id),
+        sender: {
+            key: row.sender_key,
+            kind: row.sender_type,
+            is_me: mine,
+        },
+        kind: row.kind,
+        body_html: deleted ? null : row.body_html,
+        body_text: deleted ? null : row.body_text,
+        deleted: deleted,
+        edited: Boolean(row.edited_time),
+        edited_time: row.edited_time,
+        parent_message_id: row.parent_message_id === null ? null : Number(row.parent_message_id),
+        reply_count: Number(row.reply_count || 0),
+        attachment_count: Number(row.attachment_count || 0),
+        forwarded: Boolean(row.forwarded_from_id),
+        created_time: row.created_time,
+        // Filled by the list route, which reads them in one query for the
+        // whole page rather than one query per message.
+        reactions: row.reactions === undefined ? undefined : row.reactions,
+        pinned: row.pinned === undefined ? undefined : Boolean(row.pinned),
+        saved: row.saved === undefined ? undefined : Boolean(row.saved),
+        mentions_me: row.mentions_me === undefined ? undefined : Boolean(row.mentions_me),
+    };
+}
+
+// Reactions, pins, saves and "did this mention me" for one page of messages,
+// in four queries rather than four per message.
+async function decorate(rows, actor) {
+    if (!rows.length) return rows;
+    const ids = rows.map((r) => Number(r.message_id));
+    const me = conv.memberKeyOf(actor);
+
+    const [reactions, pins, saves, mentions] = await Promise.all([
+        q(`SELECT message_id, emoji, member_key FROM message_reaction
+            WHERE message_id IN (?)`, [ids]),
+        q(`SELECT message_id FROM message_pin
+            WHERE message_id IN (?) AND unpinned_time IS NULL`, [ids]),
+        q(`SELECT message_id FROM message_saved
+            WHERE message_id IN (?) AND member_key = ?`, [ids, me]),
+        q(`SELECT message_id, mention_key FROM message_mention
+            WHERE message_id IN (?) AND mention_key IN (?, '@channel', '@here')`, [ids, me]),
+    ]);
+
+    const byId = new Map(rows.map((r) => [Number(r.message_id), r]));
+    for (const r of rows) {
+        r.reactions = [];
+        r.pinned = false;
+        r.saved = false;
+        r.mentions_me = false;
+    }
+
+    // Grouped per emoji, with a count and whether this reader is in it,
+    // which is what the row of little pills under a message needs.
+    const grouped = new Map();
+    for (const r of reactions) {
+        const key = `${r.message_id}|${r.emoji}`;
+        if (!grouped.has(key)) grouped.set(key, { emoji: r.emoji, count: 0, mine: false, message_id: Number(r.message_id) });
+        const g = grouped.get(key);
+        g.count += 1;
+        if (r.member_key === me) g.mine = true;
+    }
+    for (const g of grouped.values()) {
+        const row = byId.get(g.message_id);
+        if (row) row.reactions.push({ emoji: g.emoji, count: g.count, mine: g.mine });
+    }
+
+    for (const p of pins) { const row = byId.get(Number(p.message_id)); if (row) row.pinned = true; }
+    for (const s of saves) { const row = byId.get(Number(s.message_id)); if (row) row.saved = true; }
+    for (const m of mentions) { const row = byId.get(Number(m.message_id)); if (row) row.mentions_me = true; }
+
+    return rows;
+}
+
+// ── Writing the mention rows ─────────────────────────────────────────────
+// The browser says who it meant; the server keeps only the ones who are
+// really in the conversation. A request naming somebody outside it would
+// otherwise write a row that puts a badge, and later an email, in front of
+// somebody who cannot even open the message.
+//
+// @channel and @here carry no id, deliberately: resolving them now would
+// freeze the membership of this moment, and somebody added in an hour should
+// see the badge while somebody removed should not.
+async function writeMentions(messageId, conversationId, asked, text) {
+    const live = new Set((await conv.memberKeysOf(conversationId)).map((m) => m.member_key));
+    const wanted = [...new Set((Array.isArray(asked) ? asked : []).map((k) => String(k).slice(0, 40)))]
+        .filter((k) => live.has(k));
+
+    for (const key of wanted) {
+        const parts = conv.splitMemberKey(key);
+        if (!parts) continue;
+        await q(
+            `INSERT IGNORE INTO message_mention
+                  (message_id, mention_type, member_type, emp_id, client_user_id)
+             VALUES (?, 'person', ?, ?, ?)`,
+            [messageId, parts.member_type, parts.emp_id, parts.client_user_id]
+        );
+    }
+
+    // Read off the text, because these two are typed rather than picked.
+    for (const word of ["channel", "here"]) {
+        if (new RegExp(`(^|\\s)@${word}\\b`).test(text)) {
+            await q(
+                `INSERT IGNORE INTO message_mention (message_id, mention_type)
+                 VALUES (?, ?)`,
+                [messageId, word]
+            );
+        }
+    }
+
+    return wanted;
+}
+
+// An admin action that is not the sender's own. Kept forever, append only,
+// and it carries ids and a reason only: never the message.
+async function audit(req, { action, entity_id, client_id, team_id, detail }) {
+    await q(
+        `INSERT INTO audit_log
+              (actor_type, actor_id, action, entity_type, entity_id,
+               client_id, team_id, detail, ip, user_agent)
+         VALUES (?, ?, ?, 'message', ?, ?, ?, ?, ?, ?)`,
+        [
+            req.actor.kind === "client" ? "client_user" : "employee",
+            conv.memberKeyOf(req.actor),
+            action,
+            String(entity_id),
+            client_id ?? null,
+            team_id ?? null,
+            detail ? JSON.stringify(detail) : null,
+            req.ip ? String(req.ip).slice(0, 45) : null,
+            req.get ? String(req.get("user-agent") || "").slice(0, 255) || null : null,
+        ]
+    );
+}
+
+// ============================================================================
+//  ROUTER ONE: inside a conversation
+// ============================================================================
+
+const byConversation = express.Router({ mergeParams: true });
+byConversation.use(verifyJWT);
+
+// ── GET /api/v1/conversations/:id/messages ───────────────────────────────
+// Newest first, walking backwards by message_id, which is what the index on
+// (conversation_id, message_id) is for. `before` is the cursor: pass the
+// oldest id you already have and you get the page before it.
+//
+// Replies are left out of the main list and read through the thread route,
+// the way the F1 right panel draws them. Otherwise a long thread would push
+// the conversation itself off the screen.
+byConversation.get("/", async (req, res) => {
+    try {
+        const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!conversation) return res.status(404).json({ message: CONV_NOT_FOUND });
+
+        const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+        const before = Number(req.query.before);
+        const params = [conversation.conversation_id];
+
+        let cursor = "";
+        if (Number.isInteger(before) && before > 0) {
+            cursor = "AND m.message_id < ?";
+            params.push(before);
+        }
+
+        const rows = await q(
+            `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_key,
+                    m.kind, m.body_html, m.body_text, m.parent_message_id,
+                    m.reply_count, m.attachment_count, m.forwarded_from_id,
+                    m.created_time, m.edited_time, m.deleted_time
+               FROM message m
+              WHERE m.conversation_id = ?
+                AND m.parent_message_id IS NULL
+                ${cursor}
+              ORDER BY m.message_id DESC
+              LIMIT ${limit}`,
+            params
+        );
+
+        await decorate(rows, req.actor);
+
+        res.json({
+            messages: rows.map((r) => present(r, req.actor)).reverse(),
+            // The id to pass back as `before` for the page before this one.
+            // null when this page reached the start of the conversation.
+            next_before: rows.length === limit ? Number(rows[rows.length - 1].message_id) : null,
+        });
+    } catch (e) {
+        console.error("message list failed:", e.message);
+        res.status(503).json({ message: "Could not load the messages. Try again shortly." });
+    }
+});
+
+// ── POST /api/v1/conversations/:id/messages ──────────────────────────────
+// Send.
+//
+// client_nonce IS WHAT MAKES A RETRY SAFE. The front end sends optimistically
+// and the connection can drop between the insert and the answer, so resending
+// is the obvious thing to do and would double-post. The nonce is unique per
+// composed message; the database refuses the second insert and this answers
+// the retry with the message already stored. One message, however many times
+// the network lost the reply.
+byConversation.post("/", sendLimiter, async (req, res) => {
+    try {
+        const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!conversation) return res.status(404).json({ message: CONV_NOT_FOUND });
+
+        const rights = conv.can(conversation, req.actor);
+        if (!rights.post) {
+            return res.status(403).json({
+                message: conversation.archived_time
+                    ? "This conversation is archived."
+                    : "You cannot post here. Join the channel first.",
+            });
+        }
+
+        const text = msg.plainText(req.body?.body ?? "");
+        if (!text) return res.status(400).json({ message: "Type something first." });
+        if (text.length > msg.MAX_BODY) {
+            return res.status(400).json({
+                message: `That message is ${text.length} characters and the limit is ${msg.MAX_BODY}. Send it in two.`,
+            });
+        }
+
+        // A thread reply. Two levels only, because the right panel draws two
+        // and a third would have nowhere to go.
+        let parentId = null;
+        if (req.body?.parent_message_id) {
+            const parent = await msg.loadMessage(req.body.parent_message_id, req.actor, req.teams);
+            if (!parent || Number(parent.message.conversation_id) !== Number(conversation.conversation_id)) {
+                return res.status(404).json({ message: "The message you are replying to is not here." });
+            }
+            if (parent.message.parent_message_id) {
+                return res.status(400).json({ message: "Reply to the first message in the thread instead." });
+            }
+            if (parent.message.deleted_time) {
+                return res.status(409).json({ message: "That message was deleted." });
+            }
+            parentId = Number(parent.message.message_id);
+        }
+
+        const me = conv.splitMemberKey(conv.memberKeyOf(req.actor));
+        if (!me) return res.status(401).json({ message: "Not signed in." });
+
+        const nonce = String(req.body?.client_nonce || "").trim().slice(0, 40) || null;
+        const senderType = me.member_type === "employee" ? "employee" : "client_user";
+
+        let id = null;
+        try {
+            const made = await q(
+                `INSERT INTO message
+                      (conversation_id, sender_type, sender_emp_id, sender_client_user_id,
+                       kind, body_html, body_text, parent_message_id, client_nonce)
+                 VALUES (?, ?, ?, ?, 'text', ?, ?, ?, ?)`,
+                [
+                    conversation.conversation_id, senderType, me.emp_id, me.client_user_id,
+                    msg.renderBody(text), text, parentId, nonce,
+                ]
+            );
+            id = Number(made.insertId);
+        } catch (err) {
+            if (err && err.code === "ER_DUP_ENTRY" && nonce) {
+                // The retry. Answer with the message that is already stored,
+                // as though the first attempt's reply had arrived.
+                const already = await q(
+                    `SELECT message_id FROM message
+                      WHERE conversation_id = ? AND sender_key = ? AND client_nonce = ?
+                      LIMIT 1`,
+                    [conversation.conversation_id, conv.memberKeyOf(req.actor), nonce]
+                );
+                if (already[0]) {
+                    const same = await msg.loadMessage(already[0].message_id, req.actor, req.teams);
+                    return res.status(200).json({
+                        message: present(same.message, req.actor),
+                        duplicate: true,
+                    });
+                }
+            }
+            throw err;
+        }
+
+        await writeMentions(id, conversation.conversation_id, req.body?.mentions, text);
+
+        // The sidebar's order and its "last spoken in" line. A reply does not
+        // move a conversation to the top: the F1 screens keep thread activity
+        // in the thread, and a busy thread would otherwise keep a room at the
+        // top for everybody who is not in it.
+        if (!parentId) {
+            await q(
+                `UPDATE conversation
+                    SET last_message_id = ?, last_message_time = NOW(3)
+                  WHERE conversation_id = ?`,
+                [id, conversation.conversation_id]
+            );
+        } else {
+            await q(
+                `UPDATE message
+                    SET reply_count = reply_count + 1, last_reply_time = NOW(3)
+                  WHERE message_id = ?`,
+                [parentId]
+            );
+        }
+
+        const stored = await msg.loadMessage(id, req.actor, req.teams);
+        const body = present(stored.message, req.actor);
+
+        // The ack carries the stored id, which is the sequence number the
+        // sender reconciles their optimistic copy against.
+        bus.toMembers(await msg.audienceOf(conversation.conversation_id), "message:new", {
+            conversation_id: Number(conversation.conversation_id),
+            message_id: id,
+            parent_message_id: parentId,
+        });
+
+        res.status(201).json({ message: body });
+    } catch (e) {
+        console.error("message send failed:", e.message);
+        res.status(503).json({ message: "Could not send that. Try again shortly." });
+    }
+});
+
+// ── POST /api/v1/conversations/:id/messages/read ─────────────────────────
+// Move this person's read pointer. One row per person per conversation, not
+// one per message: see the note on message_receipt in handover 012.
+//
+// It only ever moves FORWARD. A late request from a tab that was behind must
+// not drag the pointer back and make read messages unread again.
+byConversation.post("/read", async (req, res) => {
+    try {
+        const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!conversation) return res.status(404).json({ message: CONV_NOT_FOUND });
+        if (!conversation.conv_member_id) {
+            return res.status(409).json({ message: "Join this channel first." });
+        }
+
+        const upto = Number(req.body?.last_message_id);
+        if (!Number.isInteger(upto) || upto <= 0) {
+            return res.status(400).json({ message: "Say which message you have read up to." });
+        }
+
+        await q(
+            `UPDATE conversation_member
+                SET last_read_message_id = ?, last_read_time = NOW(3)
+              WHERE conv_member_id = ?
+                AND (last_read_message_id IS NULL OR last_read_message_id < ?)`,
+            [upto, conversation.conv_member_id, upto]
+        );
+
+        res.json({ last_read_message_id: upto });
+    } catch (e) {
+        console.error("mark read failed:", e.message);
+        res.status(503).json({ message: "Could not save that. Try again shortly." });
+    }
+});
+
+// ============================================================================
+//  ROUTER TWO: one message
+// ============================================================================
+
+const byMessage = express.Router();
+byMessage.use(verifyJWT);
+
+// Every route below needs the same two rows, so they are loaded once here
+// and a route that forgot to check scope cannot exist.
+byMessage.use("/:id", async (req, res, next) => {
+    try {
+        const found = await msg.loadMessage(req.params.id, req.actor, req.teams);
+        if (!found) return res.status(404).json({ message: NOT_FOUND });
+        req.message = found.message;
+        req.conversation = found.conversation;
+        next();
+    } catch (e) {
+        console.error("message load failed:", e.message);
+        res.status(503).json({ message: "Could not load that message. Try again shortly." });
+    }
+});
+
+// ── GET /:id ─────────────────────────────────────────────────────────────
+// One message, for a copied link.
+byMessage.get("/:id", async (req, res) => {
+    const rows = await decorate([req.message], req.actor);
+    res.json({ message: present(rows[0], req.actor), conversation_id: Number(req.conversation.conversation_id) });
+});
+
+// ── GET /:id/replies ─────────────────────────────────────────────────────
+byMessage.get("/:id/replies", async (req, res) => {
+    try {
+        const rows = await q(
+            `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_key,
+                    m.kind, m.body_html, m.body_text, m.parent_message_id,
+                    m.reply_count, m.attachment_count, m.forwarded_from_id,
+                    m.created_time, m.edited_time, m.deleted_time
+               FROM message m
+              WHERE m.parent_message_id = ?
+              ORDER BY m.message_id ASC
+              LIMIT 500`,
+            [req.message.message_id]
+        );
+        await decorate(rows, req.actor);
+        res.json({ replies: rows.map((r) => present(r, req.actor)) });
+    } catch (e) {
+        console.error("thread read failed:", e.message);
+        res.status(503).json({ message: "Could not load the thread. Try again shortly." });
+    }
+});
+
+// ── PATCH /:id ───────────────────────────────────────────────────────────
+// Edit. Your own message, inside the window the Settings screen sets, and
+// never in an archived conversation.
+//
+// NOBODY ELSE CAN EDIT A MESSAGE. Not an admin, not the owner of the group,
+// not the person who set the window. An edited message still says the sender
+// said it, so somebody else editing it would be putting words in their mouth.
+// Deleting is the admin power, and it leaves a tombstone and an audit row.
+byMessage.patch("/:id", sendLimiter, async (req, res) => {
+    try {
+        if (req.message.deleted_time) {
+            return res.status(409).json({ message: "That message was deleted." });
+        }
+        if (req.message.sender_key !== conv.memberKeyOf(req.actor)) {
+            return res.status(403).json({ message: "You can only edit your own messages." });
+        }
+        if (req.conversation.archived_time) {
+            return res.status(403).json({ message: "This conversation is archived." });
+        }
+
+        const hours = Number(await getSetting("message_edit_window_hours"));
+        if (!Number.isFinite(hours) || hours <= 0) {
+            return res.status(403).json({ message: "Editing messages is switched off." });
+        }
+
+        const age = Date.now() - new Date(req.message.created_time).getTime();
+        if (age > hours * 60 * 60 * 1000) {
+            return res.status(403).json({
+                message: `Messages can be edited for ${hours} hours after sending, and that one is older.`,
+            });
+        }
+
+        const text = msg.plainText(req.body?.body ?? "");
+        if (!text) return res.status(400).json({ message: "An edited message still needs something in it." });
+        if (text.length > msg.MAX_BODY) {
+            return res.status(400).json({
+                message: `That message is ${text.length} characters and the limit is ${msg.MAX_BODY}.`,
+            });
+        }
+
+        await q(
+            `UPDATE message
+                SET body_html = ?, body_text = ?, edited_time = NOW(3)
+              WHERE message_id = ? AND deleted_time IS NULL`,
+            [msg.renderBody(text), text, req.message.message_id]
+        );
+
+        // Mentions are rewritten, because an edit can add or drop one and a
+        // badge for a name no longer in the message is a badge that lies.
+        await q(`DELETE FROM message_mention WHERE message_id = ?`, [req.message.message_id]);
+        await writeMentions(req.message.message_id, req.conversation.conversation_id, req.body?.mentions, text);
+
+        const after = await msg.loadMessage(req.message.message_id, req.actor, req.teams);
+        bus.toMembers(await msg.audienceOf(req.conversation.conversation_id), "message:updated", {
+            conversation_id: Number(req.conversation.conversation_id),
+            message_id: Number(req.message.message_id),
+        });
+
+        res.json({ message: present(after.message, req.actor) });
+    } catch (e) {
+        console.error("message edit failed:", e.message);
+        res.status(503).json({ message: "Could not save that edit. Try again shortly." });
+    }
+});
+
+// ── DELETE /:id ──────────────────────────────────────────────────────────
+// Soft, always. "This message was deleted" has to be drawable, the thread has
+// to keep its shape, and the trail has to stay honest.
+//
+// deleted_by records WHO, which is not always the sender. Somebody retracting
+// their own message and an admin removing somebody else's are two different
+// events and must be told apart afterwards. The second one writes an audit
+// row as well, carrying ids and a reason and never the message.
+byMessage.delete("/:id", sendLimiter, async (req, res) => {
+    try {
+        if (req.message.deleted_time) return res.json({ deleted: true });
+
+        const me = conv.memberKeyOf(req.actor);
+        const mine = req.message.sender_key === me;
+        // The always-in list is not the test here: an admin tier is. Deleting
+        // one message is not the same power as sitting in every room.
+        const isAdmin = req.actor.kind === "employee" && req.actor.role === "admin";
+
+        if (mine) {
+            if ((await getSetting("allow_delete_own")) !== "1") {
+                return res.status(403).json({
+                    message: "Deleting your own messages is switched off for dChat.",
+                });
+            }
+        } else if (!isAdmin) {
+            return res.status(403).json({ message: "You can only delete your own messages." });
+        }
+
+        await q(
+            `UPDATE message
+                SET deleted_time = NOW(3), deleted_by = ?
+              WHERE message_id = ? AND deleted_time IS NULL`,
+            [me, req.message.message_id]
+        );
+
+        if (!mine) {
+            await audit(req, {
+                action: "Message deleted by an admin",
+                entity_id: req.message.message_id,
+                client_id: req.conversation.client_id,
+                team_id: req.conversation.team_id,
+                // Ids and a reason. No body, no file name, no sender name.
+                detail: {
+                    conversation_id: Number(req.conversation.conversation_id),
+                    sender_key: req.message.sender_key,
+                    reason: String(req.body?.reason || "").slice(0, 200) || null,
+                },
+            });
+        }
+
+        bus.toMembers(await msg.audienceOf(req.conversation.conversation_id), "message:deleted", {
+            conversation_id: Number(req.conversation.conversation_id),
+            message_id: Number(req.message.message_id),
+        });
+
+        res.json({ deleted: true, by_admin: !mine });
+    } catch (e) {
+        console.error("message delete failed:", e.message);
+        res.status(503).json({ message: "Could not delete that. Try again shortly." });
+    }
+});
+
+// ── Reactions ────────────────────────────────────────────────────────────
+// One row per person per emoji per message. Removing one deletes the row: a
+// reaction has no history worth keeping, and an undo flag would double the
+// rows on the busiest small table in the schema.
+byMessage.post("/:id/reactions", sendLimiter, async (req, res) => {
+    try {
+        if (req.message.deleted_time) {
+            return res.status(409).json({ message: "That message was deleted." });
+        }
+        if (!conv.can(req.conversation, req.actor).post) {
+            return res.status(403).json({ message: "You cannot react here." });
+        }
+
+        // Short, so a column meant for one emoji cannot be used to store a
+        // sentence, and matched against a visible-character count rather than
+        // a length in bytes.
+        const emoji = String(req.body?.emoji || "").trim();
+        if (!emoji || [...emoji].length > 4) {
+            return res.status(400).json({ message: "Pick one emoji." });
+        }
+
+        const me = conv.splitMemberKey(conv.memberKeyOf(req.actor));
+        const existing = await q(
+            `SELECT reaction_id FROM message_reaction
+              WHERE message_id = ? AND member_key = ? AND emoji = ? LIMIT 1`,
+            [req.message.message_id, conv.memberKeyOf(req.actor), emoji]
+        );
+
+        if (existing[0]) {
+            await q(`DELETE FROM message_reaction WHERE reaction_id = ?`, [existing[0].reaction_id]);
+        } else {
+            await q(
+                `INSERT INTO message_reaction
+                      (message_id, member_type, emp_id, client_user_id, emoji)
+                 VALUES (?, ?, ?, ?, ?)`,
+                [req.message.message_id, me.member_type, me.emp_id, me.client_user_id, emoji]
+            );
+        }
+
+        bus.toMembers(await msg.audienceOf(req.conversation.conversation_id), "message:updated", {
+            conversation_id: Number(req.conversation.conversation_id),
+            message_id: Number(req.message.message_id),
+        });
+
+        res.json({ reacted: !existing[0] });
+    } catch (e) {
+        console.error("reaction failed:", e.message);
+        res.status(503).json({ message: "Could not save that reaction. Try again shortly." });
+    }
+});
+
+// ── Pins ─────────────────────────────────────────────────────────────────
+// A pin belongs to the conversation rather than to one person, so one row
+// however many people see it, and unpinning is soft: who pinned a thing and
+// who took it down is worth keeping.
+byMessage.post("/:id/pin", sendLimiter, async (req, res) => {
+    try {
+        if (req.message.deleted_time) {
+            return res.status(409).json({ message: "That message was deleted." });
+        }
+        if (!req.conversation.conv_member_id) {
+            return res.status(403).json({ message: "Join this channel first." });
+        }
+
+        await q(
+            `INSERT INTO message_pin (message_id, conversation_id, pinned_by)
+             VALUES (?, ?, ?)
+             ON DUPLICATE KEY UPDATE unpinned_time = NULL, unpinned_by = NULL,
+                                     pinned_by = VALUES(pinned_by),
+                                     pinned_time = CURRENT_TIMESTAMP(3)`,
+            [req.message.message_id, req.conversation.conversation_id, conv.memberKeyOf(req.actor)]
+        );
+
+        bus.toMembers(await msg.audienceOf(req.conversation.conversation_id), "message:updated", {
+            conversation_id: Number(req.conversation.conversation_id),
+            message_id: Number(req.message.message_id),
+        });
+        res.json({ pinned: true });
+    } catch (e) {
+        console.error("pin failed:", e.message);
+        res.status(503).json({ message: "Could not pin that. Try again shortly." });
+    }
+});
+
+byMessage.delete("/:id/pin", sendLimiter, async (req, res) => {
+    try {
+        if (!req.conversation.conv_member_id) {
+            return res.status(403).json({ message: "Join this channel first." });
+        }
+        await q(
+            `UPDATE message_pin
+                SET unpinned_time = NOW(3), unpinned_by = ?
+              WHERE message_id = ? AND unpinned_time IS NULL`,
+            [conv.memberKeyOf(req.actor), req.message.message_id]
+        );
+        bus.toMembers(await msg.audienceOf(req.conversation.conversation_id), "message:updated", {
+            conversation_id: Number(req.conversation.conversation_id),
+            message_id: Number(req.message.message_id),
+        });
+        res.json({ pinned: false });
+    } catch (e) {
+        console.error("unpin failed:", e.message);
+        res.status(503).json({ message: "Could not unpin that. Try again shortly." });
+    }
+});
+
+// ── Saved messages ───────────────────────────────────────────────────────
+// Private to one person. Nobody else can see what somebody saved and no
+// screen exposes it, which is why unsaving deletes the row rather than
+// leaving a trail of what they privately marked and then unmarked.
+byMessage.post("/:id/save", async (req, res) => {
+    try {
+        const me = conv.splitMemberKey(conv.memberKeyOf(req.actor));
+        await q(
+            `INSERT IGNORE INTO message_saved
+                  (message_id, member_type, emp_id, client_user_id, note)
+             VALUES (?, ?, ?, ?, ?)`,
+            [
+                req.message.message_id, me.member_type, me.emp_id, me.client_user_id,
+                String(req.body?.note || "").slice(0, 255) || null,
+            ]
+        );
+        res.json({ saved: true });
+    } catch (e) {
+        console.error("save failed:", e.message);
+        res.status(503).json({ message: "Could not save that. Try again shortly." });
+    }
+});
+
+byMessage.delete("/:id/save", async (req, res) => {
+    try {
+        await q(
+            `DELETE FROM message_saved WHERE message_id = ? AND member_key = ?`,
+            [req.message.message_id, conv.memberKeyOf(req.actor)]
+        );
+        res.json({ saved: false });
+    } catch (e) {
+        console.error("unsave failed:", e.message);
+        res.status(503).json({ message: "Could not remove that. Try again shortly." });
+    }
+});
+
+// ── POST /:id/forward ────────────────────────────────────────────────────
+// Copy a message into another conversation.
+//
+// THE SCOPE IS CHECKED TWICE, and this is the route where that matters most.
+// Reading the message is one check; being allowed to post into the
+// destination is a second, separate one. Forwarding is the obvious way to
+// carry something across the team wall, so the destination is loaded through
+// exactly the same door as everything else rather than trusted as an id.
+//
+// The text is copied; the attachments are NOT, because a file lives behind a
+// permission check tied to where it was posted and copying the row would be
+// a second place that check would have to be right. Flagged rather than
+// silently half-done: forwarding a message that had files forwards its words.
+byMessage.post("/:id/forward", sendLimiter, async (req, res) => {
+    try {
+        if (req.message.deleted_time) {
+            return res.status(409).json({ message: "That message was deleted." });
+        }
+
+        const target = await conv.loadConversation(req.body?.conversation_id, req.actor, req.teams);
+        if (!target) return res.status(404).json({ message: CONV_NOT_FOUND });
+        if (!conv.can(target, req.actor).post) {
+            return res.status(403).json({ message: "You cannot post in that conversation." });
+        }
+
+        const me = conv.splitMemberKey(conv.memberKeyOf(req.actor));
+        const made = await q(
+            `INSERT INTO message
+                  (conversation_id, sender_type, sender_emp_id, sender_client_user_id,
+                   kind, body_html, body_text, forwarded_from_id)
+             VALUES (?, ?, ?, ?, 'text', ?, ?, ?)`,
+            [
+                target.conversation_id,
+                me.member_type === "employee" ? "employee" : "client_user",
+                me.emp_id, me.client_user_id,
+                req.message.body_html, req.message.body_text,
+                req.message.message_id,
+            ]
+        );
+
+        await q(
+            `UPDATE conversation SET last_message_id = ?, last_message_time = NOW(3)
+              WHERE conversation_id = ?`,
+            [made.insertId, target.conversation_id]
+        );
+
+        bus.toMembers(await msg.audienceOf(target.conversation_id), "message:new", {
+            conversation_id: Number(target.conversation_id),
+            message_id: Number(made.insertId),
+            parent_message_id: null,
+        });
+
+        res.status(201).json({ message_id: Number(made.insertId), conversation_id: Number(target.conversation_id) });
+    } catch (e) {
+        console.error("forward failed:", e.message);
+        res.status(503).json({ message: "Could not forward that. Try again shortly." });
+    }
+});
+
+// ── POST /:id/seen ───────────────────────────────────────────────────────
+// The "seen by" line on a group message, and "played" on a voice note.
+// Deliberate, not automatic: see the note on message_receipt in handover 012
+// for why this is not one row per message per reader.
+byMessage.post("/:id/seen", async (req, res) => {
+    try {
+        if (!req.conversation.conv_member_id) {
+            return res.status(409).json({ message: "Join this channel first." });
+        }
+        const me = conv.splitMemberKey(conv.memberKeyOf(req.actor));
+        const played = Boolean(req.body?.played);
+
+        await q(
+            `INSERT INTO message_receipt
+                  (message_id, member_type, emp_id, client_user_id, read_time, played_time)
+             VALUES (?, ?, ?, ?, NOW(3), ?)
+             ON DUPLICATE KEY UPDATE
+                   read_time = IFNULL(read_time, NOW(3)),
+                   played_time = IFNULL(played_time, VALUES(played_time))`,
+            [req.message.message_id, me.member_type, me.emp_id, me.client_user_id, played ? new Date() : null]
+        );
+        res.json({ seen: true });
+    } catch (e) {
+        console.error("receipt failed:", e.message);
+        res.status(503).json({ message: "Could not record that. Try again shortly." });
+    }
+});
+
+module.exports = { byConversation, byMessage };

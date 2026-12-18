@@ -104,8 +104,11 @@ const DEFAULTS = Object.freeze({
 // to open anyway when they start reading a setting.
 const NOT_YET_IN_FORCE = new Set([
     "retention_mode",
-    "message_edit_window_hours",
-    "allow_delete_own",
+    // message_edit_window_hours and allow_delete_own came OUT of this list in
+    // the change that started reading them, which is the contract above.
+    // Messages read the first before every edit and the second before
+    // somebody deletes their own, so the Settings screen no longer marks
+    // either one.
     "max_file_mb",
     "allowed_file_types",
     "notify_unread_minutes",

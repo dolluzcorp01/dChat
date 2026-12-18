@@ -48,6 +48,7 @@ const assert = require("node:assert/strict");
 const getDBConnection = require("../../../config/db");
 const gate = require("../gate");
 const { teamIdsFor } = require("../../../src/backend_routes/utils/teams");
+const conv = require("../../../src/backend_routes/utils/conversations");
 
 // Every row this file creates carries it, and cleanup deletes by it.
 const TAG = "TESTISO";
@@ -72,6 +73,24 @@ const made = {};
 // no path from here to somebody's real data.
 async function wipe() {
     const mine = `SELECT client_id FROM client WHERE short_code LIKE '${TAG}%'`;
+
+    // Phase 2 tables first, deepest child to shallowest, because every one
+    // of these has a real foreign key and MySQL refuses any other order.
+    const myTeams = `SELECT team_id FROM team WHERE client_id IN (${mine})`;
+    const myConvs = `SELECT conversation_id FROM conversation WHERE team_id IN (${myTeams})`;
+    const myMsgs = `SELECT message_id FROM message WHERE conversation_id IN (${myConvs})`;
+
+    for (const table of ["message_mention", "message_reaction", "message_pin",
+                         "message_saved", "message_receipt", "message_attachment"]) {
+        await q(`DELETE FROM ${table} WHERE message_id IN (${myMsgs})`);
+    }
+    // Replies before their parents: the table points at itself.
+    await q(`DELETE FROM message
+              WHERE conversation_id IN (${myConvs}) AND parent_message_id IS NOT NULL`);
+    await q(`DELETE FROM message WHERE conversation_id IN (${myConvs})`);
+    await q(`DELETE FROM draft WHERE conversation_id IN (${myConvs})`);
+    await q(`DELETE FROM conversation_member WHERE conversation_id IN (${myConvs})`);
+    await q(`DELETE FROM conversation WHERE team_id IN (${myTeams})`);
 
     await q(`DELETE FROM team_member
               WHERE team_id IN (SELECT team_id FROM team WHERE client_id IN (${mine}))`);
@@ -192,6 +211,88 @@ async function seed() {
     );
 }
 
+// ── Phase 2: rooms and messages inside those teams ───────────────────────
+//  Seeded in the SAME two clients, so every message written here is either
+//  Alpha's or Beta's and the two must never meet.
+async function seedConversations() {
+    const channel = async (team, name, isPrivate) => {
+        const r = await q(
+            `INSERT INTO conversation (team_id, kind, name, is_private, created_by)
+             VALUES (?, 'channel', ?, ?, ?)`,
+            [team, name, isPrivate ? 1 : 0, `${TAG}_ADMIN`]
+        );
+        return Number(r.insertId);
+    };
+
+    made.convAlphaOpen = await channel(made.teamLive, `${TAG} alpha open`, false);
+    made.convAlphaShut = await channel(made.teamLive, `${TAG} alpha private`, true);
+    made.convBetaOpen = await channel(made.teamOther, `${TAG} beta open`, false);
+
+    // A DM between the Alpha employee and the Alpha client, written with the
+    // sorted key the application builds, so the unique key is exercised
+    // exactly as production would exercise it.
+    const dmKey = [`e:${TAG}_EMP1`, `c:${made.userA}`].sort().join("|");
+    made.dmKey = dmKey;
+    const dm = await q(
+        `INSERT INTO conversation (team_id, kind, is_private, dm_key, created_by)
+         VALUES (?, 'dm', 1, ?, ?)`,
+        [made.teamLive, dmKey, `${TAG}_ADMIN`]
+    );
+    made.convAlphaDm = Number(dm.insertId);
+
+    const member = (conversation, key, role = "member") => {
+        const employee = key.startsWith("e:");
+        return q(
+            `INSERT INTO conversation_member
+                  (conversation_id, member_type, emp_id, client_user_id, role, added_by)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+                conversation,
+                employee ? "employee" : "client_user",
+                employee ? key.slice(2) : null,
+                employee ? null : Number(key.slice(2)),
+                role, `${TAG}_ADMIN`,
+            ]
+        );
+    };
+
+    await member(made.convAlphaOpen, `c:${made.userA}`);
+    await member(made.convAlphaOpen, `e:${TAG}_EMP1`, "owner");
+    // Deliberately NOT the Alpha client: a private channel they were never
+    // put in is one of the four ways in that must be shut.
+    await member(made.convAlphaShut, `e:${TAG}_EMP1`, "owner");
+    await member(made.convAlphaDm, `c:${made.userA}`);
+    await member(made.convAlphaDm, `e:${TAG}_EMP1`);
+    await member(made.convBetaOpen, `c:${made.userB}`);
+    await member(made.convBetaOpen, `e:${TAG}_EMP2`, "owner");
+
+    // One message in each, so a scoped read has something to wrongly return.
+    const say = async (conversation, key, text, nonce = null) => {
+        const employee = key.startsWith("e:");
+        const r = await q(
+            `INSERT INTO message
+                  (conversation_id, sender_type, sender_emp_id, sender_client_user_id,
+                   kind, body_html, body_text, client_nonce)
+             VALUES (?, ?, ?, ?, 'text', ?, ?, ?)`,
+            [
+                conversation,
+                employee ? "employee" : "client_user",
+                employee ? key.slice(2) : null,
+                employee ? null : Number(key.slice(2)),
+                `<p>${text}</p>`, text, nonce,
+            ]
+        );
+        return Number(r.insertId);
+    };
+
+    // The words are deliberately dull and deliberately distinct, so a test
+    // can prove the WRONG one did not come back.
+    made.msgAlphaOpen = await say(made.convAlphaOpen, `e:${TAG}_EMP1`, `${TAG} alphaword`);
+    made.msgAlphaShut = await say(made.convAlphaShut, `e:${TAG}_EMP1`, `${TAG} shutword`);
+    made.msgAlphaDm = await say(made.convAlphaDm, `e:${TAG}_EMP1`, `${TAG} dmword`);
+    made.msgBetaOpen = await say(made.convBetaOpen, `e:${TAG}_EMP2`, `${TAG} betaword`, "testiso-nonce-1");
+}
+
 const ADMIN = { tier: "admin", emp_id: `${TAG}_ADMIN` };
 const sub = (n) => ({ tier: "subadmin", emp_id: `${TAG}_SUB${n}` });
 
@@ -214,6 +315,7 @@ test.before(async () => {
 
     await wipe();          // in case an earlier run was interrupted
     await seed();
+    await seedConversations();
 });
 
 test.after(async () => {
@@ -377,6 +479,224 @@ test("a membership cannot name a team that does not exist", async () => {
             [2147483647, `${TAG}_EMP9`, `${TAG}_ADMIN`]
         ),
         "a member was added to a team id nothing points at"
+    );
+});
+
+// ── Phase 2: the same wall, around messages ──────────────────────────────
+//  Proved against the real joins rather than a fake, because the question
+//  "does MySQL actually apply the two conditions" is one only MySQL answers.
+
+const alphaClient = () => ({ kind: "client", client_user_id: made.userA, client_id: made.clientA });
+const betaClient = () => ({ kind: "client", client_user_id: made.userB, client_id: made.clientB });
+
+test("a client's conversation list is their own team's rooms only", async () => {
+    const teams = await teamIdsFor({ kind: "client", id: made.userA });
+    const ids = (await conv.listConversations(alphaClient(), teams))
+        .map((r) => Number(r.conversation_id)).sort((a, b) => a - b);
+
+    const expected = [made.convAlphaOpen, made.convAlphaDm].sort((a, b) => a - b);
+    assert.deepEqual(ids, expected);
+    assert.ok(!ids.includes(made.convAlphaShut), "a client saw a private channel they are not in");
+    assert.ok(!ids.includes(made.convBetaOpen), "a client saw another client's channel");
+});
+
+test("a conversation in another team cannot be opened, public or not", async () => {
+    const alphaTeams = await teamIdsFor({ kind: "client", id: made.userA });
+    const betaTeams = await teamIdsFor({ kind: "client", id: made.userB });
+
+    assert.equal(await conv.loadConversation(made.convBetaOpen, alphaClient(), alphaTeams), null);
+    assert.equal(await conv.loadConversation(made.convAlphaOpen, betaClient(), betaTeams), null);
+    assert.equal(await conv.loadConversation(made.convAlphaDm, betaClient(), betaTeams), null);
+    // And the private channel inside their OWN team is shut too.
+    assert.equal(await conv.loadConversation(made.convAlphaShut, alphaClient(), alphaTeams), null);
+});
+
+test("a full text search is useless without the conversation filter, and safe with it", async () => {
+    // This is the query shape search will use. The FULLTEXT match alone finds
+    // both clients' words; it is the conversation list ANDed onto it that
+    // makes the answer correct, which is exactly why search is never allowed
+    // to run without it.
+    const everything = await q(
+        `SELECT m.message_id FROM message m
+          WHERE MATCH(m.body_text) AGAINST (? IN BOOLEAN MODE)`,
+        [`${TAG}*`]
+    );
+    assert.ok(everything.length >= 4, "the FULLTEXT index is not matching the seeded words");
+
+    const alphaTeams = await teamIdsFor({ kind: "client", id: made.userA });
+    const mine = (await conv.listConversations(alphaClient(), alphaTeams))
+        .map((r) => Number(r.conversation_id));
+
+    const scoped = await q(
+        `SELECT m.message_id, m.body_text FROM message m
+          WHERE m.conversation_id IN (?)
+            AND m.deleted_time IS NULL
+            AND MATCH(m.body_text) AGAINST (? IN BOOLEAN MODE)`,
+        [mine, `${TAG}*`]
+    );
+
+    const found = scoped.map((r) => String(r.body_text));
+    assert.ok(found.some((t) => t.includes("alphaword")), "the search missed their own message");
+    assert.ok(!found.some((t) => t.includes("betaword")), "a search reached another client's message");
+    assert.ok(!found.some((t) => t.includes("shutword")), "a search reached a private channel");
+});
+
+test("the unread count never counts a person's own messages", async () => {
+    const teams = await teamIdsFor({ kind: "employee", id: `${TAG}_EMP1` });
+    const rows = await conv.listConversations({ kind: "employee", emp_id: `${TAG}_EMP1` }, teams);
+    const open = rows.find((r) => Number(r.conversation_id) === made.convAlphaOpen);
+    assert.ok(open, "the sender cannot see their own channel");
+    assert.equal(Number(open.unread), 0, "somebody was made unread to themselves by speaking");
+});
+
+// ── The wall behind the message code ─────────────────────────────────────
+
+test("a message cannot claim to be from an employee and a client at once", async () => {
+    await assert.rejects(
+        () => q(
+            `INSERT INTO message
+                  (conversation_id, sender_type, sender_emp_id, sender_client_user_id, body_text)
+             VALUES (?, 'employee', ?, ?, 'x')`,
+            [made.convAlphaOpen, `${TAG}_EMP1`, made.userA]
+        ),
+        "a message with two senders was accepted"
+    );
+});
+
+test("a system message cannot carry a sender", async () => {
+    await assert.rejects(
+        () => q(
+            `INSERT INTO message
+                  (conversation_id, sender_type, sender_emp_id, body_text)
+             VALUES (?, 'system', ?, 'x')`,
+            [made.convAlphaOpen, `${TAG}_EMP1`]
+        ),
+        "a system message was allowed to name a person as its sender"
+    );
+});
+
+test("the same send cannot land twice", async () => {
+    // The retry guard, at the database rather than in the code: same
+    // conversation, same sender, same nonce.
+    await assert.rejects(
+        () => q(
+            `INSERT INTO message
+                  (conversation_id, sender_type, sender_emp_id, body_text, client_nonce)
+             VALUES (?, 'employee', ?, 'again', 'testiso-nonce-1')`,
+            [made.convBetaOpen, `${TAG}_EMP2`]
+        ),
+        (e) => e.code === "ER_DUP_ENTRY",
+        "a retry of the same send was accepted as a second message"
+    );
+});
+
+test("two people cannot end up with two private chats in one team", async () => {
+    await assert.rejects(
+        () => q(
+            `INSERT INTO conversation (team_id, kind, is_private, dm_key, created_by)
+             VALUES (?, 'dm', 1, ?, ?)`,
+            [made.teamLive, made.dmKey, `${TAG}_ADMIN`]
+        ),
+        (e) => e.code === "ER_DUP_ENTRY",
+        "a second DM was created for the same pair in the same team"
+    );
+});
+
+test("a channel must be named and a private chat must not be", async () => {
+    await assert.rejects(
+        () => q(
+            `INSERT INTO conversation (team_id, kind, created_by) VALUES (?, 'channel', ?)`,
+            [made.teamLive, `${TAG}_ADMIN`]
+        ),
+        "an unnamed channel was accepted"
+    );
+    await assert.rejects(
+        () => q(
+            `INSERT INTO conversation (team_id, kind, is_private, dm_key, name, created_by)
+             VALUES (?, 'dm', 1, 'e:X|e:Y', 'a name', ?)`,
+            [made.teamLive, `${TAG}_ADMIN`]
+        ),
+        "a named private chat was accepted"
+    );
+});
+
+test("a group chat cannot be public", async () => {
+    await assert.rejects(
+        () => q(
+            `INSERT INTO conversation (team_id, kind, is_private, created_by)
+             VALUES (?, 'group', 0, ?)`,
+            [made.teamLive, `${TAG}_ADMIN`]
+        ),
+        "a public group chat was accepted"
+    );
+});
+
+test("a message cannot name a conversation nothing points at", async () => {
+    await assert.rejects(
+        () => q(
+            `INSERT INTO message (conversation_id, sender_type, sender_emp_id, body_text)
+             VALUES (?, 'employee', ?, 'x')`,
+            [4294967295, `${TAG}_EMP1`]   // far past any real id, and exact in JS
+        ),
+        "a message was written into a conversation id nothing points at"
+    );
+});
+
+test("one person cannot react twice with the same emoji", async () => {
+    await q(
+        `INSERT INTO message_reaction (message_id, member_type, emp_id, emoji)
+         VALUES (?, 'employee', ?, '\u2705')`,
+        [made.msgAlphaOpen, `${TAG}_EMP1`]
+    );
+    await assert.rejects(
+        () => q(
+            `INSERT INTO message_reaction (message_id, member_type, emp_id, emoji)
+             VALUES (?, 'employee', ?, '\u2705')`,
+            [made.msgAlphaOpen, `${TAG}_EMP1`]
+        ),
+        (e) => e.code === "ER_DUP_ENTRY",
+        "the same reaction was accepted twice from the same person"
+    );
+});
+
+test("one message cannot be pinned twice", async () => {
+    await q(
+        `INSERT INTO message_pin (message_id, conversation_id, pinned_by)
+         VALUES (?, ?, ?)`,
+        [made.msgAlphaOpen, made.convAlphaOpen, `${TAG}_ADMIN`]
+    );
+    await assert.rejects(
+        () => q(
+            `INSERT INTO message_pin (message_id, conversation_id, pinned_by)
+             VALUES (?, ?, ?)`,
+            [made.msgAlphaOpen, made.convAlphaOpen, `${TAG}_ADMIN`]
+        ),
+        (e) => e.code === "ER_DUP_ENTRY",
+        "a second pin row was accepted for one message"
+    );
+});
+
+test("a room draft and a thread draft are two drafts, and each is one", async () => {
+    await q(
+        `INSERT INTO draft (conversation_id, member_type, emp_id, body_text)
+         VALUES (?, 'employee', ?, 'unsent')`,
+        [made.convAlphaOpen, `${TAG}_EMP1`]
+    );
+    await q(
+        `INSERT INTO draft (conversation_id, member_type, emp_id, parent_message_id, body_text)
+         VALUES (?, 'employee', ?, ?, 'unsent reply')`,
+        [made.convAlphaOpen, `${TAG}_EMP1`, made.msgAlphaOpen]
+    );
+    // Two rows, because a draft in a thread is not the same draft as the one
+    // in the room. A third of either kind is refused.
+    await assert.rejects(
+        () => q(
+            `INSERT INTO draft (conversation_id, member_type, emp_id, body_text)
+             VALUES (?, 'employee', ?, 'second room draft')`,
+            [made.convAlphaOpen, `${TAG}_EMP1`]
+        ),
+        (e) => e.code === "ER_DUP_ENTRY",
+        "a second draft was accepted for the same person in the same room"
     );
 });
 
