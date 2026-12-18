@@ -18,6 +18,7 @@ import React from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import AppShell from "./AppShell";
 import Placeholder from "./Placeholder";
+import Chats from "./chat/Chats";
 import SignIn from "./SignIn";
 import { SessionProvider, useSession } from "./session";
 
@@ -53,16 +54,12 @@ function Gate() {
                 <Route element={<AppShell />}>
                     <Route index element={<Navigate to="/chats" replace />} />
 
-                    <Route
-                        path="/chats"
-                        element={
-                            <Placeholder
-                                title="Chats"
-                                summary="Your conversations, newest first, with unread counts and mention badges. Channels, group chats and one to one chats, inside the teams you belong to."
-                                phase="phase 2"
-                            />
-                        }
-                    />
+                    {/* The conversation is in the address, so a link to one
+                        works, back and forward work, and a reload stays put.
+                        Both paths render the same screen: with no id it shows
+                        the list and an invitation to pick something. */}
+                    <Route path="/chats" element={<Chats />} />
+                    <Route path="/chats/:conversationId" element={<Chats />} />
 
                     <Route
                         path="/escalations"

@@ -77,6 +77,11 @@ function present(row, actor) {
             is_me: mine,
         },
         kind: row.kind,
+        // Returned to its own sender only, and only so the browser can match
+        // the message against the optimistic copy it drew and replace it. It
+        // is the sender's own value coming back to them; to anybody else it
+        // would say nothing and is left out.
+        client_nonce: mine ? (row.client_nonce || null) : undefined,
         body_html: deleted ? null : row.body_html,
         body_text: deleted ? null : row.body_text,
         deleted: deleted,
@@ -239,7 +244,7 @@ byConversation.get("/", async (req, res) => {
             `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_key,
                     m.kind, m.body_html, m.body_text, m.parent_message_id,
                     m.reply_count, m.attachment_count, m.forwarded_from_id,
-                    m.created_time, m.edited_time, m.deleted_time
+                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time
                FROM message m
               WHERE m.conversation_id = ?
                 AND m.parent_message_id IS NULL
@@ -461,7 +466,7 @@ byMessage.get("/:id/replies", async (req, res) => {
             `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_key,
                     m.kind, m.body_html, m.body_text, m.parent_message_id,
                     m.reply_count, m.attachment_count, m.forwarded_from_id,
-                    m.created_time, m.edited_time, m.deleted_time
+                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time
                FROM message m
               WHERE m.parent_message_id = ?
               ORDER BY m.message_id ASC

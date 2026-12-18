@@ -1,0 +1,942 @@
+/* ===========================================================================
+   The Chats screen. Three columns on a wide window: the conversation list,
+   the conversation, and the thread panel when one is open.
+
+   Everything here is built from the tokens in index.css. No new colour is
+   introduced: the brand is orange #E8520A for fills and #C4430A for text on
+   white, navy #0D1B2A, warm paper #FBFAF7, and anything else would be a
+   fourth brand colour nobody chose.
+
+   Below 900px the list and the conversation stop sitting side by side: the
+   list is the page until something is opened, and the conversation is the
+   page once it is. A 320px list beside a conversation on a phone leaves
+   neither of them usable.
+   =========================================================================== */
+
+.dz-chats {
+    display: grid;
+    grid-template-columns: var(--dz-list-w) minmax(0, 1fr);
+    height: 100%;
+    min-height: 0;
+    background: var(--dz-paper);
+}
+
+.dz-chats:has(.dz-thread) {
+    grid-template-columns: var(--dz-list-w) minmax(0, 1fr) 380px;
+}
+
+/* ---- the list ---------------------------------------------------------- */
+
+.dz-list {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    border-right: 1px solid var(--dz-line);
+    background: var(--dz-surface);
+}
+
+.dz-list-head {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-4);
+    background: var(--dz-surface);
+    border-bottom: 1px solid var(--dz-line-2);
+}
+
+.dz-list-title {
+    margin: 0;
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-lg);
+    font-weight: 600;
+    color: var(--dz-navy);
+}
+
+.dz-list-empty,
+.dz-list-group-empty {
+    margin: 0;
+    padding: var(--dz-space-4);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    line-height: 1.5;
+}
+
+.dz-list-group {
+    padding: var(--dz-space-3) 0 var(--dz-space-2);
+}
+
+.dz-list-group-title {
+    margin: 0;
+    padding: 0 var(--dz-space-4) var(--dz-space-2);
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--dz-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.dz-list-rooms {
+    margin: 0;
+    padding: 0 var(--dz-space-2);
+    list-style: none;
+}
+
+.dz-room {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    width: 100%;
+    padding: var(--dz-space-2) var(--dz-space-2);
+    border: 0;
+    border-radius: var(--dz-radius-sm);
+    background: transparent;
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-base);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--dz-ease);
+}
+
+.dz-room:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-room.is-open {
+    background: var(--dz-rail-active-bg);
+    color: var(--dz-rail-active-ink);
+    font-weight: 600;
+}
+
+.dz-room.has-unread .dz-room-name {
+    font-weight: 700;
+}
+
+.dz-room.is-archived .dz-room-name {
+    color: var(--dz-faint);
+}
+
+.dz-room-icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    color: var(--dz-faint);
+}
+
+.dz-room.is-open .dz-room-icon {
+    color: var(--dz-rail-active-ink);
+}
+
+.dz-room-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-room-tag {
+    margin-left: var(--dz-space-2);
+    padding: 1px 6px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-grey-bg);
+    color: var(--dz-muted);
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+}
+
+.dz-room-star,
+.dz-room-muted {
+    display: inline-flex;
+    flex: 0 0 auto;
+    color: var(--dz-faint);
+}
+
+.dz-room-star {
+    color: var(--dz-amber);
+}
+
+.dz-room-count {
+    flex: 0 0 auto;
+    min-width: 20px;
+    padding: 1px 6px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-orange);
+    color: #fff;
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    text-align: center;
+}
+
+/* ---- the conversation -------------------------------------------------- */
+
+.dz-room-pane,
+.dz-thread {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+
+.dz-thread {
+    border-left: 1px solid var(--dz-line);
+    background: var(--dz-surface);
+}
+
+.dz-room-blank {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--dz-space-3);
+    height: 100%;
+    padding: var(--dz-space-8);
+    text-align: center;
+    color: var(--dz-muted);
+}
+
+.dz-room-blank h2 {
+    margin: 0;
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-xl);
+    color: var(--dz-navy);
+}
+
+.dz-room-blank p {
+    margin: 0;
+    max-width: 44ch;
+    line-height: 1.6;
+}
+
+.dz-room-head,
+.dz-thread-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-3) var(--dz-space-4);
+    border-bottom: 1px solid var(--dz-line);
+    background: var(--dz-surface);
+}
+
+.dz-thread-head h2 {
+    margin: 0;
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-md);
+    color: var(--dz-navy);
+}
+
+.dz-room-head-main {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    min-width: 0;
+}
+
+.dz-room-head-icon {
+    display: inline-flex;
+    color: var(--dz-orange-ink);
+}
+
+.dz-room-head-name {
+    margin: 0;
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-md);
+    font-weight: 600;
+    color: var(--dz-navy);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-room-head-sub {
+    margin: 2px 0 0;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-room-head-tools {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+    flex: 0 0 auto;
+}
+
+/* ---- messages ---------------------------------------------------------- */
+
+.dz-messages {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--dz-space-4) var(--dz-space-4) var(--dz-space-6);
+}
+
+.dz-messages-older,
+.dz-messages-start,
+.dz-messages-empty {
+    padding: var(--dz-space-3) 0;
+    text-align: center;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-faint);
+}
+
+.dz-day {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    margin: var(--dz-space-5) 0 var(--dz-space-3);
+    color: var(--dz-faint);
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.dz-day::before,
+.dz-day::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--dz-line);
+}
+
+.dz-unread-line {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    margin: var(--dz-space-4) 0 var(--dz-space-2);
+    color: var(--dz-orange-ink);
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.dz-unread-line::before,
+.dz-unread-line::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--dz-orange);
+}
+
+.dz-message {
+    position: relative;
+    padding: var(--dz-space-1) var(--dz-space-2);
+    border-radius: var(--dz-radius-sm);
+}
+
+.dz-message:not(.is-grouped) {
+    margin-top: var(--dz-space-3);
+}
+
+.dz-message:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-message.has-mention {
+    background: var(--dz-orange-wash);
+    box-shadow: inset 2px 0 0 var(--dz-orange);
+}
+
+.dz-message-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--dz-space-2);
+}
+
+.dz-message-who {
+    font-weight: 600;
+    color: var(--dz-navy);
+    font-size: var(--dz-text-base);
+}
+
+.dz-message-when {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+.dz-side-tag {
+    padding: 0 6px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-blue-bg);
+    color: var(--dz-blue);
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+}
+
+.dz-side-tag--staff {
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+}
+
+.dz-message-body {
+    font-size: var(--dz-text-base);
+    line-height: 1.55;
+    color: var(--dz-ink);
+}
+
+.dz-message-gone {
+    margin: 0;
+    color: var(--dz-faint);
+    font-style: italic;
+}
+
+.dz-message-edited {
+    margin-left: var(--dz-space-2);
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+/* The generated HTML. Written by the server and nobody else; see the note at
+   the top of MessageList.js. */
+.dz-prose p {
+    margin: 0 0 var(--dz-space-2);
+}
+
+.dz-prose p:last-child {
+    margin-bottom: 0;
+}
+
+.dz-prose ul,
+.dz-prose ol {
+    margin: 0 0 var(--dz-space-2);
+    padding-left: 1.3em;
+}
+
+.dz-prose blockquote {
+    margin: 0 0 var(--dz-space-2);
+    padding-left: var(--dz-space-3);
+    border-left: 3px solid var(--dz-line);
+    color: var(--dz-muted);
+}
+
+.dz-prose code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--dz-surface-2);
+    font-family: var(--dz-font-mono);
+    font-size: 0.92em;
+}
+
+.dz-prose pre {
+    margin: 0 0 var(--dz-space-2);
+    padding: var(--dz-space-3);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-navy);
+    color: var(--dz-on-dark);
+    overflow-x: auto;
+}
+
+.dz-prose pre code {
+    background: transparent;
+    color: inherit;
+    padding: 0;
+}
+
+.dz-prose a {
+    color: var(--dz-orange-ink);
+    text-decoration: underline;
+}
+
+/* ---- reactions and tools ----------------------------------------------- */
+
+.dz-reactions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dz-space-1);
+    margin-top: var(--dz-space-2);
+}
+
+.dz-reaction {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 8px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface);
+    color: var(--dz-muted);
+    font-size: var(--dz-text-sm);
+    cursor: pointer;
+}
+
+.dz-reaction.is-mine {
+    border-color: var(--dz-orange);
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+}
+
+.dz-reaction:disabled {
+    cursor: default;
+    opacity: 0.7;
+}
+
+.dz-thread-link {
+    display: inline-block;
+    margin-top: var(--dz-space-2);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dz-orange-ink);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dz-message-tools {
+    position: absolute;
+    top: -10px;
+    right: var(--dz-space-2);
+    display: none;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    box-shadow: var(--dz-shadow-1);
+}
+
+.dz-message:hover .dz-message-tools,
+.dz-message:focus-within .dz-message-tools {
+    display: flex;
+}
+
+.dz-quick {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+
+/* ---- the composer ------------------------------------------------------ */
+
+.dz-composer {
+    flex: 0 0 auto;
+    padding: var(--dz-space-3) var(--dz-space-4) var(--dz-space-4);
+    border-top: 1px solid var(--dz-line);
+    background: var(--dz-surface);
+}
+
+.dz-composer--shut {
+    text-align: center;
+}
+
+.dz-composer-shut-note {
+    margin: 0;
+    padding: var(--dz-space-2);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-composer-editing {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+}
+
+.dz-composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-2);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface-2);
+}
+
+.dz-composer.is-editing .dz-composer-row {
+    border-color: var(--dz-orange);
+}
+
+.dz-composer-box {
+    flex: 1 1 auto;
+    min-height: 24px;
+    max-height: 220px;
+    padding: var(--dz-space-2);
+    border: 0;
+    background: transparent;
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-base);
+    line-height: 1.5;
+    resize: none;
+    outline: none;
+}
+
+.dz-composer-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+}
+
+.dz-send {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border: 0;
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-orange);
+    color: #fff;
+    cursor: pointer;
+    transition: background var(--dz-ease);
+}
+
+.dz-send:hover:not(:disabled) {
+    background: var(--dz-orange-dark);
+}
+
+.dz-send:disabled {
+    background: var(--dz-grey-bg);
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-composer-foot {
+    margin-top: var(--dz-space-2);
+    min-height: 16px;
+    font-size: var(--dz-text-xs);
+}
+
+.dz-composer-hint {
+    color: var(--dz-faint);
+}
+
+.dz-composer-note {
+    color: var(--dz-orange-ink);
+    font-weight: 600;
+}
+
+.dz-composer-warn {
+    color: var(--dz-red);
+    font-weight: 600;
+}
+
+/* ---- shared small pieces ----------------------------------------------- */
+
+.dz-icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: var(--dz-radius-sm);
+    background: transparent;
+    color: var(--dz-muted);
+    cursor: pointer;
+    transition: background var(--dz-ease), color var(--dz-ease);
+}
+
+.dz-icon-button:hover:not(:disabled) {
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
+}
+
+.dz-icon-button:disabled {
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-icon-button.is-on {
+    color: var(--dz-amber);
+}
+
+.dz-icon-button--sm {
+    width: 26px;
+    height: 26px;
+    font-size: var(--dz-text-sm);
+}
+
+.dz-icon-button--danger:hover:not(:disabled) {
+    background: var(--dz-red-bg);
+    color: var(--dz-red);
+}
+
+.dz-icon-button.is-static {
+    cursor: default;
+    opacity: 0.45;
+}
+
+.dz-button {
+    padding: 8px 14px;
+    border: 0;
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-orange);
+    color: #fff;
+    font: inherit;
+    font-size: var(--dz-text-base);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dz-button:hover:not(:disabled) {
+    background: var(--dz-orange-dark);
+}
+
+.dz-button:disabled {
+    background: var(--dz-grey-bg);
+    color: var(--dz-muted);
+    cursor: not-allowed;
+}
+
+.dz-button--quiet {
+    background: transparent;
+    color: var(--dz-ink);
+    border: 1px solid var(--dz-line);
+}
+
+.dz-button--quiet:hover:not(:disabled) {
+    background: var(--dz-surface-2);
+}
+
+.dz-linkish {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--dz-orange-ink);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dz-error {
+    margin: var(--dz-space-2) 0 0;
+    color: var(--dz-red);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-hint {
+    margin: 0;
+    color: var(--dz-muted);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-notice {
+    position: fixed;
+    left: 50%;
+    bottom: var(--dz-space-5);
+    transform: translateX(-50%);
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    max-width: min(560px, 92vw);
+    padding: var(--dz-space-3) var(--dz-space-4);
+    border-radius: var(--dz-radius);
+    background: var(--dz-navy);
+    color: var(--dz-on-dark);
+    box-shadow: var(--dz-shadow-2);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-notice .dz-linkish {
+    color: var(--dz-on-dark-muted);
+}
+
+/* ---- the new conversation dialog --------------------------------------- */
+
+.dz-modal-back {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--dz-space-4);
+    background: rgba(13, 27, 42, 0.45);
+}
+
+.dz-modal {
+    display: flex;
+    flex-direction: column;
+    width: min(560px, 100%);
+    max-height: 90vh;
+    border-radius: var(--dz-radius-xl);
+    background: var(--dz-surface);
+    box-shadow: var(--dz-shadow-2);
+    overflow: hidden;
+}
+
+.dz-modal-head,
+.dz-modal-foot {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-4);
+}
+
+.dz-modal-head {
+    justify-content: space-between;
+    border-bottom: 1px solid var(--dz-line-2);
+}
+
+.dz-modal-head h2 {
+    margin: 0;
+    font-family: var(--dz-font-heading);
+    font-size: var(--dz-text-lg);
+    color: var(--dz-navy);
+}
+
+.dz-modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--dz-space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-4);
+}
+
+.dz-modal-foot {
+    justify-content: flex-end;
+    border-top: 1px solid var(--dz-line-2);
+}
+
+.dz-field {
+    display: block;
+}
+
+.dz-field-label {
+    display: block;
+    margin-bottom: var(--dz-space-2);
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+.dz-input,
+.dz-select {
+    width: 100%;
+    padding: 9px var(--dz-space-3);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-base);
+}
+
+.dz-input:focus,
+.dz-select:focus {
+    outline: 2px solid var(--dz-orange);
+    outline-offset: 1px;
+}
+
+.dz-kinds {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: var(--dz-space-2);
+}
+
+.dz-kind {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--dz-space-3);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    text-align: left;
+    cursor: pointer;
+    color: var(--dz-ink);
+    font: inherit;
+}
+
+.dz-kind.is-on {
+    border-color: var(--dz-orange);
+    background: var(--dz-orange-wash);
+}
+
+.dz-kind-label {
+    font-weight: 600;
+}
+
+.dz-kind-blurb {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+    line-height: 1.4;
+}
+
+.dz-people {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: 240px;
+    overflow-y: auto;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+}
+
+.dz-person {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    cursor: pointer;
+    border-bottom: 1px solid var(--dz-line-2);
+}
+
+.dz-people li:last-child .dz-person {
+    border-bottom: 0;
+}
+
+.dz-person:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-person-name {
+    flex: 1 1 auto;
+    font-size: var(--dz-text-base);
+}
+
+/* ---- narrow windows ---------------------------------------------------- */
+
+@media (max-width: 900px) {
+    .dz-chats,
+    .dz-chats:has(.dz-thread) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    /* The list is the page until something is opened; then the conversation
+       is. Driven by which of the two has content, so there is no extra state
+       to keep in step with the address bar. */
+    .dz-chats:has(.dz-room-head) .dz-list {
+        display: none;
+    }
+
+    .dz-chats:not(:has(.dz-room-head)) .dz-room-pane {
+        display: none;
+    }
+
+    .dz-thread {
+        position: fixed;
+        inset: 0;
+        z-index: 30;
+        border-left: 0;
+    }
+}

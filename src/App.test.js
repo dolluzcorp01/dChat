@@ -30,6 +30,10 @@ jest.mock("./realtime", () => ({
         return {};
     },
     disconnectRealtime: () => {},
+    // The Chats screen listens to the one open connection. Null means "there
+    // is none", which is exactly the situation in a test, and the screen is
+    // written to accept that rather than to require a socket.
+    getSocket: () => null,
 }));
 
 // The rail and the phone tab bar are both in the document at every width:
@@ -79,7 +83,14 @@ const SIGNED_IN = {
 let routes;
 
 beforeEach(() => {
-    routes = {};
+    // Chats is a real screen from phase 2, so a signed-in test renders it and
+    // it asks for these two. Answered with nothing rather than left to 404,
+    // because a test about the rail should not also be a test about what the
+    // conversation list does when the server is broken.
+    routes = {
+        "/api/v1/workspaces": [200, { workspaces: [] }],
+        "/api/v1/conversations": [200, { conversations: [] }],
+    };
     global.fetch = jest.fn((url) => {
         const path = String(url);
         const key = Object.keys(routes).find((k) => path.includes(k));

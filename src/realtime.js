@@ -67,6 +67,15 @@ export function connectRealtime({ onEnded, onTeams } = {}) {
     return socket;
 }
 
+// The one open connection, for a screen that wants to listen to it.
+//
+// Returns null rather than opening one. The session provider owns the
+// connection's life, and a screen that could open it would open a second one
+// on a page that rendered before sign-in finished.
+export function getSocket() {
+    return socket;
+}
+
 export function disconnectRealtime() {
     if (!socket) return;
     socket.removeAllListeners();

@@ -1,0 +1,302 @@
+// ============================================================================
+//  THE MESSAGES THEMSELVES.
+//
+//  ABOUT dangerouslySetInnerHTML, WHICH IS HERE AND IS DELIBERATE.
+//  body_html is not somebody's markup. The server refuses HTML outright: it
+//  escapes the text and then writes the tags itself, and the test for it
+//  asserts not "no script tag" but that no tag or attribute appears which the
+//  renderer does not write. So this string has exactly one author, and it is
+//  us.
+//
+//  The alternative was a second renderer here, turning body_text into React
+//  elements. That removes this line and adds a far worse problem: two
+//  renderers that must agree forever, where the browser's copy is the one
+//  nobody tests against the injection payloads. One author and one test beats
+//  two renderers.
+//
+//  DATE DIVIDERS AND GROUPING, from the F1 screens: a divider when the day
+//  changes, and consecutive messages from the same person within a few
+//  minutes share one header. The unread divider is drawn once, where the
+//  reader left off.
+//
+//  A DELETED MESSAGE KEEPS ITS PLACE. The server returns the row with no
+//  body, so the tombstone can be drawn and the thread keeps its shape.
+// ============================================================================
+
+import React, { useEffect, useMemo, useRef } from "react";
+import {
+    FiCornerUpLeft, FiEdit2, FiTrash2, FiSmile, FiMoreHorizontal,
+} from "react-icons/fi";
+
+const QUICK = ["✅", "\u{1F44D}", "\u{1F64F}", "\u{1F440}"];
+
+const sameDay = (a, b) =>
+    a && b && new Date(a).toDateString() === new Date(b).toDateString();
+
+function dayLabel(when) {
+    const date = new Date(when);
+    const today = new Date();
+    const yesterday = new Date(Date.now() - 86400000);
+    if (date.toDateString() === today.toDateString()) return "Today";
+    if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
+    return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+}
+
+const clockOf = (when) =>
+    new Date(when).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+
+export default function MessageList({
+    messages,
+    people,
+    viewerKey,
+    canPost,
+    lastReadId,
+    onReply,
+    onEdit,
+    onDelete,
+    onReact,
+    onLoadOlder,
+    hasOlder,
+    loading,
+    isThread,
+}) {
+    const endRef = useRef(null);
+    const scrollRef = useRef(null);
+    const lastId = messages.length ? messages[messages.length - 1].message_id : null;
+
+    // Stay at the bottom when something new arrives, but only if the reader
+    // was already there. Yanking somebody back down while they are reading
+    // history is the single most irritating thing a chat app can do.
+    const wasAtBottom = useRef(true);
+    useEffect(() => {
+        const box = scrollRef.current;
+        if (!box) return;
+        if (wasAtBottom.current && endRef.current) {
+            endRef.current.scrollIntoView({ block: "end" });
+        }
+    }, [lastId, messages.length]);
+
+    function onScroll(e) {
+        const box = e.currentTarget;
+        wasAtBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
+        if (box.scrollTop < 60 && hasOlder && !loading) onLoadOlder();
+    }
+
+    const nameOf = useMemo(
+        () => (key) => {
+            const person = people.get(key);
+            if (person) return person.name;
+            if (key === viewerKey) return "You";
+            // Somebody who has left the team is no longer in the member list.
+            // Their messages stay, so they need a name rather than a blank.
+            return "Former member";
+        },
+        [people, viewerKey]
+    );
+
+    // The unread divider goes above the first message the reader has not
+    // seen, and only when there is something above it: a divider at the very
+    // top of a conversation somebody has never opened says nothing.
+    const firstUnreadId = useMemo(() => {
+        if (!lastReadId) return null;
+        const after = messages.find(
+            (m) => m.message_id > lastReadId && m.sender.key !== viewerKey
+        );
+        return after && messages[0] && after.message_id !== messages[0].message_id
+            ? after.message_id
+            : null;
+    }, [messages, lastReadId, viewerKey]);
+
+    return (
+        <div className="dz-messages" ref={scrollRef} onScroll={onScroll}>
+            {hasOlder && (
+                <div className="dz-messages-older">
+                    <button type="button" className="dz-linkish" onClick={onLoadOlder} disabled={loading}>
+                        {loading ? "Loading" : "Load earlier messages"}
+                    </button>
+                </div>
+            )}
+
+            {!hasOlder && messages.length > 0 && !isThread && (
+                <p className="dz-messages-start">This is the beginning of the conversation.</p>
+            )}
+
+            {messages.length === 0 && !loading && (
+                <p className="dz-messages-empty">
+                    {isThread
+                        ? "No replies yet."
+                        : canPost
+                            ? "No messages yet. Say something."
+                            : "No messages yet."}
+                </p>
+            )}
+
+            {messages.map((message, index) => {
+                const previous = messages[index - 1];
+                const newDay = !previous || !sameDay(previous.created_time, message.created_time);
+                const grouped =
+                    previous &&
+                    !newDay &&
+                    previous.sender.key === message.sender.key &&
+                    !previous.deleted &&
+                    !message.deleted &&
+                    new Date(message.created_time) - new Date(previous.created_time) < 5 * 60 * 1000;
+
+                const mine = message.sender.key === viewerKey;
+
+                return (
+                    <React.Fragment key={message.message_id}>
+                        {newDay && (
+                            <div className="dz-day" role="separator">
+                                <span>{dayLabel(message.created_time)}</span>
+                            </div>
+                        )}
+
+                        {firstUnreadId === message.message_id && (
+                            <div className="dz-unread-line" role="separator">
+                                <span>New</span>
+                            </div>
+                        )}
+
+                        <article
+                            className={
+                                "dz-message" +
+                                (grouped ? " is-grouped" : "") +
+                                (mine ? " is-mine" : "") +
+                                (message.mentions_me ? " has-mention" : "")
+                            }
+                            id={`message-${message.message_id}`}
+                        >
+                            {!grouped && (
+                                <div className="dz-message-head">
+                                    <span className="dz-message-who">{nameOf(message.sender.key)}</span>
+                                    {people.get(message.sender.key)?.side === "Client" && (
+                                        <span className="dz-side-tag">Client</span>
+                                    )}
+                                    <time className="dz-message-when" dateTime={message.created_time}>
+                                        {clockOf(message.created_time)}
+                                    </time>
+                                </div>
+                            )}
+
+                            <div className="dz-message-body">
+                                {message.deleted ? (
+                                    <p className="dz-message-gone">This message was deleted.</p>
+                                ) : (
+                                    <div
+                                        className="dz-prose"
+                                        // See the note at the top of this file.
+                                        dangerouslySetInnerHTML={{ __html: message.body_html || "" }}
+                                    />
+                                )}
+
+                                {message.edited && !message.deleted && (
+                                    <span className="dz-message-edited" title="Edited">edited</span>
+                                )}
+                                {message.forwarded && (
+                                    <span className="dz-message-edited">forwarded</span>
+                                )}
+                            </div>
+
+                            {message.reactions && message.reactions.length > 0 && (
+                                <div className="dz-reactions">
+                                    {message.reactions.map((r) => (
+                                        <button
+                                            type="button"
+                                            key={r.emoji}
+                                            className={`dz-reaction${r.mine ? " is-mine" : ""}`}
+                                            onClick={() => onReact(message, r.emoji)}
+                                            disabled={!canPost}
+                                            title={r.mine ? "Take your reaction off" : "React"}
+                                        >
+                                            <span aria-hidden="true">{r.emoji}</span>
+                                            <span>{r.count}</span>
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+
+                            {message.reply_count > 0 && !isThread && (
+                                <button
+                                    type="button"
+                                    className="dz-thread-link"
+                                    onClick={() => onReply(message)}
+                                >
+                                    {message.reply_count} {message.reply_count === 1 ? "reply" : "replies"}
+                                </button>
+                            )}
+
+                            {!message.deleted && (
+                                <div className="dz-message-tools" role="group" aria-label="Message actions">
+                                    {canPost && (
+                                        <div className="dz-quick">
+                                            {QUICK.map((emoji) => (
+                                                <button
+                                                    type="button"
+                                                    key={emoji}
+                                                    className="dz-icon-button dz-icon-button--sm"
+                                                    onClick={() => onReact(message, emoji)}
+                                                    title={`React ${emoji}`}
+                                                >
+                                                    <span aria-hidden="true">{emoji}</span>
+                                                    <span className="dz-visually-hidden">React {emoji}</span>
+                                                </button>
+                                            ))}
+                                            <span className="dz-icon-button dz-icon-button--sm is-static" aria-hidden="true">
+                                                <FiSmile />
+                                            </span>
+                                        </div>
+                                    )}
+
+                                    {!isThread && canPost && (
+                                        <button
+                                            type="button"
+                                            className="dz-icon-button dz-icon-button--sm"
+                                            onClick={() => onReply(message)}
+                                            title="Reply in a thread"
+                                        >
+                                            <FiCornerUpLeft aria-hidden="true" />
+                                            <span className="dz-visually-hidden">Reply in a thread</span>
+                                        </button>
+                                    )}
+
+                                    {mine && canPost && (
+                                        <button
+                                            type="button"
+                                            className="dz-icon-button dz-icon-button--sm"
+                                            onClick={() => onEdit(message)}
+                                            title="Edit"
+                                        >
+                                            <FiEdit2 aria-hidden="true" />
+                                            <span className="dz-visually-hidden">Edit</span>
+                                        </button>
+                                    )}
+
+                                    {(mine || onDelete.canAlways) && (
+                                        <button
+                                            type="button"
+                                            className="dz-icon-button dz-icon-button--sm dz-icon-button--danger"
+                                            onClick={() => onDelete(message)}
+                                            title={mine ? "Delete" : "Delete as an admin"}
+                                        >
+                                            <FiTrash2 aria-hidden="true" />
+                                            <span className="dz-visually-hidden">
+                                                {mine ? "Delete" : "Delete as an admin"}
+                                            </span>
+                                        </button>
+                                    )}
+
+                                    <span className="dz-icon-button dz-icon-button--sm is-static" aria-hidden="true">
+                                        <FiMoreHorizontal />
+                                    </span>
+                                </div>
+                            )}
+                        </article>
+                    </React.Fragment>
+                );
+            })}
+
+            <div ref={endRef} />
+        </div>
+    );
+}

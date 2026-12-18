@@ -200,7 +200,7 @@ async function loadMessage(messageId, actor, teams) {
         `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_emp_id,
                 m.sender_client_user_id, m.sender_key, m.kind, m.body_text,
                 m.body_html, m.parent_message_id, m.reply_count,
-                m.attachment_count, m.forwarded_from_id,
+                m.attachment_count, m.forwarded_from_id, m.client_nonce,
                 m.created_time, m.edited_time, m.deleted_time, m.deleted_by
            FROM message m
           WHERE m.message_id = ?
