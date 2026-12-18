@@ -213,6 +213,27 @@ async function liveEmployee(emp_id) {
 // Returns null for anyone who fails any part of it. The caller cannot tell
 // which part, and does not need to: the answer to the admin is the same
 // either way.
+// The tiers allowed to change dChat's setup.
+const SETUP_TIERS = Object.freeze(["admin", "subadmin"]);
+
+// The decision, with no database in it, so it can be tested against real row
+// shapes rather than only against an unreachable host.
+//
+// THE TRAP THIS SHAPE EXISTS TO CLOSE, because it already caught us once:
+// toActor has ALREADY turned emp_access_level into a tier and put it in
+// .role. Calling roleTier on that a second time reads perfectly well and
+// returns null for EVERYBODY, including a real Admin, because the map is
+// keyed by the dAdmin labels ("Admin") and not by the tiers ("admin"). The
+// symptom is every setup call refused with "not an eligible admin" and a
+// correct-looking employee row, which sends you looking at the row.
+// Login_server asks the same question the right way: actor.role === "admin".
+function setupActorFrom(row) {
+    const actor = toActor(row);
+    if (!actor || !actor.has_app_access) return null;
+    if (!SETUP_TIERS.includes(actor.role)) return null;
+    return { ...actor, tier: actor.role };
+}
+
 async function setupActor(emp_id) {
     if (typeof emp_id !== "string" || !emp_id.trim()) return null;
     const rows = await q(
@@ -221,13 +242,7 @@ async function setupActor(emp_id) {
           LIMIT 1`,
         [emp_id.trim()]
     );
-    const actor = toActor(rows[0]);
-    if (!actor || !actor.has_app_access) return null;
-
-    const tier = roleTier(actor.role);
-    if (tier !== "admin" && tier !== "subadmin") return null;
-
-    return { ...actor, tier };
+    return setupActorFrom(rows[0]);
 }
 
 // Sign-in lookup. Deliberately does NOT apply the access rule: the sign-in
@@ -566,6 +581,8 @@ module.exports = {
     roleTier,
     liveEmployee,
     setupActor,
+    setupActorFrom,
+    SETUP_TIERS,
     employeeByEmail,
     verifyPassword,
     listLiveEmployees,
