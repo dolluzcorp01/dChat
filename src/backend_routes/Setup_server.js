@@ -28,6 +28,7 @@ const { rateLimit } = require("express-rate-limit");
 const getDBConnection = require("../../config/db");
 const gate = require("../../server/setup/gate");
 const history = require("./utils/setup_history");
+const depr = require("../../server/auth/depr");
 const { DEFAULTS, NOT_YET_IN_FORCE, clearSettingCache, describeSetting } = require("./utils/settings");
 
 const router = express.Router();
@@ -78,6 +79,19 @@ function normalDomain(v) {
     if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,}$/.test(d)) return null;
     return d;
 }
+
+// Domains anyone can get an address at. Allowing one as a client's domain
+// turns "only this client's own people can be invited" into "anybody", and
+// dEpr has at least one client carrying a free mailbox domain today. Not
+// blocked: a tiny client really might run on one, and refusing would just
+// mean somebody works around it. Flagged loudly instead, on the screen and
+// in the trail.
+const PUBLIC_DOMAINS = new Set([
+    "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.in", "ymail.com",
+    "hotmail.com", "outlook.com", "live.com", "msn.com",
+    "icloud.com", "me.com", "aol.com", "protonmail.com", "proton.me",
+    "zoho.com", "mail.com", "gmx.com", "yandex.com", "rediffmail.com",
+]);
 
 const bad = (res, message) => res.status(400).json({ message });
 const notFound = (res) => res.status(404).json({ message: "Not found." });
@@ -139,6 +153,66 @@ router.get("/ping", handle(async (req, res) => {
     });
 }));
 
+// ── The dEpr picker ──────────────────────────────────────────────────────
+// Which company in dEpr is this, so a dChat workspace can be created from
+// what dEpr already knows instead of somebody retyping a name and a domain
+// and getting one of them slightly wrong.
+//
+// READ ONLY, AND THROUGH server/auth/depr.js ONLY. That module refuses to
+// send anything but a SELECT, and dchat_app holds SELECT and nothing else on
+// the four dEpr tables. Nothing here was granted for this feature.
+//
+// Admin only, like creating a client. A Sub Admin cannot create one, so
+// offering them the list would be offering a choice they cannot act on.
+router.get("/depr-clients", handle(async (req, res) => {
+    if (req.setupActor.tier !== "admin") {
+        return res.status(403).json({ message: "Only an Admin can add a client." });
+    }
+
+    const search = typeof req.query.search === "string" ? req.query.search.slice(0, 80) : "";
+
+    let companies;
+    try {
+        companies = await depr.listClientsWithDomains({ search, limit: 200 });
+    } catch (e) {
+        // dEpr being unreachable must not read as "dEpr has no clients",
+        // which would send somebody off to create one by hand that already
+        // exists there.
+        console.error("setup: could not read the dEpr client list:", e.message);
+        return res.status(503).json({
+            message: "dChat cannot reach dEpr right now. You can still add a client by hand.",
+        });
+    }
+
+    // Which of them dChat already has. Read in one go rather than per row.
+    const linkedRows = await q(
+        `SELECT client_id, depr_client_id, name
+           FROM client
+          WHERE depr_client_id IS NOT NULL AND deleted_time IS NULL`
+    );
+    const linked = new Map(linkedRows.map((r) => [String(r.depr_client_id), r]));
+
+    res.json({
+        companies: companies.map((c) => {
+            const already = linked.get(String(c.depr_client_id)) || null;
+            return {
+                ...c,
+                // dEpr says which domain it considers primary. Used rather
+                // than "the first one", which would be alphabetical luck.
+                primary_domain: c.primary_domain && c.domains.includes(c.primary_domain)
+                    ? c.primary_domain
+                    : (c.domains[0] || null),
+                already_added: Boolean(already),
+                linked_client_id: already ? already.client_id : null,
+                linked_name: already ? already.name : null,
+                // Said here rather than worked out on the screen, so the
+                // list of what counts as a public mailbox lives in one place.
+                public_domains: c.domains.filter((d) => PUBLIC_DOMAINS.has(d)),
+            };
+        }),
+    });
+}));
+
 // ── Clients ──────────────────────────────────────────────────────────────
 
 router.get("/clients", handle(async (req, res) => {
@@ -182,16 +256,66 @@ router.post("/clients", handle(async (req, res) => {
 
     const name = text(req.body?.name, 160);
     const shortCode = text(req.body?.short_code, 20);
-    const domain = req.body?.domain ? normalDomain(req.body.domain) : null;
     const deprId = req.body?.depr_client_id ? text(req.body.depr_client_id, 20) : null;
+
+    // One domain or several. A client picked from dEpr brings every domain
+    // dEpr has for it; one typed by hand brings one. Both arrive here, and
+    // the first in the list is the primary.
+    const asked = Array.isArray(req.body?.domains)
+        ? req.body.domains
+        : (req.body?.domain ? [req.body.domain] : []);
+
+    const domains = [];
+    for (const raw of asked.slice(0, 20)) {
+        const d = normalDomain(raw);
+        if (!d) {
+            return bad(res, `"${String(raw).slice(0, 60)}" does not look like an email domain. Use a form like hcltech.com.`);
+        }
+        if (!domains.includes(d)) domains.push(d);
+    }
 
     if (!name) return bad(res, "Enter the client's name.");
     if (!shortCode) return bad(res, "Enter a short code for the client.");
     if (!/^[A-Za-z0-9_-]+$/.test(shortCode)) {
         return bad(res, "A short code can use letters, numbers, hyphens and underscores only.");
     }
-    if (req.body?.domain && !domain) {
-        return bad(res, "That does not look like an email domain. Use a form like hcltech.com.");
+
+    // A dEpr id arriving over the wire is not trusted just because the
+    // dropdown usually sends a good one. An id dEpr does not know would
+    // link the workspace to nothing, and every later screen that reads dEpr
+    // for this client would come up empty with no clue why. So the link is
+    // confirmed against dEpr before it is stored, and a link that cannot be
+    // confirmed is refused rather than written on a guess.
+    if (deprId) {
+        let company = null;
+        try {
+            company = await depr.getClient(deprId);
+        } catch (e) {
+            return res.status(503).json({
+                message: "dChat cannot reach dEpr right now, so it cannot confirm that link."
+                    + " Create the client without it and link it later.",
+            });
+        }
+        if (!company) {
+            return bad(res, "dEpr does not have a client with that id. Pick one from the list again.");
+        }
+    }
+
+    // A domain belongs to one client, so a clash has to be found BEFORE the
+    // client row is written. Otherwise a half-made workspace is left behind
+    // with no domains and somebody has to clean it up.
+    if (domains.length) {
+        const held = await q(
+            `SELECT domain FROM client_domain WHERE domain IN (?) AND removed_time IS NULL`,
+            [domains]
+        );
+        if (held.length) {
+            return res.status(409).json({
+                message: held.length === 1
+                    ? `${held[0].domain} is already mapped to another client.`
+                    : `These domains are already mapped to another client: ${held.map((r) => r.domain).join(", ")}.`,
+            });
+        }
     }
 
     const result = await q(
@@ -201,13 +325,31 @@ router.post("/clients", handle(async (req, res) => {
     );
     const client_id = result.insertId;
 
-    if (domain) {
-        await q(
-            `INSERT INTO client_domain (client_id, domain, is_primary, created_by)
-             VALUES (?, ?, 1, ?)`,
-            [client_id, domain, req.setupActor.emp_id]
+    for (let i = 0; i < domains.length; i += 1) {
+        // A removed row for the same domain may exist from an earlier life,
+        // and the unique key is on the domain alone, so reuse it.
+        const prior = await q(
+            `SELECT domain_id FROM client_domain WHERE domain = ? LIMIT 1`,
+            [domains[i]]
         );
+        if (prior[0]) {
+            await q(
+                `UPDATE client_domain
+                    SET client_id = ?, is_primary = ?, created_by = ?, created_time = NOW(3),
+                        removed_time = NULL, removed_by = NULL
+                  WHERE domain_id = ?`,
+                [client_id, i === 0 ? 1 : 0, req.setupActor.emp_id, prior[0].domain_id]
+            );
+        } else {
+            await q(
+                `INSERT INTO client_domain (client_id, domain, is_primary, created_by)
+                 VALUES (?, ?, ?, ?)`,
+                [client_id, domains[i], i === 0 ? 1 : 0, req.setupActor.emp_id]
+            );
+        }
     }
+
+    const risky = domains.filter((d) => PUBLIC_DOMAINS.has(d));
 
     await history.record(req, {
         actor: req.setupActor,
@@ -215,12 +357,22 @@ router.post("/clients", handle(async (req, res) => {
         entity_type: "client",
         entity_id: String(client_id),
         client_id,
-        summary: domain
-            ? `Workspace created for ${name}, domain ${domain}`
-            : `Workspace created for ${name}, no domain yet`,
+        summary: [
+            `Workspace created for ${name}`,
+            deprId ? `linked to dEpr ${deprId}` : "not linked to dEpr",
+            domains.length
+                ? `${domains.length === 1 ? "domain" : "domains"} ${domains.join(", ")}`
+                : "no domain yet",
+            // In the trail as well as on the screen. Whoever reads this in a
+            // year needs to know the gate was wide for this client.
+            risky.length ? `WARNING: ${risky.join(", ")} is a public mailbox domain` : "",
+        ].filter(Boolean).join(", "),
     });
 
-    res.status(201).json({ client_id, name, short_code: shortCode.toUpperCase() });
+    res.status(201).json({
+        client_id, name, short_code: shortCode.toUpperCase(),
+        domains, depr_client_id: deprId, public_domains: risky,
+    });
 }));
 
 router.get("/clients/:id", handle(async (req, res) => {

@@ -141,6 +141,51 @@ async function domainsForClient(deprClientId) {
     return rows.map((r) => r.domain);
 }
 
+// The same picker, but with each company's domains already attached.
+//
+// WHY THIS EXISTS RATHER THAN CALLING domainsForClient IN A LOOP. The dAdmin
+// picker shows every dEpr company at once with its domains underneath. One
+// query per company would be fifty round trips to build one dropdown, and
+// they would all be to a database dChat is a guest in.
+//
+// GROUP_CONCAT has a length cap (group_concat_max_len, 1024 by default) and
+// silently truncates past it. A company with that many domains does not
+// exist, but a truncated list here would quietly drop a real domain and
+// nobody would see it, so the count comes back separately and the caller can
+// tell. Domains are ordered so the answer is stable between reads.
+async function listClientsWithDomains({ search = "", limit = 50 } = {}) {
+    const cap = Math.max(1, Math.min(200, Number(limit) || 50));
+    const like = `%${String(search).trim()}%`;
+    const rows = await readOnly(
+        `SELECT ${CLIENT_FIELDS},
+                GROUP_CONCAT(d.domain ORDER BY d.domain SEPARATOR ',') AS domain_list,
+                COUNT(d.domain) AS domain_count
+           FROM clients c
+           LEFT JOIN client_domains d ON d.client_id = c.id
+          WHERE c.deleted_at IS NULL
+            AND (c.name LIKE ? OR c.code LIKE ?)
+          GROUP BY c.id, c.code, c.name, c.status, c.primary_domain, c.color_hex
+          ORDER BY c.name
+          LIMIT ?`,
+        [like, like, cap]
+    );
+
+    return rows.map((r) => {
+        const domains = r.domain_list ? String(r.domain_list).split(",") : [];
+        return {
+            depr_client_id: r.depr_client_id,
+            code: r.code,
+            name: r.name,
+            status: r.status,
+            primary_domain: r.primary_domain || null,
+            domains,
+            // True if GROUP_CONCAT cut the list short. The screen says so
+            // rather than showing a shorter list as though it were complete.
+            domains_truncated: Number(r.domain_count) > domains.length,
+        };
+    });
+}
+
 // ── Client-side people ───────────────────────────────────────────────────
 // Who dEpr knows at that company. The Invites screen reads this so an admin
 // can invite a stakeholder dEpr already has, instead of retyping a name and
@@ -222,6 +267,7 @@ module.exports = {
     // needing a database. There is no write function to export.
     readOnly,
     listClients,
+    listClientsWithDomains,
     getClient,
     domainsForClient,
     listStakeholders,

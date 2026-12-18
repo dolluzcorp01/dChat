@@ -62,6 +62,7 @@ const hit = (base, method, pathname, headers = {}, body) =>
 // listed here and therefore without being checked.
 const ROUTES = [
     ["GET", "/ping"],
+    ["GET", "/depr-clients"],
     ["GET", "/clients"],
     ["POST", "/clients"],
     ["GET", "/clients/1"],
@@ -238,7 +239,7 @@ test("every route that names a client checks the scope, and every list filters b
     const blocks = SOURCE.split(/\nrouter\.(?=get|post|patch|put|delete)/).slice(1);
     for (const block of blocks) {
         const head = block.slice(0, block.indexOf("\n"));
-        if (/\/ping/.test(head) || /\/settings/.test(head)) continue;
+        if (/\/ping/.test(head) || /\/settings/.test(head) || /depr-clients/.test(head)) continue;
 
         const namesOne = /:id/.test(head);
         // Creating a client names no client, so the check that belongs there
@@ -330,6 +331,24 @@ test("a domain is checked for an owner before anything is written", () => {
     );
 });
 
+test("a dEpr link is confirmed with dEpr before the client row is written", () => {
+    // The bug this stops: the dropdown normally sends a good dEpr id, but
+    // the id arrives over the wire and a wrong one would link a workspace
+    // to a company that does not exist. Every later screen that reads dEpr
+    // for that client would then come up empty with no clue why.
+    const block = SOURCE.split("router.post(\"/clients\"")[1].split("router.")[0];
+    const confirm = block.indexOf("depr.getClient");
+    const write = block.indexOf("INSERT INTO client ");
+    assert.ok(confirm >= 0, "the dEpr id is stored without ever being confirmed");
+    assert.ok(write >= 0, "the create route no longer inserts a client");
+    assert.ok(confirm < write, "the client is written before the link is confirmed");
+    // dEpr being down must not produce a client linked on a guess.
+    assert.ok(
+        /catch[\s\S]{0,400}?503/.test(block.slice(confirm - 400, confirm + 600)),
+        "dEpr being unreachable does not stop the link being written anyway"
+    );
+});
+
 // ── Sessions ─────────────────────────────────────────────────────────────
 
 test("switching a client user off closes their sessions in the same breath", () => {
@@ -352,16 +371,48 @@ test("an invited person cannot be switched straight to active", () => {
 
 // ── dEpr ─────────────────────────────────────────────────────────────────
 
-test("this file never reaches into dEpr", () => {
-    // Storing a dEpr client id so the two systems can be lined up is fine,
-    // and so is a unique key named after it. Opening the dEpr database from
-    // a setup route is not: dEpr is read only, and the one place allowed to
-    // read it is server/auth/depr.js.
-    assert.ok(!/require\([^)]*depr/i.test(SOURCE), "this file pulls in a dEpr module");
-    assert.ok(!/\bdepr\s*\./i.test(SOURCE.replace(/req\.body\?*\.depr_client_id/g, "")),
-        "a query in here names the dEpr schema");
-    assert.ok(!/DB_NAME_DEPR|getDBConnection\(["'`]depr/i.test(SOURCE),
-        "this file opens a connection to dEpr");
+test("dEpr is reached only through the one module that may read it", () => {
+    // The rule was never "do not touch dEpr": the picker on Configure
+    // Clients has to read it. The rule is that every read goes through
+    // server/auth/depr.js, which refuses to send anything but a SELECT and
+    // runs as an account holding SELECT and nothing else on four tables.
+    //
+    // So: exactly one require of that module, and no second way in.
+    const requires = [...SOURCE.matchAll(/require\(([^)]*)\)/g)].map((m) => m[1].replace(/["'`]/g, "").trim());
+    const deprRequires = requires.filter((r) => /depr/i.test(r));
+    assert.deepEqual(deprRequires, ["../../server/auth/depr"],
+        `dEpr is required from somewhere other than the one module: ${deprRequires.join(", ")}`);
+
+    // No connection of its own, and no SQL naming the dEpr schema.
+    assert.ok(!/getDBConnection\(["'`]depr|DB_NAME_DEPR/i.test(SOURCE),
+        "this file opens its own connection to dEpr");
+
+    // And no statement names a dEpr table, qualified or not. Checked by
+    // table name rather than by scanning SQL strings: a regex that tries to
+    // find the SQL first will happily run past a backtick into a comment,
+    // which is how the first version of this test failed on the word "dEpr"
+    // in a sentence.
+    for (const table of ["clients", "client_domains", "stakeholders", "client_contacts"]) {
+        const qualified = new RegExp(`depr\\s*\\.\\s*\`?${table}\\b`, "i");
+        assert.ok(!qualified.test(SOURCE), `a query names depr.${table}`);
+        const fromJoin = new RegExp(`\\b(FROM|JOIN)\\s+\`?${table}\`?\\b`, "i");
+        assert.ok(!fromJoin.test(SOURCE), `a query reads from ${table}, which is a dEpr table`);
+    }
+});
+
+test("nothing in the setup routes can write to dEpr", () => {
+    // Belt and braces over the module's own guard. Every call into it must
+    // be one of the read functions; a write function does not exist, and a
+    // new one must not be invented here either.
+    const calls = [...SOURCE.matchAll(/\bdepr\.(\w+)\(/g)].map((m) => m[1]);
+    assert.ok(calls.length > 0, "the scan found no dEpr calls, so it proves nothing");
+    const allowed = new Set([
+        "listClients", "listClientsWithDomains", "getClient",
+        "domainsForClient", "listStakeholders", "getStakeholder", "listContacts", "ping",
+    ]);
+    for (const c of calls) {
+        assert.ok(allowed.has(c), `an unknown dEpr call: depr.${c}()`);
+    }
 });
 
 // ── Nothing private is logged ────────────────────────────────────────────
