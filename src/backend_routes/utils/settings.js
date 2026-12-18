@@ -100,7 +100,10 @@ const NOT_YET_IN_FORCE = new Set([
     "escalation_email_copy",
     "away_after_minutes",
     "mailbox_url",
-    "group_member_limit",
+    // group_member_limit came OUT of this list in the same change that
+    // started reading it, which is the contract the note above describes.
+    // Conversations read it when a group chat is created and when somebody
+    // is added to one, so the Settings screen no longer marks it.
     // virus_scan_enabled is NOT in this list. It is read, and the answer is
     // no: it stays off until the server has the memory for a scanner, which
     // is a standing rule rather than a thing waiting to be built. The frozen

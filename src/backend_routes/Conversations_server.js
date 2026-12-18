@@ -1,0 +1,771 @@
+// ============================================================================
+//  CONVERSATIONS. Channels, group chats and one to one DMs.
+//
+//  Mounted at /api/v1/conversations, behind verifyJWT, so every request here
+//  already has a live actor and the team list read for THIS request. No route
+//  in this file reads a team id, a conversation id or a member key from the
+//  request and believes it: every one of them is checked against that list by
+//  utils/conversations, which is the only place the rule lives.
+//
+//  WHAT A 404 MEANS HERE. "Not found" covers three things that must be
+//  indistinguishable from outside: it does not exist, it is in a team you are
+//  not in, and it is private and you are not in it. A 403 on the third would
+//  confirm a private chat exists and would be a slower way of leaking the same
+//  thing. See the header of utils/conversations.js.
+//
+//  NO MESSAGE TEXT IS READ, WRITTEN OR LOGGED IN THIS FILE. Messages are the
+//  next step. The only thing here that touches the message table is a count
+//  of unread, which reads ids and never a body.
+//
+//  WHAT THIS DOES NOT DO YET, said plainly rather than left to be discovered:
+//  there is no message, so a conversation created here is an empty room. The
+//  sidebar can draw it, people can be put in it and taken out of it, and
+//  nobody can see one that is not theirs. That last part is the point of
+//  building this before the first message is sent rather than after.
+// ============================================================================
+
+const express = require("express");
+const { rateLimit } = require("express-rate-limit");
+
+const getDBConnection = require("../../config/db");
+const { verifyJWT } = require("./Login_server");
+const dadmin = require("../../server/auth/dadmin");
+const bus = require("../../server/realtime/bus");
+const { getSetting } = require("./utils/settings");
+const conv = require("./utils/conversations");
+
+const router = express.Router();
+
+const db = () => getDBConnection(process.env.DB_NAME);
+
+const q = (sql, params = []) =>
+    new Promise((resolve, reject) =>
+        db().query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
+    );
+
+// Creating rooms is not something anybody does in bulk. This is a ceiling on
+// a script, not on a person: a hundred a minute is far more than the busiest
+// real use and far less than a loop.
+const writeLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 100,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Too many changes. Please slow down." },
+});
+
+router.use(verifyJWT);
+
+const NOT_FOUND = "Conversation not found.";
+
+// ── Small helpers ────────────────────────────────────────────────────────
+
+const trim = (v, max) => String(v === undefined || v === null ? "" : v).trim().slice(0, max);
+
+// A channel name people can tell apart. Slack's rules without the slug: no
+// leading or trailing space, no newlines, something in it.
+function cleanName(value) {
+    const name = trim(value, 120).replace(/\s+/g, " ");
+    return name.length >= 1 ? name : null;
+}
+
+// What the browser is allowed to know about a conversation. Built here rather
+// than returning the row, so a column added to the table later is not served
+// to everybody by accident.
+function present(row, actor) {
+    const rights = conv.can(row, actor);
+    return {
+        conversation_id: Number(row.conversation_id),
+        team_id: Number(row.team_id),
+        team_name: row.team_name,
+        kind: row.kind,
+        name: row.name,
+        topic: row.topic,
+        is_private: Boolean(row.is_private),
+        is_member: Boolean(row.conv_member_id),
+        my_role: row.role || null,
+        is_starred: Boolean(row.is_starred),
+        muted_until: row.muted_until,
+        notify_pref: row.notify_pref || "all",
+        sort_order: row.sort_order === undefined ? 0 : Number(row.sort_order),
+        last_read_message_id: row.last_read_message_id === null || row.last_read_message_id === undefined
+            ? null : Number(row.last_read_message_id),
+        last_message_id: row.last_message_id === null ? null : Number(row.last_message_id),
+        last_message_time: row.last_message_time,
+        member_count: row.member_count === undefined ? undefined : Number(row.member_count),
+        unread: row.unread === undefined ? undefined : Number(row.unread),
+        archived: Boolean(row.archived_time),
+        created_by: row.created_by,
+        created_time: row.created_time,
+        can: rights,
+    };
+}
+
+// Everybody who should hear about a change to this conversation. Read from
+// the database, never from the request.
+const audienceOf = (conversationId) =>
+    conv.memberKeysOf(conversationId).then((rows) => rows.map((r) => r.member_key));
+
+// The admins who are in this team and who, by the rule in the plan, belong in
+// every channel and every group inside it. Never in a DM.
+//
+// The dAdmin tier is the source of truth and it is read through the coupling
+// module, which is the only thing in dChat allowed to read an employee row.
+// A team with no admin mapped to it gets nobody: this adds people who are
+// ALREADY in the team, it does not widen the team.
+async function autoAddKeys(teamId, excludeKey) {
+    const rows = await q(
+        `SELECT emp_id FROM team_member
+          WHERE team_id = ? AND member_type = 'employee' AND removed_time IS NULL`,
+        [Number(teamId)]
+    );
+    if (!rows.length) return [];
+
+    const staff = await dadmin.listLiveEmployees();
+    const adminIds = new Set(
+        staff.filter((p) => p.role === "admin").map((p) => p.emp_id)
+    );
+
+    return rows
+        .map((r) => r.emp_id)
+        .filter((id) => adminIds.has(id))
+        .map((id) => `e:${id}`)
+        .filter((key) => key !== excludeKey);
+}
+
+// One membership row. Re-adding somebody who was removed clears the removal
+// rather than inserting a second row, which is what the unique key on
+// (conversation_id, member_key) requires and what "they are back" means.
+async function addMember(conversationId, memberKey, { role = "member", autoAdded = false, addedBy }) {
+    const parts = conv.splitMemberKey(memberKey);
+    if (!parts) return false;
+
+    await q(
+        `INSERT INTO conversation_member
+              (conversation_id, member_type, emp_id, client_user_id, role,
+               auto_added, added_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+               removed_time = NULL,
+               removed_by   = NULL,
+               role         = VALUES(role),
+               auto_added   = VALUES(auto_added),
+               added_by     = VALUES(added_by),
+               added_time   = CURRENT_TIMESTAMP(3)`,
+        [
+            Number(conversationId), parts.member_type, parts.emp_id, parts.client_user_id,
+            role, autoAdded ? 1 : 0, addedBy,
+        ]
+    );
+    return true;
+}
+
+// ── GET / ────────────────────────────────────────────────────────────────
+// The sidebar. Everything this person may see, across every team they are in,
+// in the order the sidebar draws it: starred first, then their own drag
+// order, then most recently spoken in.
+router.get("/", async (req, res) => {
+    try {
+        const rows = await conv.listConversations(req.actor, req.teams);
+        res.json({ conversations: rows.map((r) => present(r, req.actor)) });
+    } catch (e) {
+        console.error("conversations list failed:", e.message);
+        res.status(503).json({ message: "Could not load your conversations. Try again shortly." });
+    }
+});
+
+// ── POST / ───────────────────────────────────────────────────────────────
+// Create a channel, a group chat or a DM.
+//
+// A DM IS IDEMPOTENT AND THE OTHER TWO ARE NOT. Asking for a DM that already
+// exists returns the existing one rather than refusing, because "message this
+// person" is a thing the front end does every time somebody is clicked and
+// there is only ever one DM between two people in a team. The unique key on
+// (team_id, dm_key) is what makes that true even when both of them click at
+// the same moment: the loser of the race reads the winner's row back.
+router.post("/", writeLimiter, async (req, res) => {
+    const teamId = Number(req.body?.team_id);
+    const kind = trim(req.body?.kind, 10);
+    const wantPrivate = Boolean(req.body?.is_private);
+    const asked = Array.isArray(req.body?.members) ? req.body.members : [];
+
+    if (!["channel", "group", "dm"].includes(kind)) {
+        return res.status(400).json({ message: "Choose a channel, a group chat or a direct message." });
+    }
+    if (!Number.isInteger(teamId) || !req.teams.includes(teamId)) {
+        // Same answer as a team that does not exist. A team id is a thing
+        // somebody can count upwards through.
+        return res.status(404).json({ message: "Team not found." });
+    }
+
+    const me = conv.memberKeyOf(req.actor);
+    if (!me) return res.status(401).json({ message: "Not signed in." });
+
+    // Clients do not run channels. See the rule in utils/conversations.js.
+    if (kind === "channel" && req.actor.kind !== "employee") {
+        return res.status(403).json({ message: "Only Dolluz staff can create a channel." });
+    }
+
+    try {
+        // Everybody named has to already be in the team. This is the check
+        // that stops a request naming somebody outside the wall from putting
+        // them inside one of its rooms.
+        const invited = [...new Set(asked.map((k) => trim(k, 40)))].filter((k) => k && k !== me);
+        for (const key of invited) {
+            if (!conv.splitMemberKey(key)) {
+                return res.status(400).json({ message: "One of the people named is not valid." });
+            }
+            if (!(await conv.isTeamMember(teamId, key))) {
+                return res.status(400).json({ message: "Everybody in a conversation has to be in the team first." });
+            }
+        }
+
+        // ── DM ───────────────────────────────────────────────────────────
+        if (kind === "dm") {
+            if (invited.length !== 1) {
+                return res.status(400).json({ message: "A direct message is between two people." });
+            }
+            const dmKey = conv.dmKeyFor(me, invited[0]);
+            if (!dmKey) return res.status(400).json({ message: "A direct message is between two people." });
+
+            const existing = await q(
+                `SELECT conversation_id FROM conversation
+                  WHERE team_id = ? AND dm_key = ? AND deleted_time IS NULL
+                  LIMIT 1`,
+                [teamId, dmKey]
+            );
+
+            let id = existing[0] ? Number(existing[0].conversation_id) : null;
+            if (!id) {
+                try {
+                    const made = await q(
+                        `INSERT INTO conversation (team_id, kind, is_private, dm_key, created_by)
+                         VALUES (?, 'dm', 1, ?, ?)`,
+                        [teamId, dmKey, me]
+                    );
+                    id = Number(made.insertId);
+                } catch (err) {
+                    // Both of them clicked at once. The unique key refused the
+                    // second insert, which is exactly what it is for, so read
+                    // back the one that won rather than failing the loser.
+                    if (err && err.code === "ER_DUP_ENTRY") {
+                        const again = await q(
+                            `SELECT conversation_id FROM conversation
+                              WHERE team_id = ? AND dm_key = ? LIMIT 1`,
+                            [teamId, dmKey]
+                        );
+                        id = again[0] ? Number(again[0].conversation_id) : null;
+                    }
+                    if (!id) throw err;
+                }
+                // Both people, both as plain members. A DM has no owner.
+                await addMember(id, me, { addedBy: me });
+                await addMember(id, invited[0], { addedBy: me });
+            }
+
+            const row = await conv.loadConversation(id, req.actor, req.teams);
+            if (!row) return res.status(404).json({ message: NOT_FOUND });
+            bus.toMembers(await audienceOf(id), "conversation:new", { conversation_id: id });
+            return res.status(existing[0] ? 200 : 201).json({ conversation: present(row, req.actor) });
+        }
+
+        // ── Channel and group ────────────────────────────────────────────
+        let name = null;
+        if (kind === "channel") {
+            name = cleanName(req.body?.name);
+            if (!name) return res.status(400).json({ message: "Give the channel a name." });
+
+            // Two channels with the same name in one team is a thing people
+            // ask about rather than a thing they want. Checked here rather
+            // than by a unique key, because the table also holds groups and
+            // DMs, which have no name and must not be constrained by one.
+            const clash = await q(
+                `SELECT conversation_id FROM conversation
+                  WHERE team_id = ? AND kind = 'channel' AND name = ?
+                    AND deleted_time IS NULL
+                  LIMIT 1`,
+                [teamId, name]
+            );
+            if (clash.length) {
+                return res.status(409).json({ message: "A channel with that name already exists in this team." });
+            }
+        } else {
+            // A group may be named, and usually is not. Its name on screen is
+            // whoever is in it.
+            name = req.body?.name ? cleanName(req.body.name) : null;
+            if (invited.length < 1) {
+                return res.status(400).json({ message: "Pick at least one person for the group." });
+            }
+        }
+
+        const extras = await autoAddKeys(teamId, me);
+        const everyone = [...new Set([me, ...invited, ...extras])];
+
+        // The limit counts everybody in the room, employees and client users
+        // alike, which is what the setting's own comment promises.
+        if (kind === "group") {
+            const limit = Number(await getSetting("group_member_limit")) || 12;
+            if (everyone.length > limit) {
+                return res.status(400).json({
+                    message: `A group chat holds up to ${limit} people, and this one would have ${everyone.length}.`,
+                });
+            }
+        }
+
+        const made = await q(
+            `INSERT INTO conversation (team_id, kind, name, topic, is_private, created_by)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [
+                teamId, kind, name, trim(req.body?.topic, 255) || null,
+                kind === "group" ? 1 : (wantPrivate ? 1 : 0),
+                me,
+            ]
+        );
+        const id = Number(made.insertId);
+
+        await addMember(id, me, { role: "owner", addedBy: me });
+        for (const key of invited) await addMember(id, key, { addedBy: me });
+        for (const key of extras) await addMember(id, key, { autoAdded: true, addedBy: "SYSTEM" });
+
+        const row = await conv.loadConversation(id, req.actor, req.teams);
+
+        // A public channel is news to the whole team. Anything else is news
+        // only to the people in it.
+        if (kind === "channel" && !row.is_private) {
+            bus.toTeam(teamId, "conversation:new", { conversation_id: id, team_id: teamId });
+        } else {
+            bus.toMembers(await audienceOf(id), "conversation:new", { conversation_id: id, team_id: teamId });
+        }
+
+        res.status(201).json({ conversation: present(row, req.actor) });
+    } catch (e) {
+        console.error("conversation create failed:", e.message);
+        res.status(503).json({ message: "Could not create that conversation. Try again shortly." });
+    }
+});
+
+// ── GET /:id ─────────────────────────────────────────────────────────────
+// One conversation and who is in it. The member list is the answer to "who
+// can see what I say here", so it is shown to everybody who may read the
+// conversation, including clients: a client who cannot see who is in the room
+// cannot judge what to put in it.
+router.get("/:id", async (req, res) => {
+    try {
+        const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!row) return res.status(404).json({ message: NOT_FOUND });
+
+        const members = await conv.memberKeysOf(row.conversation_id);
+
+        // Names come from the two directories, each through its own module.
+        const empIds = members.filter((m) => m.member_type === "employee").map((m) => m.emp_id);
+        const userIds = members.filter((m) => m.member_type === "client_user").map((m) => m.client_user_id);
+
+        const staff = empIds.length ? await dadmin.listActiveEmployees() : [];
+        const byEmp = new Map(staff.map((p) => [p.emp_id, p]));
+
+        const users = userIds.length
+            ? await q(
+                `SELECT client_user_id, first_name, last_name, email, status
+                   FROM client_user
+                  WHERE client_user_id IN (?) AND deleted_time IS NULL`,
+                [userIds]
+            )
+            : [];
+        const byUser = new Map(users.map((u) => [Number(u.client_user_id), u]));
+
+        res.json({
+            conversation: present(row, req.actor),
+            members: members.map((m) => {
+                if (m.member_type === "employee") {
+                    const p = byEmp.get(m.emp_id);
+                    return {
+                        member_key: m.member_key, kind: "employee", id: m.emp_id,
+                        name: p ? p.name : m.emp_id, role: m.role,
+                        auto_added: Boolean(m.auto_added), side: "Dolluz",
+                    };
+                }
+                const u = byUser.get(Number(m.client_user_id));
+                const name = u ? `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.email : "";
+                return {
+                    member_key: m.member_key, kind: "client", id: Number(m.client_user_id),
+                    name, role: m.role, auto_added: Boolean(m.auto_added), side: "Client",
+                };
+            }),
+        });
+    } catch (e) {
+        console.error("conversation read failed:", e.message);
+        res.status(503).json({ message: "Could not load that conversation. Try again shortly." });
+    }
+});
+
+// ── PATCH /:id ───────────────────────────────────────────────────────────
+// Rename, or change the topic.
+router.patch("/:id", writeLimiter, async (req, res) => {
+    try {
+        const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!row) return res.status(404).json({ message: NOT_FOUND });
+
+        const rights = conv.can(row, req.actor);
+        if (!rights.rename) {
+            return res.status(403).json({
+                message: row.kind === "dm"
+                    ? "A direct message cannot be renamed."
+                    : "You cannot rename this conversation.",
+            });
+        }
+
+        const sets = [];
+        const params = [];
+
+        if (req.body?.name !== undefined) {
+            const name = cleanName(req.body.name);
+            if (row.kind === "channel" && !name) {
+                return res.status(400).json({ message: "Give the channel a name." });
+            }
+            if (name && row.kind === "channel") {
+                const clash = await q(
+                    `SELECT conversation_id FROM conversation
+                      WHERE team_id = ? AND kind = 'channel' AND name = ?
+                        AND conversation_id <> ? AND deleted_time IS NULL
+                      LIMIT 1`,
+                    [row.team_id, name, row.conversation_id]
+                );
+                if (clash.length) {
+                    return res.status(409).json({ message: "A channel with that name already exists in this team." });
+                }
+            }
+            sets.push("name = ?");
+            params.push(name);
+        }
+
+        if (req.body?.topic !== undefined) {
+            sets.push("topic = ?");
+            params.push(trim(req.body.topic, 255) || null);
+        }
+
+        if (!sets.length) return res.status(400).json({ message: "Nothing to change." });
+
+        await q(
+            `UPDATE conversation SET ${sets.join(", ")}, updated_by = ?
+              WHERE conversation_id = ?`,
+            [...params, conv.memberKeyOf(req.actor), row.conversation_id]
+        );
+
+        const after = await conv.loadConversation(row.conversation_id, req.actor, req.teams);
+        bus.toMembers(await audienceOf(row.conversation_id), "conversation:updated", {
+            conversation_id: Number(row.conversation_id),
+        });
+        res.json({ conversation: present(after, req.actor) });
+    } catch (e) {
+        console.error("conversation update failed:", e.message);
+        res.status(503).json({ message: "Could not save that change. Try again shortly." });
+    }
+});
+
+// ── POST /:id/archive and /:id/unarchive ─────────────────────────────────
+// Archived, never deleted. A conversation with history in it is a record, and
+// CLAUDE.md asks that anything a person can create they can also put away.
+// Putting it away is reversible, which is why there are two routes and not a
+// toggle: a toggle on a slow connection archives twice and nobody can tell.
+for (const [path, archiving] of [["/:id/archive", true], ["/:id/unarchive", false]]) {
+    router.post(path, writeLimiter, async (req, res) => {
+        try {
+            const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+            if (!row) return res.status(404).json({ message: NOT_FOUND });
+
+            if (!conv.can(row, req.actor).archive) {
+                return res.status(403).json({
+                    message: row.kind === "dm"
+                        ? "A direct message cannot be archived. Mute it instead."
+                        : "You cannot archive this conversation.",
+                });
+            }
+
+            await q(
+                archiving
+                    ? `UPDATE conversation SET archived_time = NOW(3), archived_by = ?, updated_by = ?
+                        WHERE conversation_id = ? AND archived_time IS NULL`
+                    : `UPDATE conversation SET archived_time = NULL, archived_by = NULL, updated_by = ?
+                        WHERE conversation_id = ?`,
+                archiving
+                    ? [conv.memberKeyOf(req.actor), conv.memberKeyOf(req.actor), row.conversation_id]
+                    : [conv.memberKeyOf(req.actor), row.conversation_id]
+            );
+
+            const after = await conv.loadConversation(row.conversation_id, req.actor, req.teams);
+            bus.toMembers(await audienceOf(row.conversation_id), "conversation:updated", {
+                conversation_id: Number(row.conversation_id),
+            });
+            res.json({ conversation: present(after, req.actor) });
+        } catch (e) {
+            console.error("conversation archive failed:", e.message);
+            res.status(503).json({ message: "Could not save that change. Try again shortly." });
+        }
+    });
+}
+
+// ── POST /:id/members ────────────────────────────────────────────────────
+router.post("/:id/members", writeLimiter, async (req, res) => {
+    try {
+        const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!row) return res.status(404).json({ message: NOT_FOUND });
+
+        if (!conv.can(row, req.actor).manageMembers) {
+            return res.status(403).json({
+                message: row.kind === "dm"
+                    ? "A direct message is between two people. Start a group chat instead."
+                    : "You cannot change who is in this conversation.",
+            });
+        }
+
+        const asked = Array.isArray(req.body?.members) ? req.body.members : [];
+        const keys = [...new Set(asked.map((k) => trim(k, 40)))].filter(Boolean);
+        if (!keys.length) return res.status(400).json({ message: "Pick somebody to add." });
+
+        for (const key of keys) {
+            if (!conv.splitMemberKey(key)) {
+                return res.status(400).json({ message: "One of the people named is not valid." });
+            }
+            // The team wall again, for the person being added rather than the
+            // person asking. This is the line that stops a conversation being
+            // used as a door into a team.
+            if (!(await conv.isTeamMember(row.team_id, key))) {
+                return res.status(400).json({ message: "Everybody in a conversation has to be in the team first." });
+            }
+        }
+
+        if (row.kind === "group") {
+            const already = await conv.memberKeysOf(row.conversation_id);
+            const after = new Set([...already.map((m) => m.member_key), ...keys]);
+            const limit = Number(await getSetting("group_member_limit")) || 12;
+            if (after.size > limit) {
+                return res.status(400).json({
+                    message: `A group chat holds up to ${limit} people, and this one would have ${after.size}.`,
+                });
+            }
+        }
+
+        for (const key of keys) {
+            await addMember(row.conversation_id, key, { addedBy: conv.memberKeyOf(req.actor) });
+        }
+
+        const audience = await audienceOf(row.conversation_id);
+        bus.toMembers(audience, "conversation:updated", { conversation_id: Number(row.conversation_id) });
+        res.json({ added: keys.length, members: audience });
+    } catch (e) {
+        console.error("conversation add member failed:", e.message);
+        res.status(503).json({ message: "Could not add them. Try again shortly." });
+    }
+});
+
+// ── DELETE /:id/members/:key ─────────────────────────────────────────────
+// Removal is soft: removed_time is set and the row stays, so "X was removed"
+// can be drawn and so re-adding somebody clears the removal rather than
+// making a second row.
+router.delete("/:id/members/:key", writeLimiter, async (req, res) => {
+    try {
+        const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!row) return res.status(404).json({ message: NOT_FOUND });
+
+        if (!conv.can(row, req.actor).manageMembers) {
+            return res.status(403).json({ message: "You cannot change who is in this conversation." });
+        }
+
+        const key = trim(req.params.key, 40);
+        if (!conv.splitMemberKey(key)) {
+            return res.status(400).json({ message: "That person is not valid." });
+        }
+        if (key === conv.memberKeyOf(req.actor)) {
+            return res.status(400).json({ message: "To take yourself out, leave the conversation." });
+        }
+
+        const members = await conv.memberKeysOf(row.conversation_id);
+        const target = members.find((m) => m.member_key === key);
+        if (!target) return res.status(404).json({ message: "They are not in this conversation." });
+
+        // An admin who is in by the rule cannot be taken out by hand, the way
+        // the frozen screen says "Always in" for a team. Removing them would
+        // last until the next time the rule was applied and would read as a
+        // bug both times.
+        if (target.auto_added) {
+            return res.status(409).json({
+                message: "Dolluz admins are in every channel and group chat and cannot be removed here.",
+            });
+        }
+
+        await q(
+            `UPDATE conversation_member
+                SET removed_time = NOW(3), removed_by = ?
+              WHERE conversation_id = ? AND member_key = ? AND removed_time IS NULL`,
+            [conv.memberKeyOf(req.actor), row.conversation_id, key]
+        );
+
+        // The person removed is told too, so their sidebar drops it rather
+        // than keeping a room they can no longer open.
+        bus.toMembers([...(await audienceOf(row.conversation_id)), key], "conversation:updated", {
+            conversation_id: Number(row.conversation_id),
+        });
+        res.json({ removed: key });
+    } catch (e) {
+        console.error("conversation remove member failed:", e.message);
+        res.status(503).json({ message: "Could not remove them. Try again shortly." });
+    }
+});
+
+// ── POST /:id/leave ──────────────────────────────────────────────────────
+router.post("/:id/leave", writeLimiter, async (req, res) => {
+    try {
+        const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!row) return res.status(404).json({ message: NOT_FOUND });
+
+        if (!conv.can(row, req.actor).leave) {
+            return res.status(403).json({
+                message: row.kind === "dm"
+                    ? "A direct message cannot be left. Mute it instead."
+                    : "You are not in this conversation.",
+            });
+        }
+
+        const me = conv.memberKeyOf(req.actor);
+        const members = await conv.memberKeysOf(row.conversation_id);
+        const mine = members.find((m) => m.member_key === me);
+
+        if (mine && mine.auto_added) {
+            return res.status(409).json({
+                message: "You are in this conversation as a Dolluz admin and cannot leave it.",
+            });
+        }
+
+        // The last owner of a group leaving would leave nobody able to manage
+        // it. Said rather than silently handed on, because who runs a group
+        // chat is the owner's decision to make.
+        if (row.kind === "group" && mine && mine.role === "owner") {
+            const others = members.filter((m) => m.member_key !== me);
+            if (others.length) {
+                const owners = others.filter((m) => m.role === "owner");
+                if (!owners.length) {
+                    return res.status(409).json({
+                        message: "Make somebody else an owner before you leave, or archive the group.",
+                    });
+                }
+            }
+        }
+
+        await q(
+            `UPDATE conversation_member
+                SET removed_time = NOW(3), removed_by = ?
+              WHERE conversation_id = ? AND member_key = ? AND removed_time IS NULL`,
+            [me, row.conversation_id, me]
+        );
+
+        bus.toMembers([...(await audienceOf(row.conversation_id)), me], "conversation:updated", {
+            conversation_id: Number(row.conversation_id),
+        });
+        res.json({ left: true });
+    } catch (e) {
+        console.error("conversation leave failed:", e.message);
+        res.status(503).json({ message: "Could not leave. Try again shortly." });
+    }
+});
+
+// ── PATCH /:id/prefs ─────────────────────────────────────────────────────
+// One person's own view: starred, muted, where it sits in their sidebar, and
+// what it notifies them about. Nobody else is affected and nobody else is
+// told, which is why this route emits nothing.
+//
+// Only a member has a view to change. Somebody reading a public channel they
+// have not joined has no row to put it in, and starring would silently do
+// nothing, so it says so instead.
+router.patch("/:id/prefs", writeLimiter, async (req, res) => {
+    try {
+        const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!row) return res.status(404).json({ message: NOT_FOUND });
+        if (!row.conv_member_id) {
+            return res.status(409).json({ message: "Join this channel first." });
+        }
+
+        const sets = [];
+        const params = [];
+
+        if (req.body?.is_starred !== undefined) {
+            sets.push("is_starred = ?");
+            params.push(req.body.is_starred ? 1 : 0);
+        }
+        if (req.body?.notify_pref !== undefined) {
+            const pref = trim(req.body.notify_pref, 10);
+            if (!["all", "mentions", "none"].includes(pref)) {
+                return res.status(400).json({ message: "Choose all messages, mentions only, or nothing." });
+            }
+            sets.push("notify_pref = ?");
+            params.push(pref);
+        }
+        if (req.body?.sort_order !== undefined) {
+            const order = Number(req.body.sort_order);
+            if (!Number.isInteger(order)) {
+                return res.status(400).json({ message: "That position is not valid." });
+            }
+            sets.push("sort_order = ?");
+            params.push(order);
+        }
+        if (req.body?.mute_minutes !== undefined) {
+            const minutes = Number(req.body.mute_minutes);
+            if (!Number.isFinite(minutes) || minutes < 0) {
+                return res.status(400).json({ message: "That mute length is not valid." });
+            }
+            // 0 means unmute, said in one number rather than a second field.
+            if (minutes === 0) {
+                sets.push("muted_until = NULL");
+            } else {
+                sets.push("muted_until = DATE_ADD(NOW(3), INTERVAL ? MINUTE)");
+                params.push(Math.min(Math.round(minutes), 60 * 24 * 365));
+            }
+        }
+
+        if (!sets.length) return res.status(400).json({ message: "Nothing to change." });
+
+        await q(
+            `UPDATE conversation_member SET ${sets.join(", ")}
+              WHERE conv_member_id = ?`,
+            [...params, row.conv_member_id]
+        );
+
+        const after = await conv.loadConversation(row.conversation_id, req.actor, req.teams);
+        res.json({ conversation: present(after, req.actor) });
+    } catch (e) {
+        console.error("conversation prefs failed:", e.message);
+        res.status(503).json({ message: "Could not save that change. Try again shortly." });
+    }
+});
+
+// ── POST /:id/join ───────────────────────────────────────────────────────
+// A public channel is readable by the team; joining is what puts it in
+// somebody's sidebar and gives them a row to keep their own view in.
+router.post("/:id/join", writeLimiter, async (req, res) => {
+    try {
+        const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!row) return res.status(404).json({ message: NOT_FOUND });
+        if (row.conv_member_id) return res.json({ joined: true });
+
+        // loadConversation only returns a non-member row for a public
+        // channel, so this is the only case that can reach here. Said out
+        // loud anyway, because that is a property of another file.
+        if (row.kind !== "channel" || row.is_private) {
+            return res.status(403).json({ message: "You cannot join this conversation." });
+        }
+
+        const me = conv.memberKeyOf(req.actor);
+        await addMember(row.conversation_id, me, { addedBy: me });
+
+        bus.toMembers(await audienceOf(row.conversation_id), "conversation:updated", {
+            conversation_id: Number(row.conversation_id),
+        });
+
+        const after = await conv.loadConversation(row.conversation_id, req.actor, req.teams);
+        res.status(201).json({ conversation: present(after, req.actor) });
+    } catch (e) {
+        console.error("conversation join failed:", e.message);
+        res.status(503).json({ message: "Could not join. Try again shortly." });
+    }
+});
+
+module.exports = router;

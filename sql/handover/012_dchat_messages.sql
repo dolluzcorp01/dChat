@@ -585,7 +585,7 @@ CREATE TABLE IF NOT EXISTS `draft` (
 --  Checks. Read all five answers.
 -- ============================================================================
 
--- 1. Expect 24 tables now: the 13 from 007, client_domain from 008,
+-- 1. Expect 25 tables now: the 13 from 007, client_domain from 008,
 --    admin_page_visit from 011, and the 10 created here.
 SELECT COUNT(*) AS tables_total
 FROM `information_schema`.`TABLES`

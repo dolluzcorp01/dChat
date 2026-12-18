@@ -323,6 +323,18 @@ app.use("/api/v1/login", require("./src/backend_routes/Login_server"));
 // See server/setup/gate.js.
 app.use("/api/v1/setup", require("./src/backend_routes/Setup_server"));
 
+// Phase 2. Both behind verifyJWT, inside the files themselves rather than
+// here, so a route cannot be added to either without the gate: mounting the
+// middleware at this line would make it something a new router could be
+// written outside of.
+//
+// Workspaces are the teams somebody is in, conversations are the rooms inside
+// them. Neither reads a team id from the request and believes it; see the
+// header of src/backend_routes/utils/conversations.js for the one rule both
+// of them go through.
+app.use("/api/v1/workspaces", require("./src/backend_routes/Workspaces_server"));
+app.use("/api/v1/conversations", require("./src/backend_routes/Conversations_server"));
+
 // ── Housekeeping ─────────────────────────────────────────────────────────
 // The lockout table should be the size of "who is having trouble right now",
 // not a growing list of every address anybody has ever typed at the sign-in
@@ -415,6 +427,12 @@ const server = app.listen(port);
 // Everything about why this exists - the connect check, the per-event check
 // and the sixty second sweep - is in the header of the gateway itself.
 const realtime = require("./server/realtime/gateway").attach(server);
+
+// Hand the attached gateway to the small box the routes read it out of, so a
+// route can announce a change without reaching for a global and without
+// holding a reference to something that did not exist when it was required.
+// See server/realtime/bus.js.
+require("./server/realtime/bus").set(realtime);
 
 // Shut the sweep and the open connections down cleanly, so a restart does
 // not leave the directory being polled by a process that is going away.
