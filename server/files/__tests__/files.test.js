@@ -64,10 +64,19 @@ const CONVERSATIONS = [
     { conversation_id: 2001, team_id: 21, kind: "channel", name: "beta-general", is_private: 0, dm_key: null, archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null, created_by: "e:TEST_EMP2" },
 ];
 
+// A one to one chat, which has no name of its own. It is here so the
+// Files screen can be tested on the case it would otherwise get wrong.
+CONVERSATIONS.push({ conversation_id: 1501, team_id: 11, kind: "dm", name: null, is_private: 1, dm_key: "e:TEST_EMP1|e:TEST_EMP2", archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null, created_by: "e:TEST_EMP1" });
+
 const CONV_MEMBERS = [
     { conv_member_id: 1, conversation_id: 1001, member_key: "e:TEST_EMP1", member_type: "employee", emp_id: "TEST_EMP1", client_user_id: null, role: "owner", auto_added: 0, last_read_message_id: null, is_starred: 0, muted_until: null, sort_order: 0, notify_pref: "all", removed_time: null },
     { conv_member_id: 2, conversation_id: 2001, member_key: "e:TEST_EMP2", member_type: "employee", emp_id: "TEST_EMP2", client_user_id: null, role: "owner", auto_added: 0, last_read_message_id: null, is_starred: 0, muted_until: null, sort_order: 0, notify_pref: "all", removed_time: null },
 ];
+
+CONV_MEMBERS.push(
+    { conv_member_id: 3, conversation_id: 1501, member_key: "e:TEST_EMP1", member_type: "employee", emp_id: "TEST_EMP1", client_user_id: null, role: "member", auto_added: 0, last_read_message_id: null, is_starred: 0, muted_until: null, sort_order: 0, notify_pref: "all", removed_time: null },
+    { conv_member_id: 4, conversation_id: 1501, member_key: "e:TEST_EMP2", member_type: "employee", emp_id: "TEST_EMP2", client_user_id: null, role: "member", auto_added: 0, last_read_message_id: null, is_starred: 0, muted_until: null, sort_order: 0, notify_pref: "all", removed_time: null },
+);
 
 const MESSAGES = [];
 const ATTACHMENTS = [];
@@ -133,6 +142,34 @@ function answer(sql, params) {
     }
     if (/FROM login_session_revoke/.test(s)) return [];
 
+    // The sidebar's list of conversations, which is also the wall the
+    // Files screen is built inside. One query in the real helper, one
+    // branch here.
+    // The members of several conversations at once, for naming a DM.
+    if (/FROM conversation_member WHERE conversation_id IN/.test(s)) {
+        const ids = list(params[0]).map(Number);
+        return CONV_MEMBERS.filter(
+            (m) => ids.includes(Number(m.conversation_id)) && !m.removed_time
+        );
+    }
+
+    if (/FROM conversation c JOIN team t/.test(s)) {
+        const [key, , teams] = params;
+        const wanted = list(teams).map(Number);
+        return CONVERSATIONS.filter((c) => {
+            if (c.deleted_time) return false;
+            if (!wanted.includes(Number(c.team_id))) return false;
+            const mine = CONV_MEMBERS.some(
+                (m) => Number(m.conversation_id) === Number(c.conversation_id)
+                    && m.member_key === key && !m.removed_time
+            );
+            return mine || (c.kind === "channel" && !c.is_private);
+        }).map((c) => {
+            const team = TEAMS.find((t) => Number(t.team_id) === Number(c.team_id));
+            return { ...c, team_name: team ? team.name : null, client_id: team ? team.client_id : null, unread: 0, member_count: 1 };
+        });
+    }
+
     // ── Attachments ──────────────────────────────────────────────────────
     if (/^INSERT INTO message_attachment/i.test(s)) {
         const id = ++nextId;
@@ -155,6 +192,46 @@ function answer(sql, params) {
             deleted_time: null,
         });
         return { insertId: id, affectedRows: 1 };
+    }
+
+    // The Files screen: a page of sent files, newest first, inside the
+    // wall. Written out rather than waved at, because what this suite is
+    // really testing is which rows come back and which never do.
+    if (/FROM message_attachment a JOIN message m/.test(s)) {
+        const rest = [...params];
+        const allowed = list(rest.shift()).map(Number);
+        const before = /a\.attachment_id < \?/.test(s) ? Number(rest.shift()) : null;
+        const words = rest.map((v) =>
+            String(v).replace(/^%/, "").replace(/%$/, "").replace(/\\(.)/g, "$1").toLowerCase());
+        const limit = Number((s.match(/LIMIT (\d+)/) || [])[1] || 40);
+
+        const wantImages = s.includes("AND a.mime_type LIKE 'image/%'");
+        const wantDocs = s.includes("NOT LIKE 'image/%'");
+        const wantVoice = s.includes("AND a.mime_type LIKE 'audio/%'");
+
+        const rows = ATTACHMENTS
+            .filter((a) => {
+                if (a.deleted_time || a.message_id === null) return false;
+                if (!allowed.includes(Number(a.conversation_id))) return false;
+                const m = MESSAGES.find((x) => Number(x.message_id) === Number(a.message_id));
+                if (!m || m.deleted_time) return false;
+                if (before !== null && Number(a.attachment_id) >= before) return false;
+
+                const mime = String(a.mime_type || "");
+                if (wantImages && !mime.startsWith("image/")) return false;
+                if (wantVoice && !mime.startsWith("audio/")) return false;
+                if (wantDocs && (mime.startsWith("image/") || mime.startsWith("audio/"))) return false;
+
+                const name = String(a.original_name || "").toLowerCase();
+                return words.every((w) => name.includes(w));
+            })
+            .sort((a, b) => Number(b.attachment_id) - Number(a.attachment_id))
+            .slice(0, limit)
+            .map((a) => ({
+                ...a,
+                sender_key: (MESSAGES.find((m) => Number(m.message_id) === Number(a.message_id)) || {}).sender_key,
+            }));
+        return rows;
     }
 
     if (/FROM message_attachment a/.test(s)) {
@@ -259,6 +336,7 @@ const jwt = require("jsonwebtoken");
 const sharp = require("sharp");
 
 const files = require("../../../src/backend_routes/Attachments_server");
+const fileList = require("../../../src/backend_routes/Files_server");
 const links = require("../links");
 const storage = require("../storage");
 const inspect = require("../inspect");
@@ -270,6 +348,7 @@ async function withServer(fn) {
     app.use(cookieParser());
     app.use("/api/v1/conversations/:id/attachments", files.byConversation);
     app.use("/api/v1/attachments", files.byId);
+    app.use("/api/v1/files", fileList);
 
     const server = http.createServer(app);
     await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -1109,4 +1188,203 @@ test("pictures that can carry script, and containers, stay out of the table", ()
     for (const word of ["svg", "html", "htm", "js", "jsx", "zip", "rar", "7z", "exe", "bat"]) {
         assert.equal(inspect.formatNamed(word), null, `${word} must not be a known format`);
     }
+});
+
+// ── The Files screen ─────────────────────────────────────────────────────
+//
+// The page that lists everything shared in the chats somebody is in. What
+// matters here is not the ordering or the paging, pleasant as those are to
+// get right: it is which rows can possibly come back. A file in a team the
+// viewer is not in must not be listed, counted, paged past or found by
+// typing its name, and these tests are what says so.
+
+let nextMessageId = 90000;
+
+// Turn an uploaded file into a sent one, the way pressing Send does.
+function sendIt(attachmentId, { conversationId, sender }) {
+    const message_id = ++nextMessageId;
+    MESSAGES.push({
+        message_id,
+        conversation_id: conversationId,
+        sender_key: sender,
+        body_text: "",
+        kind: "file",
+        created_time: nowStamp(),
+        deleted_time: null,
+    });
+    const row = ATTACHMENTS.find((a) => Number(a.attachment_id) === Number(attachmentId));
+    row.message_id = message_id;
+    row.claimed_time = nowStamp();
+    return message_id;
+}
+
+async function putFile(base, { name, type, bytes, emp = "TEST_EMP1", room = 1001 }) {
+    const out = await upload(base, emp, room, { name, type, bytes });
+    assert.equal(out.status, 201, `upload of ${name} failed: ${JSON.stringify(out.body)}`);
+    const id = out.body.attachments[0].attachment_id;
+    sendIt(id, { conversationId: room, sender: `e:${emp}` });
+    return id;
+}
+
+const listFiles = (base, emp, query = "") =>
+    fetch(`${base}/files${query}`, { headers: { cookie: cookieFor(emp) } })
+        .then(async (r) => ({ status: r.status, body: await r.json().catch(() => ({})) }));
+
+test("the list holds the files sent in this person's chats, newest first", async () => {
+    const out = await withServer(async (base) => {
+        await putFile(base, { name: "one.pdf", type: "application/pdf", bytes: uniquePdf("l1") });
+        await putFile(base, { name: "two.pdf", type: "application/pdf", bytes: uniquePdf("l2") });
+        return listFiles(base, "TEST_EMP1");
+    });
+
+    assert.equal(out.status, 200);
+    assert.deepEqual(out.body.files.map((f) => f.name), ["two.pdf", "one.pdf"]);
+
+    const first = out.body.files[0];
+    assert.equal(first.conversation_id, 1001);
+    assert.equal(first.conversation_name, "alpha-general");
+    assert.equal(first.sender.name, "TEST EmpOne");
+    assert.ok(first.message_id > 0);
+    // The key to the bytes is never in a list.
+    assert.equal(first.storage_key, undefined);
+});
+
+test("another team's files are not in the list, not even as a count", async () => {
+    const out = await withServer(async (base) => {
+        await putFile(base, { name: "alpha-secret.pdf", type: "application/pdf", bytes: uniquePdf("w1") });
+        return {
+            mine: await listFiles(base, "TEST_EMP1"),
+            theirs: await listFiles(base, "TEST_EMP2"),
+        };
+    });
+
+    assert.ok(out.mine.body.files.some((f) => f.name === "alpha-secret.pdf"));
+    assert.equal(out.theirs.body.files.length, 0);
+    assert.equal(out.theirs.body.has_more, false);
+});
+
+test("asking for another team's conversation by id gives an empty list, not an error", async () => {
+    const out = await withServer(async (base) => {
+        await putFile(base, { name: "alpha-only.pdf", type: "application/pdf", bytes: uniquePdf("w2") });
+        return listFiles(base, "TEST_EMP2", "?conversation_id=1001");
+    });
+
+    // THE SAME ANSWER AS A CHAT WITH NO FILES. A different answer here -
+    // a 403, or "that chat is not yours" - would say that the chat exists.
+    assert.equal(out.status, 200);
+    assert.deepEqual(out.body.files, []);
+});
+
+test("a file still sitting in a composer is not on the Files screen", async () => {
+    const out = await withServer(async (base) => {
+        const up = await upload(base, "TEST_EMP1", 1001, {
+            name: "draft.pdf", type: "application/pdf", bytes: uniquePdf("d1"),
+        });
+        assert.equal(up.status, 201);
+        return listFiles(base, "TEST_EMP1");
+    });
+
+    assert.equal(out.body.files.some((f) => f.name === "draft.pdf"), false);
+});
+
+test("a file whose message was deleted leaves the list with it", async () => {
+    const out = await withServer(async (base) => {
+        const id = await putFile(base, { name: "regret.pdf", type: "application/pdf", bytes: uniquePdf("r1") });
+        const row = ATTACHMENTS.find((a) => Number(a.attachment_id) === Number(id));
+        MESSAGES.find((m) => Number(m.message_id) === Number(row.message_id)).deleted_time = nowStamp();
+        return listFiles(base, "TEST_EMP1");
+    });
+
+    assert.equal(out.body.files.some((f) => f.name === "regret.pdf"), false);
+});
+
+test("the kind buttons split pictures from documents", async () => {
+    const out = await withServer(async (base) => {
+        const png = await sharp({
+            create: { width: 3, height: 3, channels: 3, background: { r: 1, g: 2, b: 3 } },
+        }).png().toBuffer();
+
+        await putFile(base, { name: "sheet.pdf", type: "application/pdf", bytes: uniquePdf("k1") });
+        await putFile(base, { name: "scan.png", type: "image/png", bytes: png });
+
+        return {
+            all: await listFiles(base, "TEST_EMP1"),
+            images: await listFiles(base, "TEST_EMP1", "?type=images"),
+            documents: await listFiles(base, "TEST_EMP1", "?type=documents"),
+        };
+    });
+
+    assert.ok(out.all.body.files.length >= 2);
+    assert.deepEqual(out.images.body.files.map((f) => f.name), ["scan.png"]);
+    assert.ok(out.images.body.files[0].is_image);
+    assert.ok(out.documents.body.files.every((f) => !f.is_image));
+    assert.ok(out.documents.body.files.some((f) => f.name === "sheet.pdf"));
+});
+
+test("a name search matches every word, in any order", async () => {
+    const out = await withServer(async (base) => {
+        await putFile(base, { name: "Mercy quarterly report.pdf", type: "application/pdf", bytes: uniquePdf("n1") });
+        await putFile(base, { name: "quarterly notes.pdf", type: "application/pdf", bytes: uniquePdf("n2") });
+
+        return {
+            both: await listFiles(base, "TEST_EMP1", "?q=report%20mercy"),
+            one: await listFiles(base, "TEST_EMP1", "?q=quarterly"),
+            none: await listFiles(base, "TEST_EMP1", "?q=pelican"),
+        };
+    });
+
+    assert.deepEqual(out.both.body.files.map((f) => f.name), ["Mercy quarterly report.pdf"]);
+    assert.equal(out.one.body.files.length, 2);
+    assert.deepEqual(out.none.body.files, []);
+});
+
+test("a search for a wildcard character looks for that character", async () => {
+    const out = await withServer(async (base) => {
+        await putFile(base, { name: "100% done.pdf", type: "application/pdf", bytes: uniquePdf("p1") });
+        await putFile(base, { name: "plain.pdf", type: "application/pdf", bytes: uniquePdf("p2") });
+        return listFiles(base, "TEST_EMP1", `?q=${encodeURIComponent("100%")}`);
+    });
+
+    // If the % were passed through to LIKE it would mean "anything" and
+    // both files would match.
+    assert.deepEqual(out.body.files.map((f) => f.name), ["100% done.pdf"]);
+});
+
+test("a page says there is more, and the cursor walks past it without repeating", async () => {
+    const out = await withServer(async (base) => {
+        for (let i = 0; i < 3; i += 1) {
+            await putFile(base, { name: `page-${i}.pdf`, type: "application/pdf", bytes: uniquePdf(`pg${i}`) });
+        }
+        const first = await listFiles(base, "TEST_EMP1", "?limit=2");
+        const second = await listFiles(base, "TEST_EMP1", `?limit=2&before=${first.body.next_before}`);
+        return { first, second };
+    });
+
+    assert.equal(out.first.body.files.length, 2);
+    assert.equal(out.first.body.has_more, true);
+
+    const seen = new Set(out.first.body.files.map((f) => f.attachment_id));
+    assert.ok(out.second.body.files.length >= 1);
+    assert.ok(out.second.body.files.every((f) => !seen.has(f.attachment_id)));
+});
+
+test("the list is for people who are signed in", async () => {
+    const out = await withServer(async (base) =>
+        fetch(`${base}/files`).then((r) => r.status)
+    );
+    assert.equal(out, 401);
+});
+
+test("a one to one chat is named after the other person, not 'Direct message'", async () => {
+    const out = await withServer(async (base) => {
+        await putFile(base, {
+            name: "between us.pdf", type: "application/pdf", bytes: uniquePdf("dm1"), room: 1501,
+        });
+        return listFiles(base, "TEST_EMP1", "?q=between");
+    });
+
+    assert.equal(out.body.files.length, 1);
+    // Without this the screen says "Direct message" on every one to one
+    // chat, and a file says nothing about where it came from.
+    assert.equal(out.body.files[0].conversation_name, "TEST EmpTwo");
 });

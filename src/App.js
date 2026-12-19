@@ -34,6 +34,7 @@ import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-route
 import AppShell from "./AppShell";
 import Placeholder from "./Placeholder";
 import Chats from "./chat/Chats";
+import Files from "./files/Files";
 import SignIn from "./SignIn";
 import { SessionProvider, useSession } from "./session";
 
@@ -107,16 +108,12 @@ function Gate() {
                         }
                     />
 
-                    <Route
-                        path="/files"
-                        element={
-                            <Placeholder
-                                title="Files"
-                                summary="Everything shared in the chats you are part of. Files open only for people in that chat, and download links last minutes, not forever."
-                                phase="phase 2"
-                            />
-                        }
-                    />
+                    {/* The filters live in the address (?q=, ?kind=,
+                        ?chat=), so a filtered view can be sent to
+                        somebody, survives a reload, and back works. The
+                        chat search links here with the words already in
+                        it. */}
+                    <Route path="/files" element={<Files />} />
 
                     <Route
                         path="/people"

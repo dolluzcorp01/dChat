@@ -26,7 +26,7 @@
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from "react";
-import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff } from "react-icons/fi";
+import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff, FiPaperclip } from "react-icons/fi";
 
 import Avatar from "./Avatar";
 import Dropdown from "./Dropdown";
@@ -63,11 +63,15 @@ export default function ConversationList({
     previewsHidden,
     onSearchMessages,
     onOpenMessage,
+    onSearchFiles,
+    onOpenFile,
+    onSeeAllFiles,
 }) {
     const [query, setQuery] = useState("");
     const [hits, setHits] = useState(null);     // null means "not searching"
     const [searching, setSearching] = useState(false);
     const [searchNote, setSearchNote] = useState("");
+    const [fileHits, setFileHits] = useState(null);
     const [chip, setChip] = useState("all");
     const [team, setTeam] = useState("all");
 
@@ -115,21 +119,28 @@ export default function ConversationList({
         if (text.length < 2 || typeof onSearchMessages !== "function") {
             setHits(null);
             setSearchNote("");
+            setFileHits(null);
             return undefined;
         }
 
         let alive = true;
         setSearching(true);
         const timer = setTimeout(async () => {
-            const answer = await onSearchMessages(text);
+            // Messages and files at once. One debounce for both, so typing
+            // costs two requests rather than two timers' worth.
+            const [said, sent] = await Promise.all([
+                onSearchMessages(text),
+                typeof onSearchFiles === "function" ? onSearchFiles(text) : { files: [] },
+            ]);
             if (!alive) return;
-            setHits(answer.results || []);
-            setSearchNote(answer.note || "");
+            setHits(said.results || []);
+            setSearchNote(said.note || "");
+            setFileHits(sent.files || []);
             setSearching(false);
         }, 300);
 
         return () => { alive = false; clearTimeout(timer); };
-    }, [query, onSearchMessages]);
+    }, [query, onSearchMessages, onSearchFiles]);
 
     const unreadTotal = conversations.reduce((n, r) => n + (Number(r.unread) || 0), 0);
 
@@ -325,9 +336,55 @@ export default function ConversationList({
                         </ul>
                     )}
 
-                    {/* Said, rather than quietly not happening. */}
+                    {fileHits && fileHits.length > 0 && (
+                        <>
+                            <h2 className="dz-results-title">Files</h2>
+                            <ul className="dz-results-list">
+                                {fileHits.map((file) => (
+                                    <li key={file.attachment_id}>
+                                        <button
+                                            type="button"
+                                            className="dz-result"
+                                            onClick={() => onOpenFile && onOpenFile(file)}
+                                            title={`Open this file's message in ${file.conversation_name || "that chat"}`}
+                                        >
+                                            <span className="dz-result-top">
+                                                <span className="dz-result-who">
+                                                    {file.sender.name}
+                                                </span>
+                                                <span className="dz-result-where">
+                                                    {file.conversation_name
+                                                        || (file.conversation_kind === "dm" ? "Direct message" : "Group chat")}
+                                                </span>
+                                                <span className="dz-result-when">
+                                                    {whenLabel(file.created_time)}
+                                                </span>
+                                            </span>
+                                            <span className="dz-result-text dz-result-file">
+                                                <FiPaperclip aria-hidden="true" /> {file.name}
+                                            </span>
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+
+                    {/* THE WHOLE ANSWER IS NOT IN A SIDEBAR. Five file
+                        names fit here; the rest are on the Files screen,
+                        with the words already typed into it. */}
                     <p className="dz-results-foot">
-                        Files are not searched yet. That arrives with the files view.
+                        {fileHits && fileHits.length > 0 ? (
+                            <button
+                                type="button"
+                                className="dz-linkish"
+                                onClick={() => onSeeAllFiles && onSeeAllFiles(query.trim())}
+                            >
+                                See all matching files
+                            </button>
+                        ) : fileHits && fileHits.length === 0 ? (
+                            "No file name says that, in any chat you are in."
+                        ) : null}
                     </p>
                 </div>
             )}

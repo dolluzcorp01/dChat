@@ -2516,3 +2516,24 @@
     font-size: var(--dz-text-xs);
     color: var(--dz-muted);
 }
+
+/* ── A file in the search results ─────────────────────────────────────────
+   The same row shape as a message hit, with a clip in front of the name so
+   the two lists are told apart at a glance rather than by reading them. */
+
+.dz-result-file {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+    color: var(--dz-ink);
+}
+
+.dz-result-file svg {
+    flex: 0 0 auto;
+    color: var(--dz-muted);
+}
+
+.dz-results-foot .dz-linkish {
+    font-size: var(--dz-text-xs);
+}

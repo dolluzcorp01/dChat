@@ -892,6 +892,20 @@ export default function Chats() {
         }
     }, []);
 
+    // The same search, over file names. A separate call rather than one
+    // endpoint returning both, because the two lists are paged, capped and
+    // ordered differently, and because the files page asks the very same
+    // question with a different limit.
+    const searchFiles = useCallback(async (text) => {
+        try {
+            return await api.get(`/api/v1/files?limit=5&q=${encodeURIComponent(text)}`);
+        } catch {
+            // A file search that fails must not take the message results
+            // down with it. The section simply does not appear.
+            return { files: [] };
+        }
+    }, []);
+
     async function togglePreviews() {
         setShowMenu(false);
         const next = !previewsHidden;
@@ -926,6 +940,11 @@ export default function Chats() {
                 onOpen={(room) => navigate(`/chats/${room.conversation_id}`)}
                 onNew={() => setStarting(true)}
                 onSearchMessages={searchMessages}
+                onSearchFiles={searchFiles}
+                onOpenFile={(hit) =>
+                    navigate(`/chats/${hit.conversation_id}?m=${hit.message_id}`)}
+                onSeeAllFiles={(text) =>
+                    navigate(`/files?q=${encodeURIComponent(text)}`)}
                 onOpenMessage={(hit) =>
                     navigate(`/chats/${hit.conversation_id}?m=${hit.message_id}`)}
             />
@@ -996,11 +1015,14 @@ export default function Chats() {
                                     previews - is in the menu: a row of icons
                                     whose meaning has to be hovered for is not
                                     a header, it is a puzzle. */}
+                                {/* The Files screen, already narrowed to
+                                    this chat. The filter is in the address,
+                                    so back comes straight back here. */}
                                 <button
                                     type="button"
                                     className="dz-button dz-button--outline"
-                                    disabled
-                                    title="The files view arrives in a later step"
+                                    onClick={() => navigate(`/files?chat=${open.conversation_id}`)}
+                                    title={`Everything shared in ${nameFor(open)}`}
                                 >
                                     Files
                                 </button>

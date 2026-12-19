@@ -27,9 +27,12 @@
 //  The index is on the TEXT somebody typed, not on the generated HTML, so a
 //  search for a word next to an asterisk still finds it either way.
 //
-//  WHAT IS NOT SEARCHED, and the screen says so: files, because there are
-//  none yet, and people, which is a different list and is filtered in the
-//  browser from what the sidebar already has.
+//  THIS SEARCHES MESSAGES. File names are searched by /api/v1/files, which
+//  the same box asks at the same moment and shows under its own heading:
+//  two lists because they are paged, capped and ordered differently, and
+//  because the Files screen asks that very question with a bigger limit.
+//  People are not searched here either; that list is already in the
+//  browser and is filtered there.
 //
 //  NOTHING IS LOGGED. Not the query, not the hits, not the counts. A search
 //  term in this app can be a patient's name.
@@ -41,7 +44,7 @@ const { rateLimit } = require("express-rate-limit");
 const getDBConnection = require("../../config/db");
 const { verifyJWT } = require("./Login_server");
 const conv = require("./utils/conversations");
-const dadmin = require("../../server/auth/dadmin");
+const { namerFor } = require("./utils/people");
 
 const router = express.Router();
 
@@ -189,41 +192,11 @@ router.get("/messages", searchLimiter, async (req, res) => {
         if (!rows.length) return res.json({ results: [], note: "" });
 
         // Names, for the sender and for the room the hit is in. One pass
-        // over the two directories rather than one per hit.
+        // over the two directories rather than one per hit. The same
+        // helper the Files screen uses: two screens were doing this and
+        // the second one is where a difference would have crept in.
         const byRoom = new Map(rooms.map((r) => [Number(r.conversation_id), r]));
-        const senders = [...new Set(rows.map((r) => r.sender_key))]
-            .map((key) => ({ member_key: key, ...(conv.splitMemberKey(key) || {}) }))
-            .filter((x) => x.member_type);
-
-        const staff = senders.some((x) => x.member_type === "employee")
-            ? await dadmin.listActiveEmployees()
-            : [];
-        const byEmp = new Map(staff.map((p) => [p.emp_id, p]));
-
-        const userIds = senders
-            .filter((x) => x.member_type === "client_user")
-            .map((x) => Number(x.client_user_id));
-        const users = userIds.length
-            ? await q(
-                `SELECT client_user_id, first_name, last_name, email
-                   FROM client_user WHERE client_user_id IN (?) AND deleted_time IS NULL`,
-                [userIds]
-            )
-            : [];
-        const byUser = new Map(users.map((u) => [Number(u.client_user_id), u]));
-
-        const nameOf = (key) => {
-            const parts = conv.splitMemberKey(key);
-            if (!parts) return key;
-            if (parts.member_type === "employee") {
-                const person = byEmp.get(parts.emp_id);
-                return person ? person.name : parts.emp_id;
-            }
-            const user = byUser.get(Number(parts.client_user_id));
-            return user
-                ? (`${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email)
-                : "Former member";
-        };
+        const nameOf = await namerFor(rows.map((r) => r.sender_key));
 
         res.json({
             results: rows.map((row) => {
