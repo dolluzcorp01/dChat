@@ -919,7 +919,13 @@
 .dz-notice {
     position: fixed;
     left: 50%;
-    bottom: var(--dz-space-5);
+    /* AT THE TOP, NOT THE BOTTOM. It used to sit above the bottom edge,
+       which is exactly where the composer is: a line about files landed
+       on the Send button, so the thing it was telling somebody to do was
+       the thing it was covering. Nothing lives at the top of the
+       conversation but the header, which it clears. */
+    top: calc(var(--dz-space-5) + 96px);
+    bottom: auto;
     transform: translateX(-50%);
     z-index: 40;
     display: flex;
@@ -2365,4 +2371,148 @@
         max-height: 100%;
         border-radius: 0;
     }
+}
+
+/* =========================================================================
+   THE FILE QUEUE, AS CHIPS
+   One full width card per file meant ten files was a hundred and sixty
+   pixels of composer and a conversation pushed off the screen. These wrap,
+   and past six of them the rest are a count you can open.
+   ========================================================================= */
+
+.dz-queue {
+    margin: 0 0 var(--dz-space-2);
+}
+
+.dz-chips-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dz-space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.dz-chipfile {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 240px;
+    padding: 4px 4px 4px 8px;
+    border: 1px solid var(--dz-line-2);
+    border-radius: 999px;
+    background: var(--dz-surface);
+    font-size: var(--dz-text-xs);
+    overflow: hidden;
+}
+
+.dz-chipfile.is-bad {
+    border-color: var(--dz-red);
+    background: var(--dz-red-wash, #fdf2f0);
+}
+
+.dz-chipfile.is-done {
+    border-color: var(--dz-line);
+}
+
+.dz-chipfile-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    font-size: 13px;
+    color: var(--dz-muted);
+}
+
+.dz-chipfile.is-bad .dz-chipfile-icon {
+    color: var(--dz-red);
+}
+
+.dz-chipfile-name {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-chipfile-size {
+    flex: 0 0 auto;
+    color: var(--dz-muted);
+}
+
+.dz-chipfile.is-bad .dz-chipfile-size {
+    color: var(--dz-red);
+}
+
+/* The progress is the chip's own underline rather than a bar of its own,
+   so a file arriving does not change the height of anything. */
+.dz-chipfile-bar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 2px;
+    background: var(--dz-orange);
+    transition: width 160ms ease;
+}
+
+.dz-chipfile-x {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--dz-muted);
+    font-size: 12px;
+    line-height: 0;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+}
+
+.dz-chipfile-x:hover {
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
+}
+
+.dz-chipfile-x:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+.dz-chipfile--more {
+    padding: 4px 10px;
+    color: var(--dz-ink);
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+
+.dz-chipfile--more:hover {
+    border-color: var(--dz-line);
+    background: var(--dz-surface-2);
+}
+
+.dz-chipfile--more:focus-visible {
+    outline: none;
+    border-color: var(--dz-orange);
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+.dz-queue-note {
+    margin: var(--dz-space-2) 0 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-red);
+}
+
+.dz-queue-note .dz-linkish {
+    color: var(--dz-text-on-white, #C4430A);
+}
+
+.dz-queue-allowed {
+    margin: 2px 0 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
 }

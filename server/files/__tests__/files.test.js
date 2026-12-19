@@ -42,6 +42,10 @@ process.env.JWT_SECRET = "test-jwt-secret-gggggggggggggggggggggggg";
 process.env.CLIENT_JWT_SECRET = "test-client-secret-hhhhhhhhhhhhhhhhhhhh";
 process.env.DCHAT_FILES_DIR = TEMP;
 process.env.NODE_ENV = "test";
+// One address making sixty uploads in two seconds is what a suite looks
+// like and what the limiter exists to stop. Raised so these tests reach
+// the routes; the limiter itself still runs.
+process.env.DCHAT_UPLOAD_LIMIT_PER_MIN = "5000";
 
 // ── The small world ──────────────────────────────────────────────────────
 
@@ -166,6 +170,18 @@ function answer(sql, params) {
 
     if (/FROM message_attachment WHERE attachment_id = \?/.test(s)) {
         return ATTACHMENTS.filter((a) => Number(a.attachment_id) === Number(params[0]));
+    }
+
+    // The upload route looking for the same bytes already waiting.
+    if (/FROM message_attachment/.test(s) && /checksum_sha256 = \?/.test(s)) {
+        return ATTACHMENTS.filter(
+            (a) => Number(a.conversation_id) === Number(params[0])
+                && a.uploaded_by === params[1]
+                && a.checksum_sha256 === params[2]
+                && a.message_id === null
+                && a.claimed_time === null
+                && !a.deleted_time
+        ).slice(0, 1);
     }
 
     // The upload route counting what is already waiting to be sent.
@@ -322,6 +338,12 @@ const PDF_BYTES = Buffer.concat([
     Buffer.from("1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n", "ascii"),
 ]);
 
+// A real PDF that is not the same bytes as any other. The same bytes are
+// now one file however many times they are picked, so a test about how
+// MANY files fit has to send files that genuinely differ.
+const uniquePdf = (tag) =>
+    Buffer.concat([PDF_BYTES, Buffer.from(`% ${tag}\n`, "ascii")]);
+
 // MZ: a Windows executable. The whole point is that it is called a pdf.
 const EXE_BYTES = Buffer.concat([
     Buffer.from("MZ", "ascii"),
@@ -429,7 +451,7 @@ test("a program renamed invoice.pdf is refused by its first bytes", async () => 
     assert.equal(r.status, 400);
     assert.deepEqual(r.body.attachments, []);
     assert.equal(r.body.refused.length, 1);
-    assert.match(r.body.refused[0].reason, /not accepted/i);
+    assert.match(r.body.refused[0].reason, /not allowed/i);
     // The reason does not say what the file really was.
     assert.ok(!/exe|executable|windows|MZ/i.test(r.body.refused[0].reason));
 });
@@ -444,7 +466,7 @@ test("a type the admin has not allowed is refused", async () => {
             })
         );
         assert.equal(r.status, 400);
-        assert.match(r.body.refused[0].reason, /\.pdf file is not accepted/i);
+        assert.match(r.body.refused[0].reason, /not allowed \(\.pdf\)/i);
     } finally {
         SETTINGS.allowed_file_types = "pdf, docx, xlsx, csv, png, jpg";
         clearSettingCache();
@@ -650,12 +672,12 @@ test("the eleventh file is refused, and the limit is a setting", async () => {
         // Ten, one at a time, the way the composer sends them.
         for (let i = 0; i < 10; i += 1) {
             const one = await upload(base, "TEST_EMP1", 1001, {
-                name: `note-${i}.pdf`, type: "application/pdf", bytes: PDF_BYTES,
+                name: `note-${i}.pdf`, type: "application/pdf", bytes: uniquePdf(i),
             });
             assert.equal(one.status, 201, `file ${i} was refused: ${JSON.stringify(one.body)}`);
         }
         return upload(base, "TEST_EMP1", 1001, {
-            name: "one-too-many.pdf", type: "application/pdf", bytes: PDF_BYTES,
+            name: "one-too-many.pdf", type: "application/pdf", bytes: uniquePdf("extra"),
         });
     });
 
@@ -679,9 +701,9 @@ test("turning the setting down turns the limit down", async () => {
     clearSettingCache();
     try {
         const out = await withServer(async (base) => {
-            await upload(base, "TEST_EMP1", 1001, { name: "a.pdf", type: "application/pdf", bytes: PDF_BYTES });
-            await upload(base, "TEST_EMP1", 1001, { name: "b.pdf", type: "application/pdf", bytes: PDF_BYTES });
-            return upload(base, "TEST_EMP1", 1001, { name: "c.pdf", type: "application/pdf", bytes: PDF_BYTES });
+            await upload(base, "TEST_EMP1", 1001, { name: "a.pdf", type: "application/pdf", bytes: uniquePdf("a") });
+            await upload(base, "TEST_EMP1", 1001, { name: "b.pdf", type: "application/pdf", bytes: uniquePdf("b") });
+            return upload(base, "TEST_EMP1", 1001, { name: "c.pdf", type: "application/pdf", bytes: uniquePdf("c") });
         });
         assert.equal(out.status, 400);
         assert.equal(out.body.message, "Up to 2 files per message.");
@@ -702,7 +724,7 @@ test("picking three then eight is eleven, not three and eight", async () => {
             // Three in one batch.
             const form = new FormData();
             for (const name of ["a.pdf", "b.pdf", "c.pdf"]) {
-                form.append("files", new Blob([PDF_BYTES], { type: "application/pdf" }), name);
+                form.append("files", new Blob([uniquePdf(name)], { type: "application/pdf" }), name);
             }
             const first = await fetch(`${base}/conversations/1001/attachments`, {
                 method: "POST", headers: { cookie: cookieFor("TEST_EMP1") }, body: form,
@@ -713,7 +735,7 @@ test("picking three then eight is eleven, not three and eight", async () => {
             // second batch is refused rather than five of it landing.
             const more = new FormData();
             for (let i = 0; i < 8; i += 1) {
-                more.append("files", new Blob([PDF_BYTES], { type: "application/pdf" }), `d-${i}.pdf`);
+                more.append("files", new Blob([uniquePdf(`d-${i}`)], { type: "application/pdf" }), `d-${i}.pdf`);
             }
             const second = await fetch(`${base}/conversations/1001/attachments`, {
                 method: "POST", headers: { cookie: cookieFor("TEST_EMP1") }, body: more,
@@ -729,6 +751,161 @@ test("picking three then eight is eleven, not three and eight", async () => {
             if (a.uploaded_by === "e:TEST_EMP1" && a.message_id === null) a.deleted_time = nowStamp();
         }
     }
+});
+
+test("a file that was refused does not take up one of the ten places", async () => {
+    // Nine good files and three refused ones. The refused ones are not
+    // attached to anything, so the tenth good file must still fit. This
+    // is the shape of the bug where nine files on the screen answered
+    // "one file was left out".
+    const out = await withServer(async (base) => {
+        for (let i = 0; i < 9; i += 1) {
+            const good = await upload(base, "TEST_EMP1", 1001, {
+                name: `good-${i}.pdf`, type: "application/pdf", bytes: uniquePdf(`good-${i}`),
+            });
+            assert.equal(good.status, 201, `good file ${i} was refused`);
+        }
+        for (let i = 0; i < 3; i += 1) {
+            const bad = await upload(base, "TEST_EMP1", 1001, {
+                name: `bad-${i}.pdf`, type: "application/pdf", bytes: EXE_BYTES,
+            });
+            assert.equal(bad.status, 400, "a renamed program was accepted");
+        }
+        return upload(base, "TEST_EMP1", 1001, {
+            name: "the-tenth.pdf", type: "application/pdf", bytes: uniquePdf("tenth"),
+        });
+    });
+
+    assert.equal(out.status, 201, `the tenth good file was refused: ${JSON.stringify(out.body)}`);
+    assert.equal(out.body.attachments.length, 1);
+});
+
+test("a cancelled file does not take up one of the ten places", async () => {
+    const out = await withServer(async (base) => {
+        const made = [];
+        for (let i = 0; i < 10; i += 1) {
+            const one = await upload(base, "TEST_EMP1", 1001, {
+                name: `note-${i}.pdf`, type: "application/pdf", bytes: uniquePdf(i),
+            });
+            made.push(one.body.attachments[0].attachment_id);
+        }
+        // Full. The eleventh is refused.
+        const full = await upload(base, "TEST_EMP1", 1001, {
+            name: "eleven.pdf", type: "application/pdf", bytes: uniquePdf("eleven"),
+        });
+        assert.equal(full.status, 400);
+
+        // Take two off, the way the cross in the composer does.
+        await as(base, "TEST_EMP1")("DELETE", `/attachments/${made[0]}`);
+        await as(base, "TEST_EMP1")("DELETE", `/attachments/${made[1]}`);
+
+        return upload(base, "TEST_EMP1", 1001, {
+            name: "eleven.pdf", type: "application/pdf", bytes: uniquePdf("eleven"),
+        });
+    });
+    assert.equal(out.status, 201, "a place freed by the cross was not given back");
+});
+
+test("the pending list is what the limit counts, so it can be reconciled", async () => {
+    const out = await withServer(async (base) => {
+        await upload(base, "TEST_EMP1", 1001, { name: "a.pdf", type: "application/pdf", bytes: uniquePdf("a") });
+        await upload(base, "TEST_EMP1", 1001, { name: "b.pdf", type: "application/pdf", bytes: uniquePdf("b") });
+        return as(base, "TEST_EMP1")("GET", "/conversations/1001/attachments/pending");
+    });
+    assert.equal(out.status, 200);
+    assert.equal(out.body.attachments.length, 2);
+    // And it is the person's own, not the room's.
+    const theirs = await withServer(async (base) =>
+        as(base, "TEST_EMP2")("GET", "/conversations/1001/attachments/pending"));
+    assert.equal(theirs.status, 404, "somebody outside the team read a pending list");
+});
+
+// ── The same file twice ──────────────────────────────────────────────────
+
+test("the same file attached twice is attached once", async () => {
+    const out = await withServer(async (base) => {
+        const first = await upload(base, "TEST_EMP1", 1001, {
+            name: "Quarter report.pdf", type: "application/pdf", bytes: PDF_BYTES,
+        });
+        const second = await upload(base, "TEST_EMP1", 1001, {
+            name: "Quarter report.pdf", type: "application/pdf", bytes: PDF_BYTES,
+        });
+        return { first, second };
+    });
+
+    assert.equal(out.first.status, 201);
+    assert.equal(out.second.status, 201);
+    assert.equal(
+        out.second.body.attachments[0].attachment_id,
+        out.first.body.attachments[0].attachment_id,
+        "the same bytes were stored twice"
+    );
+    assert.equal(out.second.body.attachments[0].already_attached, true);
+
+    // One row, and one file on the disk.
+    const rows = ATTACHMENTS.filter(
+        (a) => a.uploaded_by === "e:TEST_EMP1" && a.message_id === null && !a.deleted_time
+    );
+    assert.equal(rows.length, 1);
+});
+
+test("the same picture under two names is still the same picture", async () => {
+    const photo = await photoWithLocation();
+    const out = await withServer(async (base) => {
+        const first = await upload(base, "TEST_EMP1", 1001, {
+            name: "scan.jpg", type: "image/jpeg", bytes: photo,
+        });
+        const second = await upload(base, "TEST_EMP1", 1001, {
+            name: "copy of scan.jpg", type: "image/jpeg", bytes: photo,
+        });
+        return { first, second };
+    });
+    assert.equal(out.second.body.attachments[0].attachment_id,
+        out.first.body.attachments[0].attachment_id);
+    assert.equal(out.second.body.attachments[0].already_attached, true);
+});
+
+test("two different files that happen to share a name are both kept", async () => {
+    const out = await withServer(async (base) => {
+        const first = await upload(base, "TEST_EMP1", 1001, {
+            name: "report.pdf", type: "application/pdf", bytes: PDF_BYTES,
+        });
+        const second = await upload(base, "TEST_EMP1", 1001, {
+            name: "report.pdf", type: "application/pdf", bytes: uniquePdf("different"),
+        });
+        return { first, second };
+    });
+    assert.notEqual(out.second.body.attachments[0].attachment_id,
+        out.first.body.attachments[0].attachment_id);
+    assert.ok(!out.second.body.attachments[0].already_attached);
+});
+
+// ── Saying why ───────────────────────────────────────────────────────────
+
+test("a type that is not allowed says which type, and offers the list", async () => {
+    const out = await withServer(async (base) =>
+        upload(base, "TEST_EMP1", 1001, {
+            name: "component.jsx", type: "text/plain", bytes: Buffer.from("export default () => null;\n"),
+        })
+    );
+    assert.equal(out.status, 400);
+    assert.equal(out.body.refused[0].reason, "This file type is not allowed (.jsx)");
+    assert.equal(out.body.refused[0].not_allowed, true);
+    // The list is sent, so the screen can show it behind a link rather
+    // than printing ten words into the refusal itself.
+    assert.ok(Array.isArray(out.body.allowed_types));
+    assert.ok(out.body.allowed_types.includes("PDF"));
+    assert.ok(out.body.allowed_types.includes("JPEG image"));
+});
+
+test("a .json file is refused the same way", async () => {
+    const out = await withServer(async (base) =>
+        upload(base, "TEST_EMP1", 1001, {
+            name: "package.json", type: "application/json", bytes: Buffer.from('{"a":1}\n'),
+        })
+    );
+    assert.equal(out.status, 400);
+    assert.equal(out.body.refused[0].reason, "This file type is not allowed (.json)");
 });
 
 // ── When storage is not set up ───────────────────────────────────────────

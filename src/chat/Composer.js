@@ -38,6 +38,12 @@ import { sizeLabel } from "./Attachment";
 
 const MAX_BODY = 8000;
 
+// How many file chips are drawn before the rest become "+N more". Chosen
+// to fill about two rows at the width the composer actually is, which is
+// the limit the frozen screens imply: the composer may not grow into the
+// conversation.
+const CHIPS_SHOWN = 6;
+
 export default function Composer({
     conversation,
     editing,
@@ -52,16 +58,24 @@ export default function Composer({
     uploads,
     onAttach,
     onDropUpload,
+    allowedTypes,
 }) {
     const [text, setText] = useState("");
     const [pasteNote, setPasteNote] = useState("");
     const [dragging, setDragging] = useState(false);
+    const [showAll, setShowAll] = useState(false);
+    const [showAllowed, setShowAllowed] = useState(false);
     const boxRef = useRef(null);
     const pickerRef = useRef(null);
 
     const queue = Array.isArray(uploads) ? uploads : [];
     const readyFiles = queue.filter((u) => u.attachment_id && !u.error);
     const stillGoing = queue.some((u) => !u.attachment_id && !u.error);
+    // The two kinds of trouble read differently and get different help:
+    // a type that is not allowed can be answered with the list of types
+    // that are, and nothing else can.
+    const refusedForType = queue.filter((u) => u.error && u.not_allowed);
+    const otherTrouble = queue.filter((u) => u.error && !u.not_allowed);
 
     // Starting an edit loads the message into the box; finishing one empties
     // it. The draft somebody was part way through typing is kept: putting an
@@ -230,38 +244,95 @@ export default function Composer({
             )}
 
             {queue.length > 0 && (
-                <ul className="dz-upload-list">
-                    {queue.map((item) => (
-                        <li
-                            key={item.key}
-                            className={`dz-upload${item.error ? " is-bad" : ""}${item.attachment_id ? " is-done" : ""}`}
-                        >
-                            <span className="dz-upload-icon" aria-hidden="true">
-                                {item.error ? <FiAlertCircle /> : <FiFile />}
-                            </span>
-                            <span className="dz-upload-what">
-                                <span className="dz-upload-name" title={item.name}>{item.name}</span>
-                                <span className="dz-upload-meta">
-                                    {item.error || sizeLabel(item.size)}
+                <div className="dz-queue">
+                    {/* CHIPS IN A WRAPPING ROW, NOT A CARD EACH. Ten full
+                        width cards was a hundred and sixty pixels of
+                        composer and the conversation pushed off the top of
+                        the screen. Two rows, then a count, which is as
+                        much room as a composer may take from the thing it
+                        is for. */}
+                    <ul className="dz-chips-files">
+                        {(showAll ? queue : queue.slice(0, CHIPS_SHOWN)).map((item) => (
+                            <li
+                                key={item.key}
+                                className={`dz-chipfile${item.error ? " is-bad" : ""}${item.attachment_id ? " is-done" : ""}`}
+                                title={`${item.name} - ${item.error || sizeLabel(item.size)}`}
+                            >
+                                <span className="dz-chipfile-icon" aria-hidden="true">
+                                    {item.error ? <FiAlertCircle /> : <FiFile />}
+                                </span>
+                                <span className="dz-chipfile-name">{item.name}</span>
+                                <span className="dz-chipfile-size">
+                                    {item.error ? "not sent" : sizeLabel(item.size)}
                                 </span>
                                 {!item.error && !item.attachment_id && (
-                                    <span className="dz-upload-bar" aria-hidden="true">
-                                        <span style={{ width: `${item.progress || 0}%` }} />
-                                    </span>
+                                    <span
+                                        className="dz-chipfile-bar"
+                                        aria-hidden="true"
+                                        style={{ width: `${item.progress || 0}%` }}
+                                    />
                                 )}
-                            </span>
-                            <button
-                                type="button"
-                                className="dz-icon-button dz-icon-button--sm"
-                                onClick={() => onDropUpload(item.key)}
-                                title={item.attachment_id ? "Take this file off" : "Cancel this upload"}
-                                aria-label={item.attachment_id ? `Take ${item.name} off` : `Cancel ${item.name}`}
-                            >
-                                <FiX aria-hidden="true" />
-                            </button>
-                        </li>
-                    ))}
-                </ul>
+                                <button
+                                    type="button"
+                                    className="dz-chipfile-x"
+                                    onClick={() => onDropUpload(item.key)}
+                                    title={item.attachment_id ? "Take this file off" : "Cancel this upload"}
+                                    aria-label={item.attachment_id ? `Take ${item.name} off` : `Cancel ${item.name}`}
+                                >
+                                    <FiX aria-hidden="true" />
+                                </button>
+                            </li>
+                        ))}
+
+                        {queue.length > CHIPS_SHOWN && (
+                            <li>
+                                <button
+                                    type="button"
+                                    className="dz-chipfile dz-chipfile--more"
+                                    onClick={() => setShowAll((was) => !was)}
+                                >
+                                    {showAll ? "Show fewer" : `+${queue.length - CHIPS_SHOWN} more`}
+                                </button>
+                            </li>
+                        )}
+                    </ul>
+
+                    {/* The reasons, under the chips, where a line of text
+                        can be a line of text. One link, not one per chip. */}
+                    {refusedForType.length > 0 && (
+                        <p className="dz-queue-note">
+                            {refusedForType.length === 1
+                                ? refusedForType[0].error
+                                : `${refusedForType.length} files are not an allowed type`}
+                            {allowedTypes && allowedTypes.length > 0 && (
+                                <>
+                                    {" "}
+                                    <button
+                                        type="button"
+                                        className="dz-linkish"
+                                        onClick={() => setShowAllowed((was) => !was)}
+                                        title={allowedTypes.join(", ")}
+                                        aria-expanded={showAllowed}
+                                    >
+                                        See allowed types
+                                    </button>
+                                </>
+                            )}
+                        </p>
+                    )}
+
+                    {showAllowed && allowedTypes && allowedTypes.length > 0 && (
+                        <p className="dz-queue-allowed">{allowedTypes.join(", ")}</p>
+                    )}
+
+                    {otherTrouble.length > 0 && (
+                        <p className="dz-queue-note">
+                            {otherTrouble.length === 1
+                                ? otherTrouble[0].error
+                                : `${otherTrouble.length} files could not be sent`}
+                        </p>
+                    )}
+                </div>
             )}
 
             <div

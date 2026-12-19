@@ -215,15 +215,20 @@ async function examine({ buffer, name, declaredType, allowed, maxBytes }) {
     const kind = sniff(buffer, name, declaredType, allowed);
     if (!kind) {
         const ext = extensionOf(name);
-        const words = [...allowed].map((k) => FORMATS[k].label).join(", ");
         return {
             ok: false,
-            // The reason names the list rather than what the file really
-            // was. Telling somebody "that is actually a Windows program"
-            // is a useful sentence for the wrong person.
+            // THE SENTENCE NAMES THE FILE'S OWN EXTENSION AND NOTHING
+            // ELSE. It does not name what the file really turned out to
+            // be: "that is actually a Windows program" is a useful
+            // sentence for the wrong person. It does not list the allowed
+            // types either, because that list is six or ten words long
+            // and would bury the one word that matters; the screen puts
+            // the list behind "See allowed types" instead, built from
+            // allowed_labels below.
             reason: ext
-                ? `A .${ext} file is not accepted here. Allowed: ${words}.`
-                : `That file type is not accepted here. Allowed: ${words}.`,
+                ? `This file type is not allowed (.${ext})`
+                : "This file type is not allowed",
+            not_allowed: true,
         };
     }
 
@@ -305,4 +310,13 @@ function safeName(raw, kind) {
     return name;
 }
 
-module.exports = { FORMATS, allowedFrom, formatNamed, examine, safeName, sniff, extensionOf };
+// The allowed list in words a person reads, for the "See allowed types"
+// tooltip: "PDF, Word document, JPEG image". Built from the same table
+// the check uses, so the two can never drift apart.
+function allowedLabels(allowed) {
+    return [...allowed].map((k) => FORMATS[k].label);
+}
+
+module.exports = {
+    FORMATS, allowedFrom, allowedLabels, formatNamed, examine, safeName, sniff, extensionOf,
+};

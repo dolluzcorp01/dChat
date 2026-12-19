@@ -117,6 +117,19 @@ export function uploadFiles(path, files, { onProgress } = {}) {
                 resolve(payload);
                 return;
             }
+
+            // A PER FILE VERDICT IS AN ANSWER, NOT A FAILURE. The upload
+            // route judges each file on its own and replies with what it
+            // stored and what it refused and why. When nothing was
+            // stored that reply carries a 400, and treating it as a
+            // thrown error threw the reasons away: the screen fell back
+            // to "That file could not be uploaded" and the person never
+            // learned that .jsx is not an allowed type.
+            if (request.status === 400 && Array.isArray(payload.refused)) {
+                if (typeof onProgress === "function") onProgress(100);
+                resolve(payload);
+                return;
+            }
             if (request.status === 401) onSessionEnded(payload.message);
             reject(new ApiError(
                 payload.message || "That file could not be uploaded.",

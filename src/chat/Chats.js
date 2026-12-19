@@ -117,6 +117,9 @@ export default function Chats() {
     // can refuse the eleventh file without a round trip while never
     // disagreeing with the server about the number.
     const [maxFiles, setMaxFiles] = useState(10);
+    // What the server says is allowed, in words, for the "See allowed
+    // types" tooltip beside a refused file. Empty until an upload answers.
+    const [allowedTypes, setAllowedTypes] = useState([]);
     const [starting, setStarting] = useState(false);
     const [notice, setNotice] = useState("");
 
@@ -189,7 +192,31 @@ export default function Chats() {
         // emptying it here is so nobody watches a file they picked
         // somewhere else sitting in this composer.
         setUploads([]);
+
+        // AND THEN THE ONES THE SERVER IS STILL HOLDING FOR THIS ROOM.
+        // Files uploaded and not sent survive a reload, which is the
+        // point of uploading before sending. They also count towards the
+        // files-per-message limit, so if they were not shown the limit
+        // would be counting something invisible.
+        let alive = true;
+        api.get(`/api/v1/conversations/${openId}/attachments/pending`)
+            .then((answer) => {
+                if (!alive) return;
+                const waiting = (answer.attachments || []).map((a) => ({
+                    key: `pending-${a.attachment_id}`,
+                    where: "main",
+                    name: a.name,
+                    size: a.size_bytes,
+                    progress: 100,
+                    attachment_id: a.attachment_id,
+                    stored: a,
+                    error: "",
+                }));
+                if (waiting.length) setUploads(waiting);
+            })
+            .catch(() => {});
         loadRoom(openId, foundId);
+        return () => { alive = false; };
     }, [openId, foundId, loadRoom]);
 
     // The highlight is a moment, not a state. It fades, and the address is
@@ -472,29 +499,76 @@ export default function Chats() {
     // ── Attaching ────────────────────────────────────────────────────────
     // One request per file, rather than one for the batch, so a progress
     // bar means something and cancelling one does not cancel the others.
+    // WHAT THE SERVER STILL THINKS IS WAITING. An upload that was
+    // cancelled after the bytes arrived, or a tab that was closed
+    // mid-send, leaves a row the composer knows nothing about. Those rows
+    // are real: they hold disk and they count towards the files-per-
+    // message limit, which is how nine files on the screen became "one
+    // file was left out". So the composer reconciles: anything the server
+    // is holding for this person in this conversation that is not a chip
+    // on the screen is deleted, now, rather than in six hours.
+    const sweepOrphans = useCallback(async (room, keep) => {
+        try {
+            const answer = await api.get(`/api/v1/conversations/${room}/attachments/pending`);
+            const mine = new Set(keep);
+            await Promise.all(
+                (answer.attachments || [])
+                    .filter((a) => !mine.has(a.attachment_id))
+                    .map((a) => api.del(`/api/v1/attachments/${a.attachment_id}`).catch(() => {}))
+            );
+        } catch {
+            // Tidying up is not worth a message on the screen. The six
+            // hour sweeper is behind this.
+        }
+    }, []);
+
     function attach(picked, where = "main") {
         if (!open) return;
         const room = open.conversation_id;
 
-        // SAID HERE AS WELL AS ON THE SERVER. The server is what enforces
-        // it; this is so somebody who drags fifteen files sees one
-        // sentence rather than fifteen refused rows.
+        // ONLY WHAT IS ACTUALLY GOING TO BE SENT COUNTS. A chip that
+        // failed or was refused is not attached to anything and must not
+        // take up one of the ten places; it is on the screen so the
+        // person can read why, not because it is queued.
         const here = uploads.filter((u) => u.where === where && !u.error);
-        const room_left = Math.max(0, maxFiles - here.length);
-        if (picked.length > room_left) {
-            const over = picked.length - room_left;
+        const roomLeft = Math.max(0, maxFiles - here.length);
+        if (picked.length > roomLeft) {
+            const over = picked.length - roomLeft;
             setNotice(
-                room_left === 0
+                roomLeft === 0
                     ? `Up to ${maxFiles} files per message. Send these first.`
                     : `Up to ${maxFiles} files per message, so ${over === 1 ? "one file was" : `${over} files were`} left out.`
             );
-            if (room_left === 0) return;
-            picked = picked.slice(0, room_left);
+            if (roomLeft === 0) return;
+            picked = picked.slice(0, roomLeft);
         }
 
+        // THE SAME FILE TWICE, CAUGHT BEFORE IT IS SENT. Name and size
+        // together are enough to know it is the same pick, and catching
+        // it here means no bytes go up at all. The server checks the
+        // checksum as well, which catches the same picture saved under
+        // two names; this only catches the obvious case, instantly.
+        const already = [];
+        const fresh = [];
         for (const file of picked) {
+            const twin = [...here, ...fresh].some(
+                (u) => u.name === file.name && Number(u.size) === Number(file.size)
+            );
+            if (twin) already.push(file.name);
+            else fresh.push({ name: file.name, size: file.size, file });
+        }
+        if (already.length) {
+            setNotice(already.length === 1
+                ? `Already attached: ${already[0]}`
+                : `Already attached: ${already.length} of those files`);
+        }
+
+        for (const { file } of fresh) {
             const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const entry = { key, where, name: file.name, size: file.size, progress: 0, attachment_id: null, stored: null, error: "" };
+            const entry = {
+                key, where, name: file.name, size: file.size,
+                progress: 0, attachment_id: null, stored: null, error: "",
+            };
 
             const job = uploadFiles(`/api/v1/conversations/${room}/attachments`, [file], {
                 onProgress: (pc) => setUploads((was) =>
@@ -505,8 +579,20 @@ export default function Chats() {
 
             job.done.then((answer) => {
                 if (answer.max_files_per_message) setMaxFiles(Number(answer.max_files_per_message));
+                if (Array.isArray(answer.allowed_types)) setAllowedTypes(answer.allowed_types);
+
                 const stored = (answer.attachments || [])[0];
                 const refused = (answer.refused || [])[0];
+
+                // The server recognised it as a file this person has
+                // already uploaded here. There is one row on its side, so
+                // there is one chip on this side.
+                if (stored && stored.already_attached) {
+                    setUploads((was) => was.filter((u) => u.key !== key));
+                    setNotice(`Already attached: ${file.name}`);
+                    return;
+                }
+
                 setUploads((was) => was.map((u) => (u.key === key
                     ? {
                         ...u,
@@ -514,17 +600,29 @@ export default function Chats() {
                         attachment_id: stored ? stored.attachment_id : null,
                         stored: stored || null,
                         error: stored ? "" : (refused ? refused.reason : "That file was not accepted."),
+                        not_allowed: Boolean(refused && refused.not_allowed),
                     }
                     : u)));
             }).catch((e) => {
-                if (e && e.cancelled) return;         // the row is already gone
-                // STORAGE NOT BEING SET UP IS NOT ONE FILE FAILING. Every
-                // file in the queue would fail the same way, so the queue
-                // is emptied and the reason is said once, at the top,
-                // rather than repeated on four rows.
+                // A cancelled upload may still have landed: the bytes can
+                // arrive and the row be written in the moment between
+                // pressing the cross and the connection closing. The chip
+                // is already gone from the screen, so the server is told
+                // to let go of whatever it kept.
+                if (e && e.cancelled) {
+                    setUploads((was) => {
+                        sweepOrphans(room, was.filter((u) => u.attachment_id).map((u) => u.attachment_id));
+                        return was;
+                    });
+                    return;
+                }
                 if (e && e.body && e.body.max_files_per_message) {
                     setMaxFiles(Number(e.body.max_files_per_message));
                 }
+                // STORAGE NOT BEING SET UP IS NOT ONE FILE FAILING. Every
+                // file in the queue would fail the same way, so the queue
+                // is emptied and the reason is said once, at the top,
+                // rather than repeated on four chips.
                 if (e && e.body && e.body.storage_not_ready) {
                     setUploads([]);
                     setNotice("File sharing is not set up yet. Your message can still be sent as text.");
@@ -541,12 +639,25 @@ export default function Chats() {
     // disk waiting six hours for the sweeper.
     function dropUpload(key) {
         const item = uploads.find((u) => u.key === key);
+        const room = open && open.conversation_id;
         setUploads((was) => was.filter((u) => u.key !== key));
         if (!item) return;
+
         if (item.attachment_id) {
             api.del(`/api/v1/attachments/${item.attachment_id}`).catch(() => {});
-        } else if (typeof item.cancel === "function") {
-            item.cancel();
+            return;
+        }
+        if (typeof item.cancel === "function") item.cancel();
+        // The abort may have beaten the insert or lost to it. Either way
+        // the server is asked, a moment later, to hold nothing this
+        // composer is not showing.
+        if (room) {
+            setTimeout(() => {
+                setUploads((was) => {
+                    sweepOrphans(room, was.filter((u) => u.attachment_id).map((u) => u.attachment_id));
+                    return was;
+                });
+            }, 400);
         }
     }
 
@@ -993,6 +1104,7 @@ export default function Chats() {
                             uploads={uploads.filter((u) => u.where === "main")}
                             onAttach={(picked) => attach(picked, "main")}
                             onDropUpload={dropUpload}
+                            allowedTypes={allowedTypes}
                         />
                     </>
                 )}
@@ -1078,6 +1190,7 @@ export default function Chats() {
                         uploads={uploads.filter((u) => u.where === "thread")}
                         onAttach={(picked) => attach(picked, "thread")}
                         onDropUpload={dropUpload}
+                        allowedTypes={allowedTypes}
                     />
                 </section>
             )}

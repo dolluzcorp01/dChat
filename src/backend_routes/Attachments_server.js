@@ -30,6 +30,7 @@
 //  or a person. Errors here log a code and an id and nothing else.
 // ============================================================================
 
+const crypto = require("crypto");
 const express = require("express");
 const multer = require("multer");
 const { rateLimit } = require("express-rate-limit");
@@ -68,10 +69,17 @@ const upload = multer({
     limits: { fileSize: ABSOLUTE_MAX_BYTES, files: ABSOLUTE_MAX_FILES, fields: 4 },
 });
 
-// Uploading is heavier than anything else a person does here.
+// Uploading is heavier than anything else a person does here. Forty a
+// minute is four messages of ten files, which nobody types, and well
+// under what a script would want.
+//
+// The number is overridable so a test suite, which is one address making
+// sixty uploads in two seconds, can exercise the routes rather than the
+// limiter. It is NOT switched off in tests: a limit of forty and a limit
+// of four thousand run the same code.
 const uploadLimiter = rateLimit({
     windowMs: 60 * 1000,
-    limit: 40,
+    limit: Number(process.env.DCHAT_UPLOAD_LIMIT_PER_MIN) || 40,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     message: { message: "Too many uploads. Give it a moment." },
@@ -190,7 +198,9 @@ byConversation.post("/", uploadLimiter, upload.array("files", ABSOLUTE_MAX_FILES
                     name: String(f.originalname || "").slice(0, 180),
                     reason: tooManyFiles(maxFiles),
                 })),
+                max_file_mb: mb,
                 max_files_per_message: maxFiles,
+                allowed_types: inspect.allowedLabels(allowed),
             });
         }
 
@@ -210,13 +220,42 @@ byConversation.post("/", uploadLimiter, upload.array("files", ABSOLUTE_MAX_FILES
                 // The name comes back to the person who just sent it, which
                 // is not a log and not an email. It is how they know which
                 // of their three files was refused.
-                refused.push({ name: String(file.originalname || "").slice(0, 180), reason: verdict.reason });
+                refused.push({
+                    name: String(file.originalname || "").slice(0, 180),
+                    reason: verdict.reason,
+                    // The screen shows "See allowed types" beside this one
+                    // and not beside "that file is too big".
+                    not_allowed: Boolean(verdict.not_allowed),
+                });
+                continue;
+            }
+
+            const checksum = crypto
+                .createHash("sha256").update(verdict.bytes).digest("hex");
+
+            // THE SAME FILE TWICE IS ONE FILE. Somebody who picks a file,
+            // picks it again, or drags a folder that holds it twice, has
+            // attached it once. Matched on the checksum of the bytes we
+            // are about to store, which catches the same picture saved
+            // under two names as well as the same name picked twice.
+            //
+            // The existing row is returned rather than refused, so the
+            // composer can say "Already attached" and point at the chip
+            // that is already there.
+            const twin = await q(
+                `SELECT * FROM message_attachment
+                  WHERE conversation_id = ? AND uploaded_by = ?
+                    AND checksum_sha256 = ?
+                    AND message_id IS NULL AND claimed_time IS NULL AND deleted_time IS NULL
+                  LIMIT 1`,
+                [conversation.conversation_id, me, checksum]
+            );
+            if (twin[0]) {
+                stored.push({ ...present(twin[0]), already_attached: true });
                 continue;
             }
 
             const put = await storage.put(verdict.bytes);
-            const checksum = require("crypto")
-                .createHash("sha256").update(verdict.bytes).digest("hex");
 
             const made = await q(
                 `INSERT INTO message_attachment
@@ -241,9 +280,11 @@ byConversation.post("/", uploadLimiter, upload.array("files", ABSOLUTE_MAX_FILES
         res.status(stored.length ? 201 : 400).json({
             attachments: stored,
             refused,
-            // So the screen can say the limits rather than guess them.
+            // So the screen can say the limits rather than guess them,
+            // and can show what IS allowed when something is not.
             max_file_mb: mb,
             max_files_per_message: maxFiles,
+            allowed_types: inspect.allowedLabels(allowed),
         });
     } catch (e) {
         if (e && e.code === "LIMIT_FILE_SIZE") {
