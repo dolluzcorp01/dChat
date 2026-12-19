@@ -56,7 +56,7 @@ const DEFAULTS = Object.freeze({
     // very large file, or forty small ones. Read for real by the upload
     // and the send routes, so it is NOT in NOT_YET_IN_FORCE.
     max_files_per_message: "10",
-    allowed_file_types: "pdf, docx, xlsx, csv, png, jpg",
+    allowed_file_types: "pdf, docx, xlsx, pptx, csv, txt, png, jpg, heic",
     notify_unread_minutes: "15",
     escalation_alerts_to: "all_admins",
     escalation_email_copy: "1",

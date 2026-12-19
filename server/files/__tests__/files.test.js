@@ -1007,3 +1007,106 @@ test("a type the server has never been taught cannot be allowed by typing it", (
 test("the allowlist reads the spellings a person would write", () => {
     assert.deepEqual([...inspect.allowedFrom("JPEG, .PDF")].sort(), ["jpg", "pdf"]);
 });
+
+// ── iPhone photos, PowerPoint and plain text ─────────────────────────────
+
+// The first bytes of an iPhone photo: a length, the word ftyp, and the
+// brand that says which flavour of the container this is. What follows in
+// a real photograph is HEVC-coded image data, which cannot be made here,
+// so these bytes prove the file is RECOGNISED as a photo; whether a real
+// photograph decodes is a thing to check with a real photograph.
+function heicHeader(brand = "heic") {
+    const head = Buffer.alloc(32);
+    head.writeUInt32BE(24, 0);
+    head.write("ftyp", 4, "ascii");
+    head.write(brand, 8, "ascii");
+    head.write("mif1heic", 16, "ascii");
+    return head;
+}
+
+test("an iPhone photo is recognised rather than called a forbidden type", async () => {
+    SETTINGS.allowed_file_types = "pdf, png, jpg, heic";
+    clearSettingCache();
+
+    const out = await withServer((base) => upload(base, "TEST_EMP1", 1001, {
+        name: "IMG_4821.HEIC", type: "image/heic", bytes: heicHeader(),
+    }));
+
+    assert.equal(out.status, 400);
+    // NOT "this file type is not allowed". The server knows what it is; it
+    // could not read this particular one, and says so in a way that tells
+    // the person what to do instead.
+    assert.match(out.body.refused[0].reason, /could not be read/i);
+    assert.notEqual(out.body.refused[0].not_allowed, true);
+});
+
+test("a heic is refused outright when the admin has not allowed it", async () => {
+    SETTINGS.allowed_file_types = "pdf, png, jpg";
+    clearSettingCache();
+
+    const out = await withServer((base) => upload(base, "TEST_EMP1", 1001, {
+        name: "IMG_4821.HEIC", type: "image/heic", bytes: heicHeader(),
+    }));
+
+    assert.equal(out.status, 400);
+    assert.equal(out.body.refused[0].reason, "This file type is not allowed (.heic)");
+});
+
+test("a heic becomes a jpg, by name and by type", () => {
+    // The table, not the decoder: whatever comes out of the decode is
+    // stored, named and served as a JPEG.
+    assert.equal(inspect.FORMATS.heic.becomes, "jpg");
+    assert.equal(inspect.safeName("IMG_4821.HEIC", "jpg"), "IMG_4821.HEIC.jpg");
+    assert.equal(inspect.FORMATS.jpg.mimes[0], "image/jpeg");
+});
+
+test("heif and heic are the same word to the allowlist", () => {
+    assert.deepEqual([...inspect.allowedFrom("heic")], ["heic"]);
+    assert.deepEqual([...inspect.allowedFrom("HEIF")], ["heic"]);
+});
+
+test("a PowerPoint deck is accepted when allowed", async () => {
+    SETTINGS.allowed_file_types = "pptx";
+    clearSettingCache();
+
+    const zip = Buffer.concat([Buffer.from("504b0304", "hex"), Buffer.from("slides go here")]);
+    const out = await withServer((base) => upload(base, "TEST_EMP1", 1001, {
+        name: "quarter.pptx",
+        type: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        bytes: zip,
+    }));
+
+    assert.equal(out.status, 201);
+    assert.equal(out.body.attachments.length, 1);
+});
+
+test("a plain text file is accepted when allowed, and a binary named .txt is not", async () => {
+    SETTINGS.allowed_file_types = "txt";
+    clearSettingCache();
+
+    const { good, bad } = await withServer(async (base) => ({
+        good: await upload(base, "TEST_EMP1", 1001, {
+            name: "notes.txt", type: "text/plain", bytes: Buffer.from("just words\n"),
+        }),
+        bad: await upload(base, "TEST_EMP1", 1001, {
+            name: "notes.txt", type: "text/plain", bytes: Buffer.from([0x4d, 0x5a, 0x00, 0x01]),
+        }),
+    }));
+    assert.equal(good.status, 201);
+    assert.equal(bad.status, 400);
+    assert.match(bad.body.refused[0].reason, /not allowed/i);
+});
+
+test("the shipped default list is the one that was asked for, and no more", () => {
+    const DEFAULTS = require("../../../src/backend_routes/utils/settings").DEFAULTS;
+    assert.deepEqual(
+        [...inspect.allowedFrom(DEFAULTS.allowed_file_types)].sort(),
+        ["csv", "docx", "heic", "jpg", "pdf", "png", "pptx", "txt", "xlsx"]
+    );
+});
+
+test("pictures that can carry script, and containers, stay out of the table", () => {
+    for (const word of ["svg", "html", "htm", "js", "jsx", "zip", "rar", "7z", "exe", "bat"]) {
+        assert.equal(inspect.formatNamed(word), null, `${word} must not be a known format`);
+    }
+});

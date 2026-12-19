@@ -36,6 +36,7 @@
 // ============================================================================
 
 const sharp = require("sharp");
+const heicConvert = require("heic-convert");
 
 // ── The formats this server knows ────────────────────────────────────────
 // extensions: what the name may end in.
@@ -62,6 +63,33 @@ const FORMATS = {
         mimes: ["image/jpeg", "image/jpg"],
         magic: [[0, "ffd8ff"]],
         image: "jpeg",
+    },
+    // AN IPHONE PHOTO. Every picture an iPhone takes is one of these
+    // unless its owner has gone into the settings and said otherwise, so
+    // refusing them means refusing most photographs sent from a phone.
+    //
+    // It never reaches the disk as a heic. It is decoded and written out
+    // as a JPEG, which is what the rest of the world can open, and the
+    // re-encode is also what takes the metadata off: an iPhone photograph
+    // carries the place it was taken, which in this business can be where
+    // a patient lives. After the decode it is an ordinary jpg and is
+    // treated as one, including by the name it is stored under.
+    heic: {
+        label: "iPhone photo",
+        extensions: ["heic", "heif"],
+        mimes: ["image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"],
+        // An ISO base media file: four bytes of length, then "ftyp", then
+        // the brand that says which flavour. The brand matters, because
+        // the same container shape holds video and AVIF as well.
+        magic: [[4, "66747970"]],                       // ftyp
+        magicAlso: [
+            [8, "68656963"], [8, "68656978"],           // heic heix
+            [8, "68657663"], [8, "68657678"],           // hevc hevx
+            [8, "6d696631"], [8, "6d736631"],           // mif1 msf1
+            [8, "6865696d"], [8, "68656973"],           // heim heis
+            [8, "6865766d"], [8, "68657673"],           // hevm hevs
+        ],
+        becomes: "jpg",
     },
     webp: {
         label: "WebP image",
@@ -123,7 +151,10 @@ const FORMATS = {
 
 // Names an admin may put in the allowed types setting. "jpeg" is accepted
 // as a spelling of "jpg" because somebody will write it.
-const ALIASES = { jpeg: "jpg", doc: "docx", xls: "xlsx", ppt: "pptx", image: null };
+const ALIASES = {
+    jpeg: "jpg", doc: "docx", xls: "xlsx", ppt: "pptx", image: null,
+    heif: "heic", hevc: "heic", iphone: "heic",
+};
 
 function formatNamed(word) {
     const key = String(word || "").trim().toLowerCase().replace(/^\./, "");
@@ -232,17 +263,42 @@ async function examine({ buffer, name, declaredType, allowed, maxBytes }) {
         };
     }
 
-    const format = FORMATS[kind];
+    let format = FORMATS[kind];
     let bytes = buffer;
     let width = null;
     let height = null;
+
+    // A FORMAT THAT TURNS INTO ANOTHER ONE. An iPhone photo is decoded to
+    // a JPEG here and is an ordinary jpg from this line on: stored as one,
+    // named .jpg, sent as image/jpeg. Nobody downloading it needs an Apple
+    // device to open it, and the JPEG the browser receives was built from
+    // the pixels, so none of the photograph's own metadata survives.
+    //
+    // sharp is not asked to do this. Its published binaries read AVIF but
+    // not the HEVC coding an iPhone writes, so the decode is a separate
+    // library; the result then goes through sharp like any other picture.
+    if (format.becomes) {
+        try {
+            const decoded = await heicConvert({
+                buffer, format: "JPEG", quality: 0.92,
+            });
+            bytes = Buffer.from(decoded);
+        } catch {
+            return {
+                ok: false,
+                reason: "That photo could not be read. Send it as a JPEG instead.",
+            };
+        }
+        kind = format.becomes;
+        format = FORMATS[kind];
+    }
 
     if (format.image) {
         try {
             // rotate() with no argument applies the EXIF orientation and
             // then drops it, so a photograph that was the right way up on a
             // phone is still the right way up with its metadata gone.
-            const pipeline = sharp(buffer, { limitInputPixels: 50e6 }).rotate();
+            const pipeline = sharp(bytes, { limitInputPixels: 50e6 }).rotate();
             const meta = await pipeline.metadata();
             width = meta.width || null;
             height = meta.height || null;

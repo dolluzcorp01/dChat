@@ -42,6 +42,7 @@ import Avatar from "./Avatar";
 import ConversationList from "./ConversationList";
 import MessageList from "./MessageList";
 import Composer from "./Composer";
+import { planAttach } from "./uploadQueue";
 import NewConversation from "./NewConversation";
 import "./Chats.css";
 
@@ -112,6 +113,16 @@ export default function Chats() {
     // conversation's composer and the other way round. Two lists would be
     // two copies of the same four handlers.
     const [uploads, setUploads] = useState([]);
+
+    // THE QUEUE AS IT IS, NOT AS IT IS PAINTED. React applies a state
+    // update after the handler has finished, so a handler cannot ask
+    // "what is in the queue right now" by reading the state it was
+    // rendered with: pick a file twice quickly and both picks look at an
+    // empty queue. This holds the same list, updated the moment a chip is
+    // claimed, so the "is it already here" check has something true to
+    // read. The effect below keeps it honest for everything that happens
+    // later: progress, failures, removals.
+    const queueRef = useRef([]);
     // What the server says the limit is. Starts at the same default the
     // setting has, and is corrected by the first answer, so the composer
     // can refuse the eleventh file without a round trip while never
@@ -522,78 +533,82 @@ export default function Chats() {
         }
     }, []);
 
+    // Everything else that touches the queue - progress, a refusal, the
+    // cross, sending - goes through setUploads, so one effect is enough to
+    // keep the ref true.
+    useEffect(() => { queueRef.current = uploads; }, [uploads]);
+
     function attach(picked, where = "main") {
         if (!open) return;
         const room = open.conversation_id;
 
-        // ONLY WHAT IS ACTUALLY GOING TO BE SENT COUNTS. A chip that
-        // failed or was refused is not attached to anything and must not
-        // take up one of the ten places; it is on the screen so the
-        // person can read why, not because it is queued.
-        const here = uploads.filter((u) => u.where === where && !u.error);
-        const roomLeft = Math.max(0, maxFiles - here.length);
-        if (picked.length > roomLeft) {
-            const over = picked.length - roomLeft;
-            setNotice(
-                roomLeft === 0
-                    ? `Up to ${maxFiles} files per message. Send these first.`
-                    : `Up to ${maxFiles} files per message, so ${over === 1 ? "one file was" : `${over} files were`} left out.`
-            );
-            if (roomLeft === 0) return;
-            picked = picked.slice(0, roomLeft);
-        }
+        // THE QUEUE DECIDES, NOT THE SCREEN. Both the "how many will fit"
+        // count and the "is this one already here" check run inside the
+        // state update, so they read the queue as it stands at that
+        // instant. Reading it from the render instead was the bug: pick a
+        // file twice quickly, or have two pickers fire for one drop, and
+        // each call looked at a queue that did not have the other's chip
+        // in it yet, so both went through and the same file sat there
+        // twice. A chip is now claimed and compared in the same breath.
+        // The keys are made out here, one per picked file, so that running
+        // the update twice (React does that in development to catch exactly
+        // the kind of hidden state this function used to keep) produces the
+        // same chips both times rather than a second set with new keys.
+        const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const prepared = Array.from(picked).map((file, i) => ({ file, key: `${stamp}-${i}` }));
 
-        // THE SAME FILE TWICE, CAUGHT BEFORE IT IS SENT. Name and size
-        // together are enough to know it is the same pick, and catching
-        // it here means no bytes go up at all. The server checks the
-        // checksum as well, which catches the same picture saved under
-        // two names; this only catches the obvious case, instantly.
-        const already = [];
-        const fresh = [];
-        for (const file of picked) {
-            const twin = [...here, ...fresh].some(
-                (u) => u.name === file.name && Number(u.size) === Number(file.size)
-            );
-            if (twin) already.push(file.name);
-            else fresh.push({ name: file.name, size: file.size, file });
-        }
-        if (already.length) {
-            setNotice(already.length === 1
-                ? `Already attached: ${already[0]}`
-                : `Already attached: ${already.length} of those files`);
-        }
+        const plan = planAttach(queueRef.current, prepared, { where, maxFiles });
+        queueRef.current = plan.queue;
 
-        for (const { file } of fresh) {
-            const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-            const entry = {
-                key, where, name: file.name, size: file.size,
-                progress: 0, attachment_id: null, stored: null, error: "",
-            };
-
-            const job = uploadFiles(`/api/v1/conversations/${room}/attachments`, [file], {
-                onProgress: (pc) => setUploads((was) =>
-                    was.map((u) => (u.key === key ? { ...u, progress: pc } : u))),
+        // Only the new chips are added, by key, so an upload that finished
+        // or failed while this was being worked out is not written over.
+        if (plan.start.length) {
+            setUploads((was) => {
+                const have = new Set(was.map((u) => u.key));
+                const add = plan.queue.filter((u) => !have.has(u.key));
+                return add.length ? [...was, ...add] : was;
             });
+        }
 
-            setUploads((was) => [...was, { ...entry, cancel: job.cancel }]);
+        if (plan.note) setNotice(plan.note);
+        for (const { key, file } of plan.start) startUpload(key, file, room);
+    }
 
-            job.done.then((answer) => {
-                if (answer.max_files_per_message) setMaxFiles(Number(answer.max_files_per_message));
-                if (Array.isArray(answer.allowed_types)) setAllowedTypes(answer.allowed_types);
+    // The bytes themselves. The chip already exists by the time this runs,
+    // so everything here is an update to a chip that is on the screen.
+    function startUpload(key, file, room) {
+        const job = uploadFiles(`/api/v1/conversations/${room}/attachments`, [file], {
+            onProgress: (pc) => setUploads((was) =>
+                was.map((u) => (u.key === key ? { ...u, progress: pc } : u))),
+        });
 
-                const stored = (answer.attachments || [])[0];
-                const refused = (answer.refused || [])[0];
+        setUploads((was) => was.map((u) => (u.key === key ? { ...u, cancel: job.cancel } : u)));
 
-                // The server recognised it as a file this person has
-                // already uploaded here. There is one row on its side, so
-                // there is one chip on this side.
-                if (stored && stored.already_attached) {
-                    setUploads((was) => was.filter((u) => u.key !== key));
+        job.done.then((answer) => {
+            if (answer.max_files_per_message) setMaxFiles(Number(answer.max_files_per_message));
+            if (Array.isArray(answer.allowed_types)) setAllowedTypes(answer.allowed_types);
+
+            const stored = (answer.attachments || [])[0];
+            const refused = (answer.refused || [])[0];
+
+            // The server recognised it as a file this person has already
+            // uploaded here. There is one row on its side, so there is one
+            // chip on this side.
+            if (stored && stored.already_attached) {
+                setUploads((was) => was.filter((u) => u.key !== key));
+                setNotice(`Already attached: ${file.name}`);
+                return;
+            }
+
+            setUploads((was) => {
+                // THE LAST GUARD. Whatever happened on the way here, two
+                // chips may never hold the same attachment. If one already
+                // does, this one goes rather than joining it.
+                if (stored && was.some((u) => u.key !== key && u.attachment_id === stored.attachment_id)) {
                     setNotice(`Already attached: ${file.name}`);
-                    return;
+                    return was.filter((u) => u.key !== key);
                 }
-
-                setUploads((was) => was.map((u) => (u.key === key
+                return was.map((u) => (u.key === key
                     ? {
                         ...u,
                         progress: 100,
@@ -602,35 +617,35 @@ export default function Chats() {
                         error: stored ? "" : (refused ? refused.reason : "That file was not accepted."),
                         not_allowed: Boolean(refused && refused.not_allowed),
                     }
-                    : u)));
-            }).catch((e) => {
-                // A cancelled upload may still have landed: the bytes can
-                // arrive and the row be written in the moment between
-                // pressing the cross and the connection closing. The chip
-                // is already gone from the screen, so the server is told
-                // to let go of whatever it kept.
-                if (e && e.cancelled) {
-                    setUploads((was) => {
-                        sweepOrphans(room, was.filter((u) => u.attachment_id).map((u) => u.attachment_id));
-                        return was;
-                    });
-                    return;
-                }
-                if (e && e.body && e.body.max_files_per_message) {
-                    setMaxFiles(Number(e.body.max_files_per_message));
-                }
-                // STORAGE NOT BEING SET UP IS NOT ONE FILE FAILING. Every
-                // file in the queue would fail the same way, so the queue
-                // is emptied and the reason is said once, at the top,
-                // rather than repeated on four chips.
-                if (e && e.body && e.body.storage_not_ready) {
-                    setUploads([]);
-                    setNotice("File sharing is not set up yet. Your message can still be sent as text.");
-                    return;
-                }
-                setUploads((was) => was.map((u) => (u.key === key ? { ...u, error: e.message } : u)));
+                    : u));
             });
-        }
+        }).catch((e) => {
+            // A cancelled upload may still have landed: the bytes can
+            // arrive and the row be written in the moment between pressing
+            // the cross and the connection closing. The chip is already
+            // gone from the screen, so the server is told to let go of
+            // whatever it kept.
+            if (e && e.cancelled) {
+                setUploads((was) => {
+                    sweepOrphans(room, was.filter((u) => u.attachment_id).map((u) => u.attachment_id));
+                    return was;
+                });
+                return;
+            }
+            if (e && e.body && e.body.max_files_per_message) {
+                setMaxFiles(Number(e.body.max_files_per_message));
+            }
+            // STORAGE NOT BEING SET UP IS NOT ONE FILE FAILING. Every file
+            // in the queue would fail the same way, so the queue is emptied
+            // and the reason is said once, at the top, rather than repeated
+            // on four chips.
+            if (e && e.body && e.body.storage_not_ready) {
+                setUploads([]);
+                setNotice("File sharing is not set up yet. Your message can still be sent as text.");
+                return;
+            }
+            setUploads((was) => was.map((u) => (u.key === key ? { ...u, error: e.message } : u)));
+        });
     }
 
     // The cross on a queued file. Before it has arrived this stops the
