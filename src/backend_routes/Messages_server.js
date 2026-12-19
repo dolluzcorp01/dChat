@@ -22,6 +22,13 @@
 //  TWO SETTINGS START BEING READ HERE and both come out of NOT_YET_IN_FORCE
 //  in the same change, which is the contract utils/settings.js describes:
 //  message_edit_window_hours and allow_delete_own.
+//
+//  A FILE IS UPLOADED BEFORE IT IS SENT. Send does not carry bytes; it
+//  carries the ids of files already uploaded to THIS conversation by THIS
+//  person and not yet attached to anything. Claiming them is a single
+//  UPDATE with all four of those conditions in its WHERE clause, so a
+//  second press, a replayed request or an id belonging to somebody else
+//  claims nothing rather than being refused after the fact.
 // ============================================================================
 
 const express = require("express");
@@ -33,6 +40,8 @@ const bus = require("../../server/realtime/bus");
 const { getSetting } = require("./utils/settings");
 const conv = require("./utils/conversations");
 const msg = require("./utils/messages");
+const attachments = require("./Attachments_server");
+const fileStore = require("../../server/files/storage");
 
 const getDb = () => getDBConnection(process.env.DB_NAME);
 
@@ -90,6 +99,10 @@ function present(row, actor) {
         parent_message_id: row.parent_message_id === null ? null : Number(row.parent_message_id),
         reply_count: Number(row.reply_count || 0),
         attachment_count: Number(row.attachment_count || 0),
+        // Filled by decorate, in one query for the whole page. Undefined
+        // rather than [] when nothing asked for them, so a route that does
+        // not decorate does not claim a message has no files.
+        attachments: row.attachments === undefined ? undefined : row.attachments,
         forwarded: Boolean(row.forwarded_from_id),
         created_time: row.created_time,
         // Filled by the list route, which reads them in one query for the
@@ -149,7 +162,7 @@ async function decorate(rows, actor) {
     const ids = rows.map((r) => Number(r.message_id));
     const me = conv.memberKeyOf(actor);
 
-    const [reactions, pins, saves, mentions] = await Promise.all([
+    const [reactions, pins, saves, mentions, files] = await Promise.all([
         q(`SELECT message_id, emoji, member_key FROM message_reaction
             WHERE message_id IN (?)`, [ids]),
         q(`SELECT message_id FROM message_pin
@@ -158,11 +171,19 @@ async function decorate(rows, actor) {
             WHERE message_id IN (?) AND member_key = ?`, [ids, me]),
         q(`SELECT message_id, mention_key FROM message_mention
             WHERE message_id IN (?) AND mention_key IN (?, '@channel', '@here')`, [ids, me]),
+        // The storage key is not selected. It is not needed to draw a file
+        // and it has no business leaving the database.
+        q(`SELECT attachment_id, message_id, original_name, mime_type, size_bytes,
+                  width_px, height_px, duration_ms, scan_status, created_time
+             FROM message_attachment
+            WHERE message_id IN (?) AND deleted_time IS NULL
+            ORDER BY attachment_id ASC`, [ids]),
     ]);
 
     const byId = new Map(rows.map((r) => [Number(r.message_id), r]));
     for (const r of rows) {
         r.reactions = [];
+        r.attachments = [];
         r.pinned = false;
         r.saved = false;
         r.mentions_me = false;
@@ -181,6 +202,13 @@ async function decorate(rows, actor) {
     for (const g of grouped.values()) {
         const row = byId.get(g.message_id);
         if (row) row.reactions.push({ emoji: g.emoji, count: g.count, mine: g.mine });
+    }
+
+    for (const f of files) {
+        const row = byId.get(Number(f.message_id));
+        // A deleted message keeps its place and loses its content, and its
+        // files are part of its content.
+        if (row && !row.deleted_time) row.attachments.push(attachments.present(f));
     }
 
     for (const p of pins) { const row = byId.get(Number(p.message_id)); if (row) row.pinned = true; }
@@ -373,8 +401,37 @@ byConversation.post("/", sendLimiter, async (req, res) => {
             });
         }
 
+        // THE FILES, BEFORE ANYTHING IS WRITTEN. Read first because a
+        // message with no words is allowed when it has a file, and refused
+        // when it has not.
+        const askedFiles = Array.isArray(req.body?.attachment_ids)
+            ? req.body.attachment_ids
+                .map(Number)
+                .filter((n) => Number.isInteger(n) && n > 0)
+                .slice(0, attachments.MAX_FILES_PER_SEND)
+            : [];
+
+        let mine = [];
+        if (askedFiles.length) {
+            mine = await q(
+                `SELECT attachment_id, mime_type FROM message_attachment
+                  WHERE attachment_id IN (?)
+                    AND conversation_id = ?
+                    AND uploaded_by = ?
+                    AND message_id IS NULL
+                    AND claimed_time IS NULL
+                    AND deleted_time IS NULL`,
+                [askedFiles, conversation.conversation_id, conv.memberKeyOf(req.actor)]
+            );
+            if (mine.length !== askedFiles.length) {
+                return res.status(409).json({
+                    message: "One of those files is no longer waiting to be sent. Attach it again.",
+                });
+            }
+        }
+
         const text = msg.plainText(req.body?.body ?? "");
-        if (!text) return res.status(400).json({ message: "Type something first." });
+        if (!text && !mine.length) return res.status(400).json({ message: "Type something first." });
         if (text.length > msg.MAX_BODY) {
             return res.status(400).json({
                 message: `That message is ${text.length} characters and the limit is ${msg.MAX_BODY}. Send it in two.`,
@@ -409,11 +466,17 @@ byConversation.post("/", sendLimiter, async (req, res) => {
             const made = await q(
                 `INSERT INTO message
                       (conversation_id, sender_type, sender_emp_id, sender_client_user_id,
-                       kind, body_html, body_text, parent_message_id, client_nonce)
-                 VALUES (?, ?, ?, ?, 'text', ?, ?, ?, ?)`,
+                       kind, body_html, body_text, parent_message_id, client_nonce,
+                       attachment_count)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
                 [
                     conversation.conversation_id, senderType, me.emp_id, me.client_user_id,
-                    msg.renderBody(text), text, parentId, nonce,
+                    // A message carrying files is a file message, which is
+                    // what the sidebar preview and the files view read.
+                    // Words with it do not change that.
+                    mine.length ? "file" : "text",
+                    text ? msg.renderBody(text) : "", text, parentId, nonce,
+                    mine.length,
                 ]
             );
             id = Number(made.insertId);
@@ -436,6 +499,35 @@ byConversation.post("/", sendLimiter, async (req, res) => {
                 }
             }
             throw err;
+        }
+
+        // CLAIMING THE FILES. The four conditions are repeated here rather
+        // than trusted from the read above, because between the two a
+        // second tab may have sent the same file. The UPDATE's own row
+        // count is the answer: anything short of all of them and the
+        // message is taken back out, so a person never sees a message that
+        // is missing one of the files they attached to it.
+        if (mine.length) {
+            const claimed = await q(
+                `UPDATE message_attachment
+                    SET message_id = ?, claimed_time = NOW(3)
+                  WHERE attachment_id IN (?)
+                    AND conversation_id = ?
+                    AND uploaded_by = ?
+                    AND message_id IS NULL
+                    AND claimed_time IS NULL
+                    AND deleted_time IS NULL`,
+                [
+                    id, mine.map((a) => Number(a.attachment_id)),
+                    conversation.conversation_id, conv.memberKeyOf(req.actor),
+                ]
+            );
+            if (Number(claimed.affectedRows) !== mine.length) {
+                await q(`DELETE FROM message WHERE message_id = ?`, [id]);
+                return res.status(409).json({
+                    message: "One of those files was sent already. Check the conversation.",
+                });
+            }
         }
 
         await writeMentions(id, conversation.conversation_id, req.body?.mentions, text);
@@ -461,6 +553,7 @@ byConversation.post("/", sendLimiter, async (req, res) => {
         }
 
         const stored = await msg.loadMessage(id, req.actor, req.teams);
+        await decorate([stored.message], req.actor);
         const body = present(stored.message, req.actor);
 
         // The ack carries the stored id, which is the sequence number the
@@ -685,6 +778,33 @@ byMessage.delete("/:id", sendLimiter, async (req, res) => {
               WHERE message_id = ? AND deleted_time IS NULL`,
             [me, req.message.message_id]
         );
+
+        // THE FILES GO WITH IT. A deleted message keeps its place and loses
+        // its content, and its files are its content. The row is marked
+        // deleted and the bytes are removed, so the tombstone cannot be
+        // used to open what the message was carrying. The name goes too: a
+        // file name is sensitive and there is nothing left to need it for.
+        try {
+            const files = await q(
+                `SELECT attachment_id, storage_key FROM message_attachment
+                  WHERE message_id = ? AND deleted_time IS NULL`,
+                [req.message.message_id]
+            );
+            for (const file of files) {
+                await fileStore.remove(file.storage_key).catch(() => {});
+                await q(
+                    `UPDATE message_attachment
+                        SET deleted_time = NOW(3), original_name = ''
+                      WHERE attachment_id = ?`,
+                    [file.attachment_id]
+                );
+            }
+        } catch (err) {
+            // The message is deleted either way. A file left behind is for
+            // the sweeper to find, not a reason to tell somebody their
+            // delete failed when it did not.
+            console.error("attachment cleanup after delete failed:", err.code || "error");
+        }
 
         if (!mine) {
             await audit(req, {

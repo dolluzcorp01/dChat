@@ -1967,3 +1967,236 @@
 .dz-room.is-open:hover {
     box-shadow: var(--dz-shadow-2, 0 2px 10px rgba(13, 27, 42, 0.1));
 }
+
+/* =========================================================================
+   FILES
+   Two shapes under a message: a picture draws itself, everything else is a
+   row with a name, a type, a size and a Download. Above the composer, the
+   queue of files still going up.
+   ========================================================================= */
+
+.dz-attach-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+    margin-top: var(--dz-space-2);
+}
+
+.dz-attach {
+    max-width: 320px;
+}
+
+/* ---- a picture ---------------------------------------------------------- */
+
+.dz-attach--image {
+    margin: 0;
+}
+
+.dz-attach-picture {
+    display: block;
+    width: 100%;
+    max-height: 320px;
+    padding: 0;
+    border: 1px solid var(--dz-line-2);
+    border-radius: 12px;
+    background: var(--dz-surface-2);
+    overflow: hidden;
+    cursor: pointer;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.dz-attach-picture:hover {
+    border-color: var(--dz-line);
+    box-shadow: 0 2px 10px rgba(13, 27, 42, 0.12);
+}
+
+.dz-attach-picture:focus-visible {
+    outline: none;
+    border-color: var(--dz-orange);
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+.dz-attach-picture img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.dz-attach-waiting {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: var(--dz-muted);
+    font-size: 22px;
+}
+
+.dz-attach-caption {
+    margin-top: 4px;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* ---- everything else ---------------------------------------------------- */
+
+.dz-attach--file {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border: 1px solid var(--dz-line-2);
+    border-radius: 12px;
+    background: var(--dz-surface);
+}
+
+.dz-attach-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    font-size: 18px;
+    color: var(--dz-muted);
+}
+
+.dz-attach-what {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dz-attach-name {
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    color: var(--dz-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-attach-meta {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-attach-error {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-red);
+}
+
+/* Own messages are a navy bubble, so a white card inside one would be a
+   hole in it. The file row borrows the bubble's colours instead. */
+.dz-message.is-mine .dz-attach--file {
+    border-color: rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+}
+
+.dz-message.is-mine .dz-attach-name,
+.dz-message.is-mine .dz-attach-icon {
+    color: #fff;
+}
+
+.dz-message.is-mine .dz-attach-meta,
+.dz-message.is-mine .dz-attach-caption {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.dz-message.is-mine .dz-attach--file .dz-button {
+    border-color: rgba(255, 255, 255, 0.3);
+    color: #fff;
+}
+
+.dz-message.is-mine .dz-attach--file .dz-button:hover {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+/* ---- the queue above the composer --------------------------------------- */
+
+.dz-upload-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+    margin: 0 0 var(--dz-space-2);
+    padding: 0;
+    list-style: none;
+}
+
+.dz-upload {
+    /* Capped, so the thin orange bar reads as one file arriving rather than
+       as the page itself loading. The same width as a file under a
+       message, so the two look like the same kind of thing. */
+    max-width: 420px;
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border: 1px solid var(--dz-line-2);
+    border-radius: 12px;
+    background: var(--dz-surface);
+}
+
+.dz-upload.is-bad {
+    border-color: var(--dz-red);
+    background: var(--dz-red-wash, #fdf2f0);
+}
+
+.dz-upload-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    font-size: 16px;
+    color: var(--dz-muted);
+}
+
+.dz-upload.is-bad .dz-upload-icon {
+    color: var(--dz-red);
+}
+
+.dz-upload-what {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dz-upload-name {
+    display: block;
+    font-size: var(--dz-text-sm);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-upload-meta {
+    display: block;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-upload.is-bad .dz-upload-meta {
+    color: var(--dz-red);
+}
+
+.dz-upload-bar {
+    display: block;
+    height: 4px;
+    margin-top: 5px;
+    border-radius: 999px;
+    background: var(--dz-surface-2);
+    overflow: hidden;
+}
+
+.dz-upload-bar > span {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+    background: var(--dz-orange);
+    transition: width 160ms ease;
+}
+
+/* ---- dropping files on the composer ------------------------------------- */
+
+.dz-composer-row.is-dropping {
+    border-color: var(--dz-orange);
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}

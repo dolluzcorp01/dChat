@@ -1,0 +1,308 @@
+// ============================================================================
+//  WHAT A FILE ACTUALLY IS, and whether it is allowed.
+//
+//  THREE THINGS HAVE TO AGREE: the extension on the name, the type the
+//  browser declared, and the first bytes of the file. A browser's declared
+//  type is a hint typed by whoever sent the request, so on its own it says
+//  nothing. An extension is part of a name a person chose. The bytes are
+//  the only one of the three that cannot be renamed, so the bytes decide,
+//  and the other two must not contradict them.
+//
+//  That is what stops the ordinary version of this attack: an executable
+//  called invoice.pdf. The extension says pdf, the declared type says pdf,
+//  the first four bytes say MZ, and the file is refused.
+//
+//  THE ALLOWLIST IS A SETTING, not a constant. An admin chooses it in
+//  dAdmin. What is constant is this table of what each name MEANS: which
+//  byte signatures count as a pdf, and which declared types are honest for
+//  one. A type nobody has taught this file cannot be allowed by typing it
+//  into the setting, which is the right way round: widening the list is an
+//  admin's decision, and teaching the server a new format is not.
+//
+//  SVG IS NOT HERE AND WILL NOT BE. It is a document that can carry script,
+//  so it is an HTML page wearing a picture's name. Neither is any archive:
+//  a zip is a container whose contents nothing here has looked at.
+//
+//  EXIF IS STRIPPED BY RE-ENCODING, not by editing the file. A photograph
+//  taken on a phone carries the place it was taken, the time, the device
+//  and sometimes the owner's name. In this business that can be a patient's
+//  home. Re-encoding through sharp produces an image built from the pixels
+//  alone, so there is no metadata left to have missed one of.
+//
+//  WHAT IS NOT STRIPPED, AND IS WRITTEN DOWN RATHER THAN QUIETLY TRUE: a
+//  PDF or an Office document still carries whatever its author put in it,
+//  which is usually a name and an organisation. Addressed later; noted in
+//  docs/PLAN.md so it is not discovered by somebody reading a report.
+// ============================================================================
+
+const sharp = require("sharp");
+
+// ── The formats this server knows ────────────────────────────────────────
+// extensions: what the name may end in.
+// mimes:      what the browser may honestly call it.
+// magic:      byte signatures, as [offset, bytes]. One match is enough.
+// image:      whether it goes through the re-encoder.
+const FORMATS = {
+    pdf: {
+        label: "PDF",
+        extensions: ["pdf"],
+        mimes: ["application/pdf"],
+        magic: [[0, "25504446"]],                       // %PDF
+    },
+    png: {
+        label: "PNG image",
+        extensions: ["png"],
+        mimes: ["image/png"],
+        magic: [[0, "89504e470d0a1a0a"]],
+        image: "png",
+    },
+    jpg: {
+        label: "JPEG image",
+        extensions: ["jpg", "jpeg"],
+        mimes: ["image/jpeg", "image/jpg"],
+        magic: [[0, "ffd8ff"]],
+        image: "jpeg",
+    },
+    webp: {
+        label: "WebP image",
+        extensions: ["webp"],
+        mimes: ["image/webp"],
+        // RIFF....WEBP. The four bytes between are the length, so the two
+        // halves are checked separately.
+        magic: [[0, "52494646"]],
+        magicAlso: [[8, "57454250"]],
+        image: "webp",
+    },
+    gif: {
+        label: "GIF image",
+        extensions: ["gif"],
+        mimes: ["image/gif"],
+        magic: [[0, "474946383761"], [0, "474946383961"]],
+        // NOT re-encoded. Re-encoding an animation through the stripper
+        // would flatten it to one frame, which breaks the file to protect
+        // metadata a GIF does not carry anyway.
+    },
+    // The modern Office formats are zip containers, so they all start PK.
+    // The signature alone cannot tell a docx from a xlsx or from a plain
+    // zip; the extension and the declared type do that, and the signature's
+    // job here is only to refuse something that is not a container at all.
+    docx: {
+        label: "Word document",
+        extensions: ["docx"],
+        mimes: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+        magic: [[0, "504b0304"], [0, "504b0506"], [0, "504b0708"]],
+    },
+    xlsx: {
+        label: "Excel workbook",
+        extensions: ["xlsx"],
+        mimes: ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+        magic: [[0, "504b0304"], [0, "504b0506"], [0, "504b0708"]],
+    },
+    pptx: {
+        label: "PowerPoint deck",
+        extensions: ["pptx"],
+        mimes: ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
+        magic: [[0, "504b0304"], [0, "504b0506"], [0, "504b0708"]],
+    },
+    // Text formats have no signature. There is nothing to check, so what is
+    // checked instead is that the bytes are text: no NUL, and valid UTF-8.
+    // That refuses a binary renamed to .csv, which is the case that matters.
+    csv: {
+        label: "CSV file",
+        extensions: ["csv"],
+        mimes: ["text/csv", "application/csv", "text/plain"],
+        text: true,
+    },
+    txt: {
+        label: "Text file",
+        extensions: ["txt"],
+        mimes: ["text/plain"],
+        text: true,
+    },
+};
+
+// Names an admin may put in the allowed types setting. "jpeg" is accepted
+// as a spelling of "jpg" because somebody will write it.
+const ALIASES = { jpeg: "jpg", doc: "docx", xls: "xlsx", ppt: "pptx", image: null };
+
+function formatNamed(word) {
+    const key = String(word || "").trim().toLowerCase().replace(/^\./, "");
+    if (!key) return null;
+    const aliased = Object.prototype.hasOwnProperty.call(ALIASES, key) ? ALIASES[key] : key;
+    if (!aliased) return null;
+    return Object.prototype.hasOwnProperty.call(FORMATS, aliased) ? aliased : null;
+}
+
+// The setting, as a set of format names this server understands. A word in
+// the setting that means nothing here is dropped rather than guessed at.
+function allowedFrom(setting) {
+    const out = new Set();
+    for (const word of String(setting || "").split(/[,\s]+/)) {
+        const name = formatNamed(word);
+        if (name) out.add(name);
+    }
+    return out;
+}
+
+const extensionOf = (name) => {
+    const dot = String(name || "").lastIndexOf(".");
+    return dot < 0 ? "" : String(name).slice(dot + 1).toLowerCase();
+};
+
+function startsWith(buffer, offset, hex) {
+    const bytes = Buffer.from(hex, "hex");
+    if (buffer.length < offset + bytes.length) return false;
+    return buffer.subarray(offset, offset + bytes.length).equals(bytes);
+}
+
+function looksLikeText(buffer) {
+    // A sample is enough: a binary file renamed .csv has a NUL or an
+    // invalid sequence long before its ten thousandth byte.
+    const head = buffer.subarray(0, 10000);
+    if (head.includes(0)) return false;
+    return Buffer.compare(Buffer.from(head.toString("utf8"), "utf8"), head) === 0;
+}
+
+// Which format the BYTES say this is, among the ones allowed. Returns a
+// name or null. The extension and the declared type are used only to
+// choose between formats that share a signature, never to override one.
+function sniff(buffer, name, declared, allowed) {
+    const ext = extensionOf(name);
+    const mime = String(declared || "").toLowerCase().split(";")[0].trim();
+
+    for (const key of allowed) {
+        const f = FORMATS[key];
+        if (!f) continue;
+
+        // The extension has to be one this format uses. Without this a pdf
+        // renamed to .docx would pass as a pdf and arrive named .docx.
+        if (!f.extensions.includes(ext)) continue;
+
+        if (f.text) {
+            if (!looksLikeText(buffer)) continue;
+        } else {
+            const ok = f.magic.some(([at, hex]) => startsWith(buffer, at, hex));
+            if (!ok) continue;
+            if (f.magicAlso && !f.magicAlso.some(([at, hex]) => startsWith(buffer, at, hex))) continue;
+        }
+
+        // The declared type may be absent or generic, which is common and
+        // honest. It may not be a different real type: a file the browser
+        // calls a png that is really a pdf is refused rather than renamed.
+        if (mime && mime !== "application/octet-stream" && !f.mimes.includes(mime)) continue;
+
+        return key;
+    }
+    return null;
+}
+
+// ── The whole check, as one call ─────────────────────────────────────────
+// Returns either { ok: false, reason } with a sentence a person can act on,
+// or { ok: true, ... } with the bytes to store, which for an image are not
+// the bytes that arrived.
+async function examine({ buffer, name, declaredType, allowed, maxBytes }) {
+    if (!buffer || !buffer.length) {
+        return { ok: false, reason: "That file is empty." };
+    }
+    if (buffer.length > maxBytes) {
+        const mb = Math.round(maxBytes / (1024 * 1024));
+        return { ok: false, reason: `That file is larger than the ${mb} MB limit.` };
+    }
+    if (!allowed.size) {
+        return { ok: false, reason: "No file types are allowed. An admin sets the list in dAdmin." };
+    }
+
+    const kind = sniff(buffer, name, declaredType, allowed);
+    if (!kind) {
+        const ext = extensionOf(name);
+        const words = [...allowed].map((k) => FORMATS[k].label).join(", ");
+        return {
+            ok: false,
+            // The reason names the list rather than what the file really
+            // was. Telling somebody "that is actually a Windows program"
+            // is a useful sentence for the wrong person.
+            reason: ext
+                ? `A .${ext} file is not accepted here. Allowed: ${words}.`
+                : `That file type is not accepted here. Allowed: ${words}.`,
+        };
+    }
+
+    const format = FORMATS[kind];
+    let bytes = buffer;
+    let width = null;
+    let height = null;
+
+    if (format.image) {
+        try {
+            // rotate() with no argument applies the EXIF orientation and
+            // then drops it, so a photograph that was the right way up on a
+            // phone is still the right way up with its metadata gone.
+            const pipeline = sharp(buffer, { limitInputPixels: 50e6 }).rotate();
+            const meta = await pipeline.metadata();
+            width = meta.width || null;
+            height = meta.height || null;
+
+            // NO withMetadata CALL, deliberately. sharp writes no metadata
+            // unless it is asked to, and withMetadata() is the call that
+            // asks it to CARRY metadata over, including an empty-looking
+            // withMetadata({}). Leaving it out is what strips EXIF, XMP and
+            // the rest; adding it back is what would quietly stop stripping
+            // them. There is a test that fails if anybody adds it.
+            bytes = await pipeline
+                .toFormat(format.image, format.image === "png" ? {} : { quality: 90 })
+                .toBuffer();
+        } catch {
+            // An image sharp cannot open is not an image, whatever its
+            // first bytes said.
+            return { ok: false, reason: "That image could not be read. Try saving it again." };
+        }
+
+        if (bytes.length > maxBytes) {
+            const mb = Math.round(maxBytes / (1024 * 1024));
+            return { ok: false, reason: `That image is larger than the ${mb} MB limit once processed.` };
+        }
+    } else if (kind === "gif") {
+        try {
+            const meta = await sharp(buffer, { limitInputPixels: 50e6 }).metadata();
+            width = meta.width || null;
+            height = meta.height || null;
+        } catch {
+            return { ok: false, reason: "That image could not be read. Try saving it again." };
+        }
+    }
+
+    return {
+        ok: true,
+        kind,
+        label: format.label,
+        mime: format.mimes[0],
+        bytes,
+        width_px: width,
+        height_px: height,
+        is_image: Boolean(format.image) || kind === "gif",
+    };
+}
+
+// A name safe to store and to send back in a download header. The name is
+// the person's, so it is kept as far as possible; what is taken out is the
+// part of it that is an instruction rather than a name.
+function safeName(raw, kind) {
+    let name = String(raw || "")
+        .replace(/[\u0000-\u001f\u007f]/g, "")      // control characters
+        .replace(/[\\/]/g, "-")                      // path separators
+        .replace(/^\.+/, "")                         // leading dots: no hidden files
+        .trim()
+        .slice(0, 180);
+
+    if (!name) name = "file";
+
+    // The extension is made to match what the bytes turned out to be, so a
+    // file stored as a png is never named .jpg.
+    const want = FORMATS[kind].extensions[0];
+    if (!FORMATS[kind].extensions.includes(extensionOf(name))) {
+        name = `${name}.${want}`;
+    }
+    return name;
+}
+
+module.exports = { FORMATS, allowedFrom, formatNamed, examine, safeName, sniff, extensionOf };

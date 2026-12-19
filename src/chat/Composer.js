@@ -18,6 +18,13 @@
 //  new line, Escape leaves an edit, and Up arrow on an empty box starts
 //  editing your own last message.
 //
+//  FILES GO UP WHILE YOU ARE STILL TYPING. Picking a file starts its
+//  upload at once, with a bar and a cross, and Send then carries the ids of
+//  files that have already arrived. So pressing Send is instant even for a
+//  twenty-five megabyte file, and a file that was refused is said so while
+//  there is still time to pick another one. The queue lives here; the
+//  calls live in Chats, which owns everything that talks to the server.
+//
 //  TYPING IS TOLD, NOT STREAMED. The box says "somebody is typing" at most
 //  once every three seconds while the keys are moving, and says it has
 //  stopped when the box empties, when a message goes, or after a pause. The
@@ -25,8 +32,9 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FiX, FiPaperclip } from "react-icons/fi";
+import { FiX, FiPaperclip, FiFile, FiAlertCircle } from "react-icons/fi";
 import { pastedText } from "./pasteToMarkdown";
+import { sizeLabel } from "./Attachment";
 
 const MAX_BODY = 8000;
 
@@ -41,10 +49,19 @@ export default function Composer({
     sending,
     placeholder,
     compact,
+    uploads,
+    onAttach,
+    onDropUpload,
 }) {
     const [text, setText] = useState("");
     const [pasteNote, setPasteNote] = useState("");
+    const [dragging, setDragging] = useState(false);
     const boxRef = useRef(null);
+    const pickerRef = useRef(null);
+
+    const queue = Array.isArray(uploads) ? uploads : [];
+    const readyFiles = queue.filter((u) => u.attachment_id && !u.error);
+    const stillGoing = queue.some((u) => !u.attachment_id && !u.error);
 
     // Starting an edit loads the message into the box; finishing one empties
     // it. The draft somebody was part way through typing is kept: putting an
@@ -107,7 +124,10 @@ export default function Composer({
 
     const canPost = conversation && conversation.can && conversation.can.post;
     const tooLong = text.length > MAX_BODY;
-    const ready = text.trim().length > 0 && !tooLong && !sending;
+    // A message of nothing but files is a message. A message with a file
+    // still arriving is not ready: sending it would leave the file behind.
+    const hasSomething = text.trim().length > 0 || readyFiles.length > 0;
+    const ready = hasSomething && !tooLong && !sending && !stillGoing;
 
     function submit() {
         if (!ready) return;
@@ -115,7 +135,7 @@ export default function Composer({
         if (editing) {
             onSaveEdit(body);
         } else {
-            onSend(body);
+            onSend(body, readyFiles.map((u) => u.attachment_id));
             setText("");
             draftRef.current = "";
         }
@@ -209,16 +229,80 @@ export default function Composer({
                 <p className="dz-composer-note">{pasteNote}</p>
             )}
 
-            <div className="dz-composer-row">
-                {/* Files are the next step. Shown and disabled, saying so,
-                    rather than hidden: a chat with no visible way to attach
-                    anything reads as a chat that cannot. */}
+            {queue.length > 0 && (
+                <ul className="dz-upload-list">
+                    {queue.map((item) => (
+                        <li
+                            key={item.key}
+                            className={`dz-upload${item.error ? " is-bad" : ""}${item.attachment_id ? " is-done" : ""}`}
+                        >
+                            <span className="dz-upload-icon" aria-hidden="true">
+                                {item.error ? <FiAlertCircle /> : <FiFile />}
+                            </span>
+                            <span className="dz-upload-what">
+                                <span className="dz-upload-name" title={item.name}>{item.name}</span>
+                                <span className="dz-upload-meta">
+                                    {item.error || sizeLabel(item.size)}
+                                </span>
+                                {!item.error && !item.attachment_id && (
+                                    <span className="dz-upload-bar" aria-hidden="true">
+                                        <span style={{ width: `${item.progress || 0}%` }} />
+                                    </span>
+                                )}
+                            </span>
+                            <button
+                                type="button"
+                                className="dz-icon-button dz-icon-button--sm"
+                                onClick={() => onDropUpload(item.key)}
+                                title={item.attachment_id ? "Take this file off" : "Cancel this upload"}
+                                aria-label={item.attachment_id ? `Take ${item.name} off` : `Cancel ${item.name}`}
+                            >
+                                <FiX aria-hidden="true" />
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+
+            <div
+                className={`dz-composer-row${dragging ? " is-dropping" : ""}`}
+                onDragOver={(e) => {
+                    if (typeof onAttach !== "function") return;
+                    e.preventDefault();
+                    setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={(e) => {
+                    if (typeof onAttach !== "function") return;
+                    e.preventDefault();
+                    setDragging(false);
+                    const dropped = Array.from(e.dataTransfer.files || []);
+                    if (dropped.length) onAttach(dropped);
+                }}
+            >
+                <input
+                    ref={pickerRef}
+                    type="file"
+                    multiple
+                    className="dz-visually-hidden"
+                    onChange={(e) => {
+                        const picked = Array.from(e.target.files || []);
+                        if (picked.length) onAttach(picked);
+                        // Cleared so picking the same file twice in a row
+                        // still fires a change event.
+                        e.target.value = "";
+                    }}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                />
+
                 <button
                     type="button"
                     className="dz-icon-button dz-composer-clip"
-                    disabled
-                    title="Attaching files arrives in the next step"
-                    aria-label="Attach a file. Not available yet"
+                    onClick={() => pickerRef.current && pickerRef.current.click()}
+                    disabled={typeof onAttach !== "function"}
+                    title="Attach a file"
+                    aria-label="Attach a file"
                 >
                     <FiPaperclip aria-hidden="true" />
                 </button>
@@ -273,9 +357,11 @@ export default function Composer({
                         title={
                             tooLong
                                 ? `That is ${text.length} characters and the limit is ${MAX_BODY}`
-                                : !text.trim()
-                                    ? "Type something first"
-                                    : "Send"
+                                : stillGoing
+                                    ? "Wait for the files to finish uploading"
+                                    : !hasSomething
+                                        ? "Type something or attach a file first"
+                                        : "Send"
                         }
                     >
                         {editing ? "Save" : "Send"}

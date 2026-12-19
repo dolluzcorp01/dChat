@@ -83,4 +83,80 @@ export const api = {
     del: (path, options) => request(path, { ...options, method: "DELETE" }),
 };
 
+// ── Files ────────────────────────────────────────────────────────────────
+// UPLOADS USE XMLHttpRequest, not fetch, and this is the one place in the
+// app that does. fetch has no upload progress event, and a twenty-five
+// megabyte file with no progress bar is a frozen screen. XHR has had one
+// since before fetch existed.
+//
+// Returns a promise AND a cancel. Cancelling has to reach the request
+// itself, not just stop listening to it: a person who presses the cross
+// expects the upload to stop using their connection.
+export function uploadFiles(path, files, { onProgress } = {}) {
+    const form = new FormData();
+    for (const file of files) form.append("files", file, file.name);
+
+    const request = new XMLHttpRequest();
+
+    const done = new Promise((resolve, reject) => {
+        request.open("POST", `${API_BASE}${path}`);
+        request.withCredentials = true;          // the session cookie, as above
+
+        request.upload.addEventListener("progress", (e) => {
+            if (typeof onProgress === "function" && e.lengthComputable) {
+                onProgress(Math.min(99, Math.round((e.loaded / e.total) * 100)));
+            }
+        });
+
+        request.addEventListener("load", () => {
+            let payload = {};
+            try { payload = JSON.parse(request.responseText); } catch { payload = {}; }
+
+            if (request.status >= 200 && request.status < 300) {
+                if (typeof onProgress === "function") onProgress(100);
+                resolve(payload);
+                return;
+            }
+            if (request.status === 401) onSessionEnded(payload.message);
+            reject(new ApiError(
+                payload.message || "That file could not be uploaded.",
+                request.status,
+                payload
+            ));
+        });
+
+        request.addEventListener("error", () =>
+            reject(new ApiError("dChat is not responding. Check your connection and try again.", 0)));
+        request.addEventListener("abort", () =>
+            reject(Object.assign(new ApiError("Upload cancelled.", 0), { cancelled: true })));
+
+        request.send(form);
+    });
+
+    return { done, cancel: () => request.abort() };
+}
+
+// A link, then the bytes, in one call.
+//
+// THE BYTES ARE FETCHED RATHER THAN PUT IN AN <img src> OR A LINK HREF. In
+// development the API is on another port, and a browser does not send
+// cookies to another origin from an image tag or a plain navigation. Going
+// through fetch means one code path that works in development and in
+// production, and it means the short-lived link is used once, by this
+// browser, and is never left sitting in the address bar or in history.
+export async function fetchAttachment(attachmentId, { inline = false } = {}) {
+    const link = await request(
+        `/api/v1/attachments/${attachmentId}/link${inline ? "?inline=1" : ""}`,
+        { method: "GET" }
+    );
+
+    const response = await fetch(`${API_BASE}${link.url}`, { credentials: "include" });
+    if (!response.ok) {
+        if (response.status === 401) onSessionEnded();
+        throw new ApiError("That file could not be opened.", response.status);
+    }
+
+    return { blob: await response.blob(), attachment: link.attachment };
+}
+
 export { API_BASE };

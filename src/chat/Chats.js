@@ -35,7 +35,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { FiMoreVertical } from "react-icons/fi";
 
-import { api } from "../api";
+import { api, uploadFiles } from "../api";
 import { useSession } from "../session";
 import { getSocket } from "../realtime";
 import Avatar from "./Avatar";
@@ -105,6 +105,13 @@ export default function Chats() {
     const [thread, setThread] = useState(null);      // { parent, replies }
     const [editing, setEditing] = useState(null);
     const [sending, setSending] = useState(false);
+    // Files picked in a composer and on their way up. One entry per file:
+    // { key, where, name, size, progress, attachment_id, stored, error,
+    // cancel }. ONE LIST FOR BOTH COMPOSERS, with `where` saying which, so
+    // a file picked in the thread panel does not appear in the
+    // conversation's composer and the other way round. Two lists would be
+    // two copies of the same four handlers.
+    const [uploads, setUploads] = useState([]);
     const [starting, setStarting] = useState(false);
     const [notice, setNotice] = useState("");
 
@@ -169,9 +176,14 @@ export default function Chats() {
     }, []);
 
     useEffect(() => {
-        if (!openId) { setOpen(null); setMessages([]); setThread(null); return; }
+        if (!openId) { setOpen(null); setMessages([]); setThread(null); setUploads([]); return; }
         setThread(null);
         setEditing(null);
+        // The queue belongs to the conversation it was picked in. The
+        // server would refuse a file attached to a different one anyway;
+        // emptying it here is so nobody watches a file they picked
+        // somewhere else sitting in this composer.
+        setUploads([]);
         loadRoom(openId, foundId);
     }, [openId, foundId, loadRoom]);
 
@@ -380,10 +392,11 @@ export default function Chats() {
     // open. Both composers are on the screen at once, as they are in F1, so
     // "is a thread open" stopped being the same question as "which box did
     // this come from".
-    async function send(body, toThread = false) {
+    async function send(body, toThread = false, fileIds = []) {
         if (!open) return;
         const nonce = makeNonce();
         const parentId = toThread && thread ? thread.parent.message_id : null;
+        const files = Array.isArray(fileIds) ? fileIds : [];
 
         // Optimistic. Drawn at once, marked pending, replaced by the stored
         // message when the server answers.
@@ -400,7 +413,14 @@ export default function Chats() {
             edited: false,
             parent_message_id: parentId,
             reply_count: 0,
-            attachment_count: 0,
+            attachment_count: files.length,
+            // The files are already uploaded, so the optimistic copy can
+            // draw them properly rather than showing a blank space that
+            // fills in when the server answers.
+            attachments: files
+                .map((id) => uploads.find((u) => u.attachment_id === id))
+                .filter(Boolean)
+                .map((u) => u.stored),
             created_time: new Date().toISOString(),
             reactions: [],
         };
@@ -411,11 +431,16 @@ export default function Chats() {
             setMessages((was) => [...was, pending]);
         }
 
+        // The queue empties the moment the message is drawn. A file that
+        // failed to send is reported on the message, not left sitting in a
+        // composer somebody has already pressed Send in.
+        setUploads((was) => was.filter((u) => !files.includes(u.attachment_id)));
+
         setSending(true);
         try {
             const data = await api.post(
                 `/api/v1/conversations/${open.conversation_id}/messages`,
-                { body, client_nonce: nonce, parent_message_id: parentId }
+                { body, client_nonce: nonce, parent_message_id: parentId, attachment_ids: files }
             );
             const stored = data.message;
             if (parentId) {
@@ -436,6 +461,58 @@ export default function Chats() {
             setNotice(e.message);
         } finally {
             setSending(false);
+        }
+    }
+
+    // ── Attaching ────────────────────────────────────────────────────────
+    // One request per file, rather than one for the batch, so a progress
+    // bar means something and cancelling one does not cancel the others.
+    function attach(picked, where = "main") {
+        if (!open) return;
+        const room = open.conversation_id;
+
+        for (const file of picked) {
+            const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            const entry = { key, where, name: file.name, size: file.size, progress: 0, attachment_id: null, stored: null, error: "" };
+
+            const job = uploadFiles(`/api/v1/conversations/${room}/attachments`, [file], {
+                onProgress: (pc) => setUploads((was) =>
+                    was.map((u) => (u.key === key ? { ...u, progress: pc } : u))),
+            });
+
+            setUploads((was) => [...was, { ...entry, cancel: job.cancel }]);
+
+            job.done.then((answer) => {
+                const stored = (answer.attachments || [])[0];
+                const refused = (answer.refused || [])[0];
+                setUploads((was) => was.map((u) => (u.key === key
+                    ? {
+                        ...u,
+                        progress: 100,
+                        attachment_id: stored ? stored.attachment_id : null,
+                        stored: stored || null,
+                        error: stored ? "" : (refused ? refused.reason : "That file was not accepted."),
+                    }
+                    : u)));
+            }).catch((e) => {
+                if (e && e.cancelled) return;         // the row is already gone
+                setUploads((was) => was.map((u) => (u.key === key ? { ...u, error: e.message } : u)));
+            });
+        }
+    }
+
+    // The cross on a queued file. Before it has arrived this stops the
+    // upload; after it has, it takes the file off the message AND off the
+    // server, because a file nobody is going to send should not sit on the
+    // disk waiting six hours for the sweeper.
+    function dropUpload(key) {
+        const item = uploads.find((u) => u.key === key);
+        setUploads((was) => was.filter((u) => u.key !== key));
+        if (!item) return;
+        if (item.attachment_id) {
+            api.del(`/api/v1/attachments/${item.attachment_id}`).catch(() => {});
+        } else if (typeof item.cancel === "function") {
+            item.cancel();
         }
     }
 
@@ -867,12 +944,15 @@ export default function Chats() {
                             conversation={open}
                             editing={thread ? null : editing}
                             sending={sending}
-                            onSend={(body) => send(body, false)}
+                            onSend={(body, files) => send(body, false, files)}
                             onSaveEdit={saveEdit}
                             onCancelEdit={() => setEditing(null)}
                             onEditLast={editLast}
                             onTyping={sayTyping}
                             placeholder="Write a message"
+                            uploads={uploads.filter((u) => u.where === "main")}
+                            onAttach={(picked) => attach(picked, "main")}
+                            onDropUpload={dropUpload}
                         />
                     </>
                 )}
@@ -950,11 +1030,14 @@ export default function Chats() {
                         conversation={open}
                         editing={editing}
                         sending={sending}
-                        onSend={(body) => send(body, true)}
+                        onSend={(body, files) => send(body, true, files)}
                         onSaveEdit={saveEdit}
                         onCancelEdit={() => setEditing(null)}
                         placeholder="Reply in thread"
                         compact
+                        uploads={uploads.filter((u) => u.where === "thread")}
+                        onAttach={(picked) => attach(picked, "thread")}
+                        onDropUpload={dropUpload}
                     />
                 </section>
             )}

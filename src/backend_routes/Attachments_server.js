@@ -1,0 +1,402 @@
+// ============================================================================
+//  ATTACHMENTS. Uploading a file, asking for a link to one, and downloading.
+//
+//  TWO ROUTERS, mounted the way the messages routes are:
+//    byConversation  /api/v1/conversations/:id/attachments   upload, list mine
+//    byId            /api/v1/attachments/:id                 link, cancel
+//                    /api/v1/attachments/download/:token     the bytes
+//
+//  UPLOAD HAPPENS BEFORE SEND, ON PURPOSE. A person picks three files and
+//  carries on typing; the files go up at once with a progress bar and a
+//  cancel, and nothing appears in the conversation until Send. So an
+//  uploaded file is a row with no message, owned by the person who uploaded
+//  it, in the conversation they uploaded it for. Handover 015 is what makes
+//  that row possible and its comment explains the three states.
+//
+//  THE PERMISSION CHECK IS THE CONVERSATION, EVERY TIME, FROM THE DATABASE.
+//  Upload checks it. Minting a link checks it again. The link then lasts
+//  five minutes. There is no path in this file from an attachment id to any
+//  bytes that does not pass through utils/conversations.loadConversation,
+//  which is the same door the conversation itself uses, and which answers
+//  "not found" rather than "not allowed" for anything outside somebody's
+//  teams.
+//
+//  TWO SETTINGS START BEING READ HERE and both come out of NOT_YET_IN_FORCE
+//  in this same change, which is the contract in utils/settings.js:
+//  max_file_mb and allowed_file_types.
+//
+//  NO FILE NAME IS EVER LOGGED. CLAUDE.md puts file names beside message
+//  text, because in this business a file name carries a client, a condition
+//  or a person. Errors here log a code and an id and nothing else.
+// ============================================================================
+
+const express = require("express");
+const multer = require("multer");
+const { rateLimit } = require("express-rate-limit");
+
+const getDBConnection = require("../../config/db");
+const { verifyJWT } = require("./Login_server");
+const { getSetting } = require("./utils/settings");
+const conv = require("./utils/conversations");
+const storage = require("../../server/files/storage");
+const inspect = require("../../server/files/inspect");
+const links = require("../../server/files/links");
+
+const getDb = () => getDBConnection(process.env.DB_NAME);
+
+const q = (sql, params = []) =>
+    new Promise((resolve, reject) =>
+        getDb().query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
+    );
+
+const NOT_FOUND = "File not found.";
+
+// The hard ceiling multer enforces while reading the request, before any of
+// it is in memory. The real limit is the setting, checked below; this is the
+// number that stops somebody streaming a gigabyte at the server to find out
+// what the setting is. Deliberately above any sane setting value.
+const ABSOLUTE_MAX_BYTES = 64 * 1024 * 1024;
+const MAX_FILES_PER_SEND = 10;
+
+// In memory, not on disk. The bytes have to be inspected and, for an image,
+// re-encoded before anything is written, so a disk temporary file would be
+// an unexamined file on the server's disk with a name multer chose. Bounded
+// by the limit above.
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: ABSOLUTE_MAX_BYTES, files: MAX_FILES_PER_SEND, fields: 4 },
+});
+
+// Uploading is heavier than anything else a person does here.
+const uploadLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 40,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Too many uploads. Give it a moment." },
+});
+
+const linkLimiter = rateLimit({
+    windowMs: 60 * 1000,
+    limit: 300,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    message: { message: "Too many downloads. Give it a moment." },
+});
+
+const byConversation = express.Router({ mergeParams: true });
+const byId = express.Router();
+
+byConversation.use(verifyJWT);
+byId.use(verifyJWT);
+
+// ── Shaping ──────────────────────────────────────────────────────────────
+// What the browser is told about an attachment. The storage key is not in
+// it and never will be.
+function present(row) {
+    return {
+        attachment_id: Number(row.attachment_id),
+        message_id: row.message_id === null || row.message_id === undefined
+            ? null : Number(row.message_id),
+        name: row.original_name,
+        mime_type: row.mime_type,
+        size_bytes: Number(row.size_bytes),
+        width_px: row.width_px === null ? null : Number(row.width_px),
+        height_px: row.height_px === null ? null : Number(row.height_px),
+        duration_ms: row.duration_ms === null ? null : Number(row.duration_ms),
+        is_image: String(row.mime_type || "").startsWith("image/"),
+        // Said out loud rather than implied. The scanner is off until the
+        // server has the memory for one, so every row says "skipped" and
+        // means it.
+        scan_status: row.scan_status,
+        created_time: row.created_time,
+    };
+}
+
+// The two settings, read fresh (the settings helper caches for ten seconds).
+async function limitsNow() {
+    const mb = Number(await getSetting("max_file_mb")) || 25;
+    const allowed = inspect.allowedFrom(await getSetting("allowed_file_types"));
+    return { maxBytes: Math.max(1, mb) * 1024 * 1024, mb, allowed };
+}
+
+// ── POST /api/v1/conversations/:id/attachments ───────────────────────────
+// One or more files, multipart, field name "files".
+//
+// EVERY FILE IS JUDGED ON ITS OWN. One bad file in a batch of three does not
+// refuse the other two: they are stored, and the answer names the one that
+// was refused and why. Anything else makes a person re-pick three files
+// because the fourth was a zip.
+byConversation.post("/", uploadLimiter, upload.array("files", MAX_FILES_PER_SEND), async (req, res) => {
+    try {
+        const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!conversation) return res.status(404).json({ message: "Conversation not found." });
+
+        const rights = conv.can(conversation, req.actor);
+        if (!rights.post) {
+            return res.status(403).json({
+                message: conversation.archived_time
+                    ? "This conversation is archived."
+                    : "You cannot post here. Join the channel first.",
+            });
+        }
+
+        const files = Array.isArray(req.files) ? req.files : [];
+        if (!files.length) return res.status(400).json({ message: "Pick a file first." });
+
+        const me = conv.memberKeyOf(req.actor);
+        const { maxBytes, allowed } = await limitsNow();
+
+        const stored = [];
+        const refused = [];
+
+        for (const file of files) {
+            const verdict = await inspect.examine({
+                buffer: file.buffer,
+                name: file.originalname,
+                declaredType: file.mimetype,
+                allowed,
+                maxBytes,
+            });
+
+            if (!verdict.ok) {
+                // The name comes back to the person who just sent it, which
+                // is not a log and not an email. It is how they know which
+                // of their three files was refused.
+                refused.push({ name: String(file.originalname || "").slice(0, 180), reason: verdict.reason });
+                continue;
+            }
+
+            const put = await storage.put(verdict.bytes);
+            const checksum = require("crypto")
+                .createHash("sha256").update(verdict.bytes).digest("hex");
+
+            const made = await q(
+                `INSERT INTO message_attachment
+                      (message_id, conversation_id, uploaded_by, storage_key, original_name,
+                       mime_type, size_bytes, checksum_sha256, width_px, height_px, scan_status)
+                 VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'skipped')`,
+                [
+                    conversation.conversation_id, me, put.storage_key,
+                    inspect.safeName(file.originalname, verdict.kind),
+                    verdict.mime, put.size_bytes, checksum,
+                    verdict.width_px, verdict.height_px,
+                ]
+            );
+
+            const row = await q(
+                `SELECT * FROM message_attachment WHERE attachment_id = ?`,
+                [made.insertId]
+            );
+            if (row[0]) stored.push(present(row[0]));
+        }
+
+        res.status(stored.length ? 201 : 400).json({
+            attachments: stored,
+            refused,
+            // So the screen can say the limit rather than guess it.
+            max_file_mb: (await limitsNow()).mb,
+        });
+    } catch (e) {
+        if (e && e.code === "LIMIT_FILE_SIZE") {
+            const { mb } = await limitsNow().catch(() => ({ mb: 25 }));
+            return res.status(413).json({ message: `That file is larger than the ${mb} MB limit.` });
+        }
+        console.error("attachment upload failed:", e.code || e.message);
+        res.status(503).json({ message: "Could not upload that. Try again shortly." });
+    }
+});
+
+// ── GET /api/v1/conversations/:id/attachments/pending ────────────────────
+// What this person has uploaded here and not yet sent. Read on returning to
+// a conversation, so files survive a reload rather than being lost with the
+// tab that uploaded them.
+byConversation.get("/pending", async (req, res) => {
+    try {
+        const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!conversation) return res.status(404).json({ message: "Conversation not found." });
+
+        const rows = await q(
+            `SELECT * FROM message_attachment
+              WHERE conversation_id = ? AND uploaded_by = ?
+                AND message_id IS NULL AND claimed_time IS NULL AND deleted_time IS NULL
+              ORDER BY attachment_id ASC
+              LIMIT ?`,
+            [conversation.conversation_id, conv.memberKeyOf(req.actor), MAX_FILES_PER_SEND]
+        );
+        res.json({ attachments: rows.map(present) });
+    } catch (e) {
+        console.error("pending attachments failed:", e.code || e.message);
+        res.status(503).json({ message: "Could not read that. Try again shortly." });
+    }
+});
+
+// ── Finding one attachment, through the conversation door ────────────────
+// Returns the row only if this person may read the conversation it is in.
+// Everything else, including an id that does not exist and an id in another
+// team, is the same answer: not found.
+async function reachable(attachmentId, req) {
+    const id = Number(attachmentId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+
+    const rows = await q(
+        `SELECT a.*, m.conversation_id AS message_conversation_id
+           FROM message_attachment a
+           LEFT JOIN message m ON m.message_id = a.message_id
+          WHERE a.attachment_id = ? AND a.deleted_time IS NULL
+          LIMIT 1`,
+        [id]
+    );
+    const row = rows[0];
+    if (!row) return null;
+
+    // An unsent file belongs to the person who uploaded it and to nobody
+    // else, not even the other people in the conversation. It is not in the
+    // conversation yet; it is in a composer.
+    if (row.message_id === null) {
+        if (row.uploaded_by !== conv.memberKeyOf(req.actor)) return null;
+    }
+
+    // The conversation the file is really in: the message's, once it has
+    // one, because that is the row that cannot be edited from a composer.
+    const conversationId = row.message_id === null
+        ? row.conversation_id
+        : row.message_conversation_id;
+
+    const conversation = await conv.loadConversation(conversationId, req.actor, req.teams);
+    if (!conversation) return null;
+
+    // A deleted message takes its files with it. The tombstone stays, the
+    // attachment does not open.
+    if (row.message_id !== null) {
+        const deleted = await q(
+            `SELECT deleted_time FROM message WHERE message_id = ? LIMIT 1`,
+            [row.message_id]
+        );
+        if (deleted[0] && deleted[0].deleted_time) return null;
+    }
+
+    return { row, conversation };
+}
+
+// ── GET /api/v1/attachments/:id/link ─────────────────────────────────────
+// The permission check, and then a link good for five minutes.
+byId.get("/:id/link", linkLimiter, async (req, res) => {
+    try {
+        const found = await reachable(req.params.id, req);
+        if (!found) return res.status(404).json({ message: NOT_FOUND });
+
+        const inline = String(req.query.inline || "") === "1"
+            && String(found.row.mime_type || "").startsWith("image/");
+
+        const token = links.mint({
+            attachmentId: Number(found.row.attachment_id),
+            memberKey: conv.memberKeyOf(req.actor),
+            inline,
+        });
+
+        res.json({
+            url: `/api/v1/attachments/download/${token}`,
+            expires_in: links.TTL_SECONDS,
+            attachment: present(found.row),
+        });
+    } catch (e) {
+        console.error("attachment link failed:", e.code || e.message);
+        res.status(503).json({ message: "Could not open that. Try again shortly." });
+    }
+});
+
+// ── GET /api/v1/attachments/download/:token ──────────────────────────────
+// THE SESSION IS STILL REQUIRED. The signed link is not a second way in: it
+// is a short-lived capability that only works for the person it was minted
+// for, in their own session. So a link pasted into a chat, a ticket or a log
+// gives the next reader nothing at all.
+byId.get("/download/:token", linkLimiter, async (req, res) => {
+    try {
+        const claims = links.read(req.params.token);
+        if (!claims) return res.status(404).json({ message: NOT_FOUND });
+
+        if (claims.member_key !== conv.memberKeyOf(req.actor)) {
+            return res.status(404).json({ message: NOT_FOUND });
+        }
+
+        // Checked again, against the live row, because five minutes is long
+        // enough for somebody to be taken out of a conversation.
+        const found = await reachable(claims.attachment_id, req);
+        if (!found) return res.status(404).json({ message: NOT_FOUND });
+
+        const { row } = found;
+        if (!(await storage.exists(row.storage_key))) {
+            console.error("attachment bytes missing for id", Number(row.attachment_id));
+            return res.status(404).json({ message: NOT_FOUND });
+        }
+
+        // The name goes in the header twice: once plainly for old clients,
+        // once UTF-8 encoded for everything else. Quotes and backslashes are
+        // taken out of the plain copy so the header cannot be broken out of.
+        const name = String(row.original_name || "file");
+        const plain = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "");
+
+        res.setHeader("Content-Type", row.mime_type || "application/octet-stream");
+        res.setHeader("Content-Length", String(row.size_bytes));
+        res.setHeader(
+            "Content-Disposition",
+            `${claims.inline ? "inline" : "attachment"}; filename="${plain}"; filename*=UTF-8''${encodeURIComponent(name)}`
+        );
+        // Nothing here is a document the browser should run, and this header
+        // is what stops it deciding otherwise about a file it half
+        // recognises.
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        // Private, and no longer than the link itself lives.
+        res.setHeader("Cache-Control", `private, max-age=${links.TTL_SECONDS}, no-transform`);
+
+        const stream = storage.openStream(row.storage_key);
+        stream.on("error", (err) => {
+            console.error("attachment read failed:", err.code || "error");
+            if (!res.headersSent) res.status(503).end();
+            else res.destroy();
+        });
+        stream.pipe(res);
+    } catch (e) {
+        console.error("attachment download failed:", e.code || e.message);
+        res.status(503).json({ message: "Could not download that. Try again shortly." });
+    }
+});
+
+// ── DELETE /api/v1/attachments/:id ───────────────────────────────────────
+// Cancelling a file that has not been sent. Anything a person can create
+// they can remove, and an upload they changed their mind about is the
+// plainest case of that.
+//
+// A SENT ATTACHMENT IS NOT REMOVED HERE. It belongs to a message, and
+// removing it is deleting the message, which is a different route with its
+// own rules.
+byId.delete("/:id", async (req, res) => {
+    try {
+        const found = await reachable(req.params.id, req);
+        if (!found) return res.status(404).json({ message: NOT_FOUND });
+
+        const { row } = found;
+        if (row.message_id !== null) {
+            return res.status(409).json({
+                message: "That file has been sent. Delete the message instead.",
+            });
+        }
+        if (row.uploaded_by !== conv.memberKeyOf(req.actor)) {
+            return res.status(404).json({ message: NOT_FOUND });
+        }
+
+        await q(
+            `UPDATE message_attachment SET deleted_time = NOW(3) WHERE attachment_id = ?`,
+            [row.attachment_id]
+        );
+        await storage.remove(row.storage_key).catch(() => {});
+
+        res.json({ removed: Number(row.attachment_id) });
+    } catch (e) {
+        console.error("attachment cancel failed:", e.code || e.message);
+        res.status(503).json({ message: "Could not cancel that. Try again shortly." });
+    }
+});
+
+module.exports = { byConversation, byId, present, MAX_FILES_PER_SEND };

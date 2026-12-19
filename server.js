@@ -346,6 +346,15 @@ app.use("/api/v1/workspaces", require("./src/backend_routes/Workspaces_server"))
     app.use("/api/v1/messages", messages.byMessage);
 }
 
+// Attachments hang off a conversation to be uploaded into it, and off their
+// own id to be opened, for the same reason messages do. Mounted before the
+// conversation router for the same reason too.
+{
+    const files = require("./src/backend_routes/Attachments_server");
+    app.use("/api/v1/conversations/:id/attachments", files.byConversation);
+    app.use("/api/v1/attachments", files.byId);
+}
+
 app.use("/api/v1/conversations", require("./src/backend_routes/Conversations_server"));
 app.use("/api/v1/search", require("./src/backend_routes/Search_server"));
 
@@ -364,6 +373,30 @@ app.use("/api/v1/search", require("./src/backend_routes/Search_server"));
     });
     setTimeout(sweep, 30 * 1000).unref();
     setInterval(sweep, 6 * 60 * 60 * 1000).unref();
+}
+
+// Files that were uploaded and never sent. Same shape, same reasoning; the
+// why is at the top of server/files/sweeper.js.
+{
+    const uploads = require("./server/files/sweeper");
+    const sweep = () => uploads.sweep().then((n) => {
+        if (n) console.log(`🧹 removed ${n} uploaded files that were never sent`);
+    }).catch(() => {});
+    setTimeout(sweep, 60 * 1000).unref();
+    setInterval(sweep, 6 * 60 * 60 * 1000).unref();
+}
+
+// THE ATTACHMENT FOLDER IS CHECKED AT START-UP, not at the first upload. A
+// folder that is missing, unwritable or inside the project should be a line
+// in this console now, while somebody is looking at it, rather than a 503
+// for the first person who tries to send a file. Not fatal: the rest of
+// dChat works perfectly well with attachments switched off by circumstance,
+// and refusing to boot would take messaging down over a folder.
+{
+    const files = require("./server/files/storage");
+    files.check()
+        .then((dir) => console.log(`📎 attachment storage ready at ${dir}`))
+        .catch((e) => console.error(`📎 attachments are NOT available: ${e.message}`));
 }
 
 // ── Serving the built front end ──────────────────────────────────────────

@@ -109,8 +109,11 @@ const NOT_YET_IN_FORCE = new Set([
     // Messages read the first before every edit and the second before
     // somebody deletes their own, so the Settings screen no longer marks
     // either one.
-    "max_file_mb",
-    "allowed_file_types",
+    // max_file_mb and allowed_file_types came OUT of this list in the
+    // change that started reading them, which is the contract above. Every
+    // upload reads both: the first decides how big a file may be, the
+    // second decides which formats are accepted, and a format name the
+    // server has never been taught is ignored rather than guessed at.
     "notify_unread_minutes",
     "escalation_alerts_to",
     "escalation_email_copy",

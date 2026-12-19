@@ -125,10 +125,20 @@ function answer(sql, params) {
 
         if (/^INSERT INTO message \(/i.test(s) || /^INSERT INTO message\b/i.test(s)) {
             const [conversation_id, sender_type, sender_emp_id, sender_client_user_id] = params;
+            // THE TWO INSERTS DO NOT HAVE THE SAME PARAMETERS. Forwarding
+            // passes the kind as a literal and ends with the id it was
+            // forwarded from; sending passes the kind as a parameter
+            // (because a message carrying a file is a file message) and
+            // ends with the attachment count. Counting the columns in the
+            // statement is what keeps this fake honest when either one
+            // gains a column.
             const forwarding = /forwarded_from_id/.test(s);
-            const body_html = forwarding ? params[4] : params[4];
-            const body_text = forwarding ? params[5] : params[5];
-            const nonce = forwarding ? null : (params[7] ?? null);
+            const at = forwarding ? 4 : 5;
+            const body_html = params[at];
+            const body_text = params[at + 1];
+            const nonce = forwarding ? null : (params[at + 3] ?? null);
+            const kind = forwarding ? "text" : String(params[4] || "text");
+            const fileCount = forwarding ? 0 : Number(params[at + 4] || 0);
 
             if (nonce) {
                 const clash = MESSAGES.find(
@@ -150,9 +160,9 @@ function answer(sql, params) {
                 sender_emp_id: sender_emp_id ?? null,
                 sender_client_user_id: sender_client_user_id ?? null,
                 sender_key: sender_type === "employee" ? `e:${sender_emp_id}` : `c:${sender_client_user_id}`,
-                kind: "text", body_html, body_text,
-                parent_message_id: forwarding ? null : (params[6] ?? null),
-                reply_count: 0, attachment_count: 0,
+                kind, body_html, body_text,
+                parent_message_id: forwarding ? null : (params[at + 2] ?? null),
+                reply_count: 0, attachment_count: fileCount,
                 forwarded_from_id: forwarding ? Number(params[6]) : null,
                 client_nonce: nonce,
                 created_time: hoursAgo(0), edited_time: null,
@@ -414,6 +424,11 @@ function answer(sql, params) {
         const ids = list(params[0]);
         return SAVES.filter((r) => ids.includes(Number(r.message_id)) && r.member_key === params[1]);
     }
+    // Messages_server.decorate asks for the files on a page of messages.
+    // Nothing in this suite attaches one, so the honest answer is none; the
+    // attachment rules have their own suite with real bytes behind them.
+    if (/FROM message_attachment/.test(s)) return [];
+
     if (/FROM message_mention/.test(s)) {
         const ids = list(params[0]);
         return MENTIONS.filter((m) => ids.includes(Number(m.message_id)));

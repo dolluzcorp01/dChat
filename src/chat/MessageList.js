@@ -33,6 +33,8 @@ import {
     FiCornerUpLeft, FiEdit2, FiTrash2, FiSmile, FiMoreHorizontal,
 } from "react-icons/fi";
 
+import Attachment from "./Attachment";
+
 const QUICK = ["✅", "\u{1F44D}", "\u{1F64F}", "\u{1F440}"];
 
 const sameDay = (a, b) =>
@@ -212,6 +214,20 @@ export default function MessageList({
                                         // See the note at the top of this file.
                                         dangerouslySetInnerHTML={{ __html: message.body_html || "" }}
                                     />
+                                )}
+
+                                {/* The files, under whatever words came with
+                                    them. A message can be nothing but
+                                    files, which is why the words above are
+                                    allowed to be empty. */}
+                                {!message.deleted
+                                    && Array.isArray(message.attachments)
+                                    && message.attachments.length > 0 && (
+                                    <div className="dz-attach-list">
+                                        {message.attachments.map((file) => (
+                                            <Attachment key={file.attachment_id} attachment={file} />
+                                        ))}
+                                    </div>
                                 )}
 
                                 {/* Inside the bubble, as the frozen screen
