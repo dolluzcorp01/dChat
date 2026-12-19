@@ -2554,3 +2554,42 @@
 .dz-results-foot .dz-linkish {
     font-size: var(--dz-text-xs);
 }
+
+/* Added with placeholder, disabled and hint on the Dropdown, 19 December. */
+
+/* Nothing picked yet reads as a prompt, not as a value. */
+.dz-drop-value.is-placeholder {
+    color: var(--dz-faint);
+}
+
+/* A picker waiting for its list, or with nothing to offer. It still says
+   what it is waiting for: the line under the button does that. */
+.dz-drop-button:disabled {
+    background: var(--dz-surface-2);
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-drop-button:disabled:hover {
+    border-color: var(--dz-line);
+}
+
+/* A second line under an option: which client and team an escalation is
+   in, when a chat last had a message. The label alone was ambiguous as
+   soon as two escalations had similar titles. */
+.dz-drop-option-text {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    text-align: left;
+}
+
+.dz-drop-option-hint {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-drop-option.is-cursor .dz-drop-option-hint {
+    color: var(--dz-ink);
+}

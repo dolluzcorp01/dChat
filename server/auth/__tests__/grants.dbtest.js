@@ -311,53 +311,52 @@ test("handover 008 ran, so client_domain exists and the old column is gone", asy
 });
 
 test("the append-only tables refuse an update and a delete", async () => {
-    // Enforced by triggers in handover 007, not by grants, so these come back
-    // as a raised error rather than an access refusal.
+    // Enforced by triggers in handover 007, not by grants, so these come
+    // back as a raised error rather than an access refusal.
     //
-    // A trigger that fires BEFORE UPDATE FOR EACH ROW never runs when no row
-    // matches, so "WHERE 1 = 0" would pass whether the trigger exists or not
-    // and prove nothing. The probe therefore has to aim at a real row. And
-    // dchat_app holds no TRIGGER privilege, so information_schema.TRIGGERS is
-    // empty for it and cannot be asked instead.
+    // A trigger that fires BEFORE UPDATE FOR EACH ROW never runs when no
+    // row matches, so "WHERE 1 = 0" would pass whether the trigger exists
+    // or not and prove nothing. The probe has to aim at a real row. And
+    // dchat_app holds no TRIGGER privilege, so information_schema.TRIGGERS
+    // is empty for it and cannot be asked instead.
     //
-    // So: one marker row per table, inserted the first time this runs and
-    // reused after. It is never cleaned up, because the test is that it
-    // cannot be. One row in each table, saying what it is, is the price of
-    // knowing the append-only promise is real. Append-only is the point.
-    const MARKER = "grant_test_marker";
+    // THIS USED TO LEAVE A ROW BEHIND, ON PURPOSE. It inserted a marker
+    // called "grant_test_marker" into setup_history and audit_log the
+    // first time it ran, and argued that never cleaning it up was the
+    // point, because the table cannot be cleaned up. It was right about
+    // the table and wrong about the audit log: the row turned up on the
+    // Command centre audit screen on 19 December looking like something
+    // somebody had done, and there is no way to take it out again.
+    //
+    // A transaction proves exactly the same thing and leaves nothing. The
+    // row exists inside the transaction, the trigger fires on it for real,
+    // and the ROLLBACK takes it away. Both tables are InnoDB, so the
+    // rollback is real and not a hope.
+    for (const [table, insert] of [
+        ["setup_history",
+         `INSERT INTO dchat.setup_history (actor_emp_id, action, entity_type, entity_id, summary)
+          VALUES ('SYSTEM', 'append_only_probe', 'test', NULL,
+                  'Inside a transaction that is rolled back. Never committed.')`],
+        ["audit_log",
+         `INSERT INTO dchat.audit_log (actor_type, actor_id, action, entity_type, entity_id, detail)
+          VALUES ('system', NULL, 'append_only_probe', 'test', NULL, NULL)`],
+    ]) {
+        await conn.query("START TRANSACTION");
+        let u, d, inserted = false;
+        try {
+            await conn.query(insert);
+            inserted = true;
+            u = await attempt(
+                `UPDATE dchat.${table} SET action = action WHERE action = 'append_only_probe'`
+            );
+            d = await attempt(`DELETE FROM dchat.${table} WHERE action = 'append_only_probe'`);
+        } finally {
+            // Always, including when the insert itself threw. A probe that
+            // leaked a row would be the very thing this is fixing.
+            await conn.query("ROLLBACK");
+        }
 
-    const [sh] = await conn.query(
-        "SELECT history_id FROM dchat.setup_history WHERE action = ? LIMIT 1",
-        [MARKER]
-    );
-    if (!sh.length) {
-        await conn.query(
-            `INSERT INTO dchat.setup_history
-                 (actor_emp_id, action, entity_type, entity_id, summary)
-             VALUES ('SYSTEM', ?, 'test', NULL,
-                     'Row written by npm run test:grants to prove this table cannot be changed or removed.')`,
-            [MARKER]
-        );
-    }
-
-    const [al] = await conn.query(
-        "SELECT audit_id FROM dchat.audit_log WHERE action = ? LIMIT 1",
-        [MARKER]
-    );
-    if (!al.length) {
-        await conn.query(
-            `INSERT INTO dchat.audit_log
-                 (actor_type, actor_id, action, entity_type, entity_id, detail)
-             VALUES ('system', NULL, ?, 'test', NULL, NULL)`,
-            [MARKER]
-        );
-    }
-
-    for (const [table, column] of [["setup_history", "action"], ["audit_log", "action"]]) {
-        const u = await attempt(
-            `UPDATE dchat.${table} SET ${column} = ${column} WHERE ${column} = '${MARKER}'`
-        );
-        const d = await attempt(`DELETE FROM dchat.${table} WHERE ${column} = '${MARKER}'`);
+        assert.ok(inserted, `could not write a probe row into dchat.${table}`);
         assert.equal(u.ok, false, `dchat.${table} accepted an UPDATE and must not`);
         assert.equal(d.ok, false, `dchat.${table} accepted a DELETE and must not`);
         assert.match(
@@ -365,7 +364,37 @@ test("the append-only tables refuse an update and a delete", async () => {
             /append only/i,
             `dchat.${table} refused the UPDATE, but not with the append-only trigger: ${u.code} ${u.message}`
         );
+
+        // And the rollback really did take it away.
+        const [left] = await conn.query(
+            `SELECT COUNT(*) AS n FROM dchat.${table} WHERE action = 'append_only_probe'`
+        );
+        assert.equal(
+            Number(left[0].n), 0,
+            `the probe row survived in dchat.${table}, and it cannot be deleted`
+        );
     }
+});
+
+test("no test in this suite writes a row that outlives it", async () => {
+    // The one rule that matters here: these tests run against the real
+    // database. An INSERT outside a transaction is a row somebody reads
+    // on a screen later and cannot remove.
+    const fs = require("node:fs");
+    const code = fs.readFileSync(__filename, "utf8");
+    const inserts = (code.match(/INSERT INTO dchat\.\w+/g) || []);
+    assert.ok(inserts.length > 0, "this check found no inserts, so it proves nothing");
+    // Every one of them is inside the probe above, which rolls back.
+    const probe = code.slice(
+        code.indexOf('test("the append-only tables refuse'),
+        code.indexOf('test("no test in this suite writes a row that outlives it"')
+    );
+    const probeInserts = (probe.match(/INSERT INTO dchat\.\w+/g) || []);
+    assert.equal(
+        inserts.length, probeInserts.length,
+        "a test outside the rolled-back probe writes to the real database"
+    );
+    assert.match(probe, /ROLLBACK/);
 });
 
 // ── Nothing else in the suite ───────────────────────────────────────────

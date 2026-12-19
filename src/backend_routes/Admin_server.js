@@ -43,6 +43,10 @@ const msg = require("./utils/messages");
 const audit = require("./utils/audit");
 const { namerFor } = require("./utils/people");
 const { getSetting } = require("./utils/settings");
+// ESC-001 and the rest. Imported rather than copied, so the reference on
+// this screen is the same string as the one on the Escalations screen and
+// in the email.
+const { referenceOf } = require("./Escalations_server");
 const dadmin = require("../../server/auth/dadmin");
 
 const router = express.Router();
@@ -714,6 +718,97 @@ ${lines || "<p>No messages in that range.</p>"}
 //      that reads a private chat for no incident, or for a closed one.
 //   4. A reason is given and stored.
 //   5. The setting says whether the two people are asked first.
+// ── What there is to review ──────────────────────────────────────────────
+//
+// THE SCREEN USED TO ASK FOR TWO NUMBERS. A "Chat id" and an
+// "Escalation id", typed in. Nobody knows an id: they are not shown
+// anywhere a person reads, so the only way to fill the form in was to
+// go and look in the database, which is the opposite of what this
+// screen is for. Pavithran said so on 19 December.
+//
+// Two lists instead. The open escalations this admin may act on, and
+// then the one to one chats inside that escalation's team. The ids
+// still travel, they are just never typed.
+
+router.get("/dm-review/escalations", requireSuperAdmin, handle(async (req, res) => {
+    const rows = await q(
+        `SELECT e.escalation_id, e.title, e.status, e.urgency, e.raised_time,
+                e.raised_by_key, e.team_id, t.name AS team_name,
+                t.client_id, c.name AS client_name
+           FROM escalation e
+           JOIN team t   ON t.team_id = e.team_id
+           JOIN client c ON c.client_id = t.client_id
+          WHERE e.deleted_time IS NULL
+            AND e.status IN ('open', 'acknowledged')
+          ORDER BY e.urgency = 'urgent' DESC, e.raised_time DESC
+          LIMIT ?`,
+        [PAGE]
+    );
+
+    const names = await namerFor(rows.map((r) => r.raised_by_key));
+    res.json({
+        escalations: rows.map((r) => ({
+            escalation_id: r.escalation_id,
+            reference: referenceOf(r.escalation_id),
+            title: r.title,
+            status: r.status,
+            urgency: r.urgency,
+            team_id: r.team_id,
+            team_name: r.team_name,
+            client_name: r.client_name,
+            raised_by: names(r.raised_by_key),
+            raised_time: r.raised_time,
+        })),
+    });
+}));
+
+// The one to one chats inside one escalation's team, each named by the
+// two people in it rather than by a number. A chat the admin is in
+// themselves is left out: they can simply open it.
+router.get("/dm-review/escalations/:id/chats", requireSuperAdmin, handle(async (req, res) => {
+    const escalations = await q(
+        `SELECT escalation_id, team_id, status FROM escalation
+          WHERE escalation_id = ? AND deleted_time IS NULL LIMIT 1`,
+        [Number(req.params.id)]
+    );
+    const escalation = escalations[0];
+    if (!escalation) return missing(res);
+    if (escalation.status === "resolved") {
+        return bad(res, "That escalation is resolved. A private chat can only be read for an open one.");
+    }
+
+    const rows = await q(
+        `SELECT c.conversation_id, c.last_message_time, cm.member_key
+           FROM conversation c
+           JOIN conversation_member cm ON cm.conversation_id = c.conversation_id
+          WHERE c.team_id = ? AND c.kind = 'dm' AND c.deleted_time IS NULL
+            AND cm.removed_time IS NULL
+          ORDER BY c.last_message_time DESC`,
+        [escalation.team_id]
+    );
+
+    const byChat = new Map();
+    for (const r of rows) {
+        if (!byChat.has(r.conversation_id)) {
+            byChat.set(r.conversation_id, { id: r.conversation_id, when: r.last_message_time, keys: [] });
+        }
+        byChat.get(r.conversation_id).keys.push(r.member_key);
+    }
+
+    const names = await namerFor(rows.map((r) => r.member_key));
+    const mine = `e:${req.actor.emp_id}`;
+    const chats = [...byChat.values()]
+        .filter((chat) => !chat.keys.includes(mine))
+        .map((chat) => ({
+            conversation_id: chat.id,
+            between: chat.keys.map((k) => names(k)),
+            label: chat.keys.map((k) => names(k)).join(" and "),
+            last_message_time: chat.when,
+        }));
+
+    res.json({ escalation_id: escalation.escalation_id, chats });
+}));
+
 router.post("/dm-review", requireSuperAdmin, handle(async (req, res) => {
     const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
     if (reason.length < 5 || reason.length > MAX_REASON) {

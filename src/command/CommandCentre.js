@@ -460,21 +460,56 @@ function Audit() {
 // ── Private chat review ──────────────────────────────────────────────────
 
 function Review() {
-    const [conversationId, setConversationId] = useState("");
+    // TWO LISTS, NOT TWO NUMBERS. This screen used to ask an admin to
+    // type a "Chat id" and an "Escalation id". Neither number is shown
+    // anywhere a person reads, so the only way to fill the form in was
+    // to go and look in the database.
+    const [escalations, setEscalations] = useState(null);   // null while loading
     const [escalationId, setEscalationId] = useState("");
+    const [chats, setChats] = useState(null);
+    const [conversationId, setConversationId] = useState("");
     const [reason, setReason] = useState("");
     const [request, setRequest] = useState(null);
     const [session, setSession] = useState(null);
     const [trouble, setTrouble] = useState("");
     const [busy, setBusy] = useState(false);
 
-    const missing = !conversationId
-        ? "Give the chat id"
-        : !escalationId
-            ? "Name the open escalation"
-            : reason.trim().length < 5
-                ? "Write the reason, in at least a few words"
-                : "";
+    useEffect(() => {
+        let gone = false;
+        api.get("/api/v1/admin/dm-review/escalations")
+            .then((d) => { if (!gone) setEscalations(d.escalations || []); })
+            .catch((e) => { if (!gone) { setEscalations([]); setTrouble(e.message); } });
+        return () => { gone = true; };
+    }, []);
+
+    // The chat list belongs to the escalation, so picking a different
+    // escalation clears whatever chat was picked under the old one.
+    useEffect(() => {
+        setConversationId("");
+        if (!escalationId) { setChats(null); return; }
+        let gone = false;
+        setChats(null);
+        api.get(`/api/v1/admin/dm-review/escalations/${escalationId}/chats`)
+            .then((d) => { if (!gone) setChats(d.chats || []); })
+            .catch((e) => { if (!gone) { setChats([]); setTrouble(e.message); } });
+        return () => { gone = true; };
+    }, [escalationId]);
+
+    const missing = escalations === null
+        ? "Loading the open escalations"
+        : !escalations.length
+            ? "There is no open escalation. A private chat can only be read for one"
+            : !escalationId
+                ? "Pick the escalation this is for"
+                : chats === null
+                    ? "Loading the chats in that team"
+                    : !chats.length
+                        ? "That escalation's team has no one to one chat to read"
+                        : !conversationId
+                            ? "Pick which chat"
+                            : reason.trim().length < 5
+                                ? "Write the reason, in at least a few words"
+                                : "";
 
     async function ask() {
         if (busy || missing) return;
@@ -532,25 +567,50 @@ function Review() {
                     goes into the audit log with your name and cannot be removed.
                 </p>
 
-                <label className="dz-label" htmlFor="dz-cc-conv">Chat id</label>
-                <input
-                    id="dz-cc-conv"
-                    className="dz-input"
-                    inputMode="numeric"
-                    value={conversationId}
-                    onChange={(e) => setConversationId(e.target.value.replace(/\D/g, ""))}
-                    placeholder="From the chat address, /chats/1234"
+                <Dropdown
+                    id="dz-cc-esc"
+                    label="Which escalation"
+                    value={escalationId}
+                    onChange={setEscalationId}
+                    options={(escalations || []).map((e) => ({
+                        value: String(e.escalation_id),
+                        label: `${e.reference} - ${e.title}`,
+                        hint: `${e.client_name} - ${e.team_name}`
+                            + (e.urgency === "urgent" ? " - urgent" : ""),
+                    }))}
+                    placeholder={escalations === null
+                        ? "Loading"
+                        : escalations.length
+                            ? "Pick an open escalation"
+                            : "No open escalation"}
+                    disabled={!escalations || !escalations.length}
                 />
 
-                <label className="dz-label" htmlFor="dz-cc-esc">Escalation id</label>
-                <input
-                    id="dz-cc-esc"
-                    className="dz-input"
-                    inputMode="numeric"
-                    value={escalationId}
-                    onChange={(e) => setEscalationId(e.target.value.replace(/\D/g, ""))}
-                    placeholder="The number in ESC-014"
+                <Dropdown
+                    id="dz-cc-conv"
+                    label="Which chat"
+                    value={conversationId}
+                    onChange={setConversationId}
+                    options={(chats || []).map((c) => ({
+                        value: String(c.conversation_id),
+                        label: c.label,
+                        hint: c.last_message_time
+                            ? `last message ${when(c.last_message_time)}`
+                            : "no messages yet",
+                    }))}
+                    placeholder={!escalationId
+                        ? "Pick the escalation first"
+                        : chats === null
+                            ? "Loading"
+                            : chats.length
+                                ? "Pick the one to one chat"
+                                : "No one to one chat in that team"}
+                    disabled={!escalationId || !chats || !chats.length}
                 />
+                <p className="dz-cc-hint">
+                    Only the one to one chats in that escalation's team, and never
+                    one you are in yourself: you can simply open that.
+                </p>
 
                 <label className="dz-label" htmlFor="dz-cc-reason">Reason (required)</label>
                 <textarea
@@ -567,7 +627,12 @@ function Review() {
 
                 {!request ? (
                     <>
-                        <button type="button" className="dz-cc-primary" onClick={ask} disabled={busy}>
+                        <button
+                            type="button"
+                            className="dz-cc-primary"
+                            onClick={ask}
+                            disabled={busy || Boolean(missing)}
+                        >
                             {busy ? "Asking..." : "Ask to review"}
                         </button>
                         {missing && <p className="dz-cc-missing">{missing}</p>}

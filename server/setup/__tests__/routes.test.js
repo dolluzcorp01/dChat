@@ -759,3 +759,54 @@ test("a blocked address is still blocked in the tiles and in the rows", () => {
     assert.match(tiles, /b\.block_id IS NULL[\s\S]*?ci\.joined_time IS NOT NULL/,
         "and it is not counted as joined this month either");
 });
+
+// -- No test writes a row somebody will read later ----------------------
+//
+// grants.dbtest.js runs against the REAL database. It used to insert a
+// marker row the first time it ran and never clean it up, on the grounds
+// that those two tables cannot be cleaned up. It was right about the
+// tables and wrong about the audit log: the row turned up on the Command
+// centre audit screen looking like something a person had done, and there
+// is no way to take it out. This is what stops the next version of that
+// idea. Only the .dbtest.js files reach a real database; the others drive
+// a fake pool and their SQL strings are just text.
+
+const dbTests = () => {
+    const dir = path.join(__dirname, "..", "..");
+    const walk = (at) => fs.readdirSync(at, { withFileTypes: true }).flatMap((e) => {
+        const full = path.join(at, e.name);
+        if (e.isDirectory()) return walk(full);
+        return e.name.endsWith(".dbtest.js") ? [full] : [];
+    });
+    return walk(dir);
+};
+
+test("no database test writes to the audit log or setup history outside a rollback", () => {
+    for (const file of dbTests()) {
+        const code = fs.readFileSync(file, "utf8");
+        if (!/INSERT INTO\s+(dchat\.)?(audit_log|setup_history)/i.test(code)) continue;
+
+        assert.ok(
+            /START TRANSACTION/.test(code) && /ROLLBACK/.test(code),
+            `${path.basename(file)} writes to an append-only table and never rolls back`
+        );
+        // The rollback sits in a finally, so a thrown assertion cannot leave
+        // the row behind either.
+        assert.match(
+            code, /finally\s*\{[\s\S]*?ROLLBACK/,
+            `${path.basename(file)} rolls back, but not in a finally, so a failing assertion leaks the row`
+        );
+    }
+});
+
+test("no database test writes the old marker row again", () => {
+    for (const file of dbTests()) {
+        for (const line of fs.readFileSync(file, "utf8").split(/\r?\n/)) {
+            if (!line.includes("grant" + "_test_marker")) continue;
+            // It may be named in a comment explaining the history. It may
+            // not be written.
+            assert.match(line.trim(), /^(\/\/|\*)/,
+                `${path.basename(file)} still writes the old marker: ${line.trim()}`);
+        }
+    }
+});

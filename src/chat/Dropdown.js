@@ -20,17 +20,33 @@
 import React, { useEffect, useRef, useState } from "react";
 import { FiChevronDown, FiCheck } from "react-icons/fi";
 
-export default function Dropdown({ value, options, onChange, label, id }) {
+// placeholder, disabled and hint were added on 19 December for the
+// private chat review, which picks from lists that load one after the
+// other. All three are optional and change nothing for a caller that
+// leaves them out: without a placeholder the picker still falls back to
+// the first option, which is what every earlier caller relies on.
+export default function Dropdown({
+    value, options, onChange, label, id, placeholder, disabled = false,
+}) {
     const [open, setOpen] = useState(false);
     const [cursor, setCursor] = useState(0);
     const wrapRef = useRef(null);
     const buttonRef = useRef(null);
 
-    const index = Math.max(0, options.findIndex((o) => String(o.value) === String(value)));
-    const chosen = options[index] || options[0] || { label: "" };
+    const found = options.findIndex((o) => String(o.value) === String(value));
+    const index = Math.max(0, found);
+    const nothingPicked = found === -1 && Boolean(placeholder);
+    const chosen = nothingPicked
+        ? { label: placeholder }
+        : (options[index] || options[0] || { label: placeholder || "" });
 
     // Clicking anywhere else closes it. Capture phase, so a click on another
     // control closes this and lands on that control in the same press.
+    // A picker that is waiting for its list cannot be open.
+    useEffect(() => {
+        if (disabled) setOpen(false);
+    }, [disabled]);
+
     useEffect(() => {
         if (!open) return undefined;
         const away = (e) => {
@@ -51,6 +67,7 @@ export default function Dropdown({ value, options, onChange, label, id }) {
     }
 
     function onKeyDown(e) {
+        if (disabled) return;
         if (!open) {
             if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
                 e.preventDefault();
@@ -92,10 +109,13 @@ export default function Dropdown({ value, options, onChange, label, id }) {
                 aria-haspopup="listbox"
                 aria-expanded={open}
                 aria-labelledby={label ? `${id}-label ${id}` : undefined}
+                disabled={disabled}
                 onClick={() => setOpen((was) => !was)}
                 onKeyDown={onKeyDown}
             >
-                <span className="dz-drop-value">{chosen.label}</span>
+                <span className={`dz-drop-value${nothingPicked ? " is-placeholder" : ""}`}>
+                    {chosen.label}
+                </span>
                 <FiChevronDown aria-hidden="true" />
             </button>
 
@@ -115,7 +135,12 @@ export default function Dropdown({ value, options, onChange, label, id }) {
                                 onClick={() => choose(option)}
                                 onMouseEnter={() => setCursor(i)}
                             >
-                                <span>{option.label}</span>
+                                <span className="dz-drop-option-text">
+                                    <span>{option.label}</span>
+                                    {option.hint && (
+                                        <span className="dz-drop-option-hint">{option.hint}</span>
+                                    )}
+                                </span>
                                 {String(option.value) === String(value) && <FiCheck aria-hidden="true" />}
                             </button>
                         </li>
