@@ -30,7 +30,7 @@
 
 import React, { useEffect, useMemo, useRef } from "react";
 import {
-    FiCornerUpLeft, FiEdit2, FiTrash2, FiSmile, FiMoreHorizontal,
+    FiAlertTriangle, FiCornerUpLeft, FiEdit2, FiTrash2, FiSmile, FiMoreHorizontal,
 } from "react-icons/fi";
 
 import Attachment from "./Attachment";
@@ -63,6 +63,7 @@ export default function MessageList({
     onEdit,
     onDelete,
     onReact,
+    onEscalate,
     onLoadOlder,
     hasOlder,
     loading,
@@ -326,6 +327,24 @@ export default function MessageList({
                                         >
                                             <FiCornerUpLeft aria-hidden="true" />
                                             <span className="dz-visually-hidden">Reply in a thread</span>
+                                        </button>
+                                    )}
+
+                                    {/* Escalate, on any message, which is
+                                        what the F1 feature table says in its
+                                        own words. Anybody who can post in
+                                        the room can escalate what is in it:
+                                        an escalation only a few people may
+                                        raise is one that goes unraised. */}
+                                    {canPost && onEscalate && (
+                                        <button
+                                            type="button"
+                                            className="dz-icon-button dz-icon-button--sm"
+                                            onClick={() => onEscalate(message)}
+                                            title="Escalate this message"
+                                        >
+                                            <FiAlertTriangle aria-hidden="true" />
+                                            <span className="dz-visually-hidden">Escalate this message</span>
                                         </button>
                                     )}
 

@@ -42,6 +42,7 @@ import Avatar from "./Avatar";
 import ConversationList from "./ConversationList";
 import MessageList from "./MessageList";
 import Composer from "./Composer";
+import EscalateDialog from "../escalations/EscalateDialog";
 import { planAttach } from "./uploadQueue";
 import NewConversation from "./NewConversation";
 import "./Chats.css";
@@ -132,6 +133,12 @@ export default function Chats() {
     // types" tooltip beside a refused file. Empty until an upload answers.
     const [allowedTypes, setAllowedTypes] = useState([]);
     const [starting, setStarting] = useState(false);
+
+    // Raising an escalation. null means the dialog is closed; otherwise it
+    // holds { message }, where a null message means "this chat" rather than
+    // a particular thing somebody said. Held here rather than in the
+    // composer because the same dialog is opened from a message too.
+    const [escalating, setEscalating] = useState(null);
     const [notice, setNotice] = useState("");
 
     const viewerKey = viewer.kind === "client"
@@ -1116,6 +1123,7 @@ export default function Chats() {
                             onEdit={(m) => setEditing(m)}
                             onDelete={canDelete}
                             onReact={react}
+                            onEscalate={(m) => setEscalating({ message: m })}
                             onLoadOlder={loadOlder}
                             hasOlder={Boolean(older)}
                             loading={loadingRoom}
@@ -1142,6 +1150,7 @@ export default function Chats() {
                             onAttach={(picked) => attach(picked, "main")}
                             onDropUpload={dropUpload}
                             allowedTypes={allowedTypes}
+                            onEscalate={() => setEscalating({ message: null })}
                         />
                     </>
                 )}
@@ -1209,6 +1218,7 @@ export default function Chats() {
                         onEdit={(m) => setEditing(m)}
                         onDelete={canDelete}
                         onReact={react}
+                        onEscalate={(m) => setEscalating({ message: m })}
                         onLoadOlder={() => {}}
                         hasOlder={false}
                         loading={false}
@@ -1230,6 +1240,21 @@ export default function Chats() {
                         allowedTypes={allowedTypes}
                     />
                 </section>
+            )}
+
+            {escalating && open && (
+                <EscalateDialog
+                    conversation={open}
+                    message={escalating.message}
+                    onClose={() => setEscalating(null)}
+                    onRaised={(made) => {
+                        setEscalating(null);
+                        // Straight to it. Somebody who has just escalated
+                        // something wants to see that it landed, and the
+                        // Escalations screen is where every update appears.
+                        navigate(`/escalations?open=${made.escalation_id}`);
+                    }}
+                />
             )}
 
             {starting && (

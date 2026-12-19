@@ -59,6 +59,7 @@ export default function Composer({
     onAttach,
     onDropUpload,
     allowedTypes,
+    onEscalate,
 }) {
     const [text, setText] = useState("");
     const [pasteNote, setPasteNote] = useState("");
@@ -400,21 +401,19 @@ export default function Composer({
                 />
 
                 <div className="dz-composer-actions">
-                    {/* Escalations are a later step. Shown and disabled with
-                        the reason on it, because this button is in the frozen
-                        F1 composer and a composer without it reads as a
-                        different screen.
+                    {/* Escalate, where F1 draws it: beside Send.
 
-                        NOT IN A THREAD, though, and F1 agrees: the thread box
-                        is "Reply in thread" and nothing else. An escalation
-                        is raised from the conversation, not from a corner of
-                        it. */}
-                    {!compact && (
+                        NOT IN A THREAD, and F1 agrees: the thread box is
+                        "Reply in thread" and nothing else. An escalation is
+                        raised from the conversation, not from a corner of
+                        it. Pressing a message's own Escalate carries that
+                        message with it; this one carries the chat. */}
+                    {!compact && onEscalate && (
                         <button
                             type="button"
                             className="dz-button dz-button--outline"
-                            disabled
-                            title="Raising an escalation arrives in a later step"
+                            onClick={() => onEscalate(null)}
+                            title="Raise this chat to Dolluz leadership"
                         >
                             Escalate
                         </button>

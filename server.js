@@ -382,6 +382,12 @@ app.use("/api/v1/workspaces", require("./src/backend_routes/Workspaces_server"))
 }
 
 app.use("/api/v1/conversations", require("./src/backend_routes/Conversations_server"));
+// Escalations. Behind verifyJWT inside the file, like everything else from
+// phase 2 onwards. The wall is the same one the sidebar and the search use,
+// narrowed further for clients: a client sees the escalations they raised
+// and the ones raised in a room they are in, never their whole team's.
+app.use("/api/v1/escalations", require("./src/backend_routes/Escalations_server"));
+
 app.use("/api/v1/search", require("./src/backend_routes/Search_server"));
 app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 

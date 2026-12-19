@@ -123,6 +123,46 @@ const TEMPLATES = Object.freeze({
         }),
     },
 
+    escalation_raised: {
+        // THE HARDEST TEMPLATE IN THE FILE TO GET RIGHT, because the thing
+        // an escalation email most wants to say is the one thing it may not.
+        //
+        // NOT HERE, and none of it is ever passed in: the title, which a
+        // person typed and may name a patient or a condition; the client;
+        // the team; the message that was escalated; the name of whoever
+        // raised it. The reference is an opaque counter and says nothing.
+        //
+        // What is left is "there is an escalation, open dChat", which is
+        // exactly what CLAUDE.md allows and exactly what gets somebody to
+        // the screen that can tell them the rest.
+        safeKeys: ["reference", "urgent"],
+        build: ({ firstName, reference, urgent, appUrl }) => ({
+            subject: urgent
+                ? `Urgent escalation ${reference} in dChat`
+                : `New escalation ${reference} in dChat`,
+            text:
+                `${reference} has been raised in dChat`
+                + `${urgent ? " and is marked urgent" : ""}.\n\n`
+                + `Open dChat to read it: ${appUrl}/escalations\n\n`
+                + `This email never carries what an escalation says.`,
+            html: shell(
+                urgent ? "An urgent escalation" : "A new escalation",
+                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   Hi <strong>${firstName}</strong>, <strong>${reference}</strong> has been
+                   raised in dChat${urgent ? " and is marked <strong>urgent</strong>" : ""}.
+                   Open dChat to read it and acknowledge it.
+                 </div>
+                 <div style="text-align:center;margin:24px 0">
+                   <a href="${appUrl}/escalations"
+                      style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
+                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                     Open dChat
+                   </a>
+                 </div>`
+            ),
+        }),
+    },
+
     client_invite: {
         // The inviter's name is here because the person receiving this needs
         // to know who asked for them, and because an invite from a stranger

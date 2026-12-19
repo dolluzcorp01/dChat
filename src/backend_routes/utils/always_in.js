@@ -34,6 +34,17 @@ const { getSetting } = require("./settings");
 
 const SETTING_KEY = "always_in_every_team";
 
+// TWO LISTS, ONE SHAPE, AND THAT IS WHY THE KEY IS AN ARGUMENT.
+//
+// "Who is in every team" and "who is told about every escalation" are
+// different questions, and an admin should be able to answer them
+// differently even though both default to the same person. What they share
+// is the parsing, the narrowing to the Admin tier, and the refusal of a
+// named id that is not a live dChat employee - and that is the part worth
+// having exactly once. The caller names the setting; everything below treats
+// the two identically.
+const ESCALATION_KEY = "escalation_always_notify";
+
 // The setting holds employee ids separated by commas, so more than one person
 // can be named without a second setting. Split, trimmed, uppercased and
 // de-duplicated, because an id typed with a space or in lower case is the same
@@ -48,11 +59,11 @@ function parseList(raw) {
     )];
 }
 
-async function alwaysInIds() {
+async function alwaysInIds(key = SETTING_KEY) {
     try {
-        return parseList(await getSetting(SETTING_KEY));
+        return parseList(await getSetting(key));
     } catch (e) {
-        console.error("could not read the always-in list:", e.message);
+        console.error(`could not read the ${key} list:`, e.message);
         return [];
     }
 }
@@ -63,8 +74,8 @@ async function alwaysInIds() {
 // Throws nothing. A directory we cannot reach means nobody is topped up on
 // this call, which leaves the rows already in place correct, and is far better
 // than a member list that will not load.
-async function alwaysInEmployees() {
-    const wanted = await alwaysInIds();
+async function alwaysInEmployees(key = SETTING_KEY) {
+    const wanted = await alwaysInIds(key);
     if (!wanted.length) return [];
 
     let staff = [];
@@ -81,13 +92,13 @@ async function alwaysInEmployees() {
     for (const id of wanted) {
         const person = byId.get(id);
         if (!person) {
-            console.warn(`always-in list names ${id}, who is not a live dChat employee. Skipped.`);
+            console.warn(`${key} names ${id}, who is not a live dChat employee. Skipped.`);
             continue;
         }
         if (person.role !== "admin") {
             // The narrowing rule, out loud. This is the line that stops the
             // setting being a way to widen access past the Admin tier.
-            console.warn(`always-in list names ${id}, who is not an Admin. Skipped.`);
+            console.warn(`${key} names ${id}, who is not an Admin. Skipped.`);
             continue;
         }
         out.push(person.emp_id);
@@ -96,4 +107,4 @@ async function alwaysInEmployees() {
     return out;
 }
 
-module.exports = { SETTING_KEY, parseList, alwaysInIds, alwaysInEmployees };
+module.exports = { SETTING_KEY, ESCALATION_KEY, parseList, alwaysInIds, alwaysInEmployees };

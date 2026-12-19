@@ -60,6 +60,13 @@ const DEFAULTS = Object.freeze({
     notify_unread_minutes: "15",
     escalation_alerts_to: "all_admins",
     escalation_email_copy: "1",
+    // Who is told about EVERY escalation whatever else is set. Both frozen
+    // screens say "Shoban is always notified" in their own words, so it is
+    // a list here rather than a rule in code. Employee ids, comma
+    // separated, and the list can only NARROW the Admin tier: a named id
+    // that is not a live dChat Admin is skipped, which is what
+    // utils/always_in.js enforces for the team list and for this one.
+    escalation_always_notify: "DZIND002",
     away_after_minutes: "10",
     mailbox_url: "",
 
@@ -120,8 +127,12 @@ const NOT_YET_IN_FORCE = new Set([
     // second decides which formats are accepted, and a format name the
     // server has never been taught is ignored rather than guessed at.
     "notify_unread_minutes",
-    "escalation_alerts_to",
-    "escalation_email_copy",
+    // escalation_alerts_to and escalation_email_copy came OUT of this list
+    // in the change that started reading them, which is the contract above.
+    // Raising an escalation reads the first to decide who is told and the
+    // second to decide whether an email goes as well, so the Settings
+    // screen no longer marks either one. escalation_always_notify was never
+    // in it: it arrived with the feature that reads it.
     "away_after_minutes",
     "mailbox_url",
     // group_member_limit came OUT of this list in the same change that
@@ -200,6 +211,7 @@ const SETTING_LABELS = Object.freeze({
     escalation_alerts_to: ["Escalation alerts", (v) =>
         ({ all_admins: "All dChat Admins", escalation_owner: "the escalation owner only" }[v] || v)],
     escalation_email_copy: ["Email copy of every escalation", ON_OFF],
+    escalation_always_notify: ["Always notified of every escalation", (v) => (v ? v : "nobody")],
     away_after_minutes: ["Show as away after idle", MINUTES],
     mailbox_url: ["Mailbox URL", (v) => (v ? v : "cleared")],
     group_member_limit: ["Group member limit", (v) => `${v} people`],

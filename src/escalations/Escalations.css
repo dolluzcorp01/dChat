@@ -1,0 +1,559 @@
+/* The Escalations screen. F1 page 5 for everybody, with the F2 page 2
+   controls appearing inside an item for an admin.
+
+   The tokens come from index.css. Nothing here invents a colour: the three
+   states reuse the brand orange, the navy and a green that already exists
+   for "done", so a status chip here and a status chip anywhere else in the
+   suite read the same. */
+
+.dz-esc-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 320px;
+    gap: 24px;
+    align-items: start;
+}
+
+.dz-esc-main {
+    min-width: 0;
+}
+
+/* ── The list ─────────────────────────────────────────────────────────── */
+
+.dz-esc-list {
+    list-style: none;
+    margin: 16px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dz-esc-item {
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-surface);
+    padding: 14px 16px 12px;
+    /* The left edge carries the state, so a list can be read down its side
+       without reading a word of it. */
+    border-left: 4px solid var(--dz-line);
+}
+
+.dz-esc-item.is-open {
+    border-left-color: var(--dz-orange-ink);
+    background: var(--dz-surface-2);
+}
+
+.dz-esc-item.is-open > .dz-esc-row .dz-esc-title {
+    white-space: normal;
+}
+
+.dz-esc-item.is-resolved {
+    border-left-color: #2F8F5B;
+}
+
+.dz-esc-item.is-acknowledged {
+    border-left-color: #C98A1E;
+}
+
+.dz-esc-item.is-open:not(.is-resolved):not(.is-acknowledged) {
+    border-left-color: var(--dz-orange-ink);
+}
+
+.dz-esc-row {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    width: 100%;
+    border: 0;
+    background: none;
+    padding: 0;
+    text-align: left;
+    font: inherit;
+    cursor: pointer;
+}
+
+.dz-esc-ref {
+    font-weight: 700;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    white-space: nowrap;
+}
+
+.dz-esc-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--dz-text-base);
+    color: var(--dz-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-esc-row:hover .dz-esc-title {
+    color: var(--dz-orange-dark);
+}
+
+.dz-esc-state {
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--dz-muted);
+}
+
+.dz-esc-state--open { color: var(--dz-orange-dark); }
+.dz-esc-state--acknowledged { color: #8A6210; }
+.dz-esc-state--resolved { color: #246E46; }
+
+.dz-esc-urgent {
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: #FFFFFF;
+    background: var(--dz-orange-ink);
+    border-radius: var(--dz-radius-pill);
+    padding: 2px 8px;
+    white-space: nowrap;
+}
+
+.dz-esc-sub {
+    margin: 6px 0 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-esc-empty,
+.dz-esc-loading {
+    margin: 20px 0;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-esc-trouble {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 0;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-orange-dark);
+}
+
+/* ── The detail, inside an open item ──────────────────────────────────── */
+
+.dz-esc-detail {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--dz-line);
+}
+
+.dz-esc-detail-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 20px;
+}
+
+.dz-esc-panel {
+    min-width: 0;
+}
+
+.dz-esc-panel-title {
+    margin: 0 0 8px;
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--dz-muted);
+}
+
+.dz-esc-panel-title:not(:first-child) {
+    margin-top: 18px;
+}
+
+.dz-esc-timeline {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.dz-esc-timeline li {
+    display: grid;
+    grid-template-columns: 150px minmax(0, 1fr);
+    gap: 10px;
+    font-size: var(--dz-text-sm);
+}
+
+.dz-esc-when {
+    color: var(--dz-faint);
+    font-size: var(--dz-text-xs);
+    white-space: nowrap;
+}
+
+.dz-esc-what {
+    color: var(--dz-ink);
+}
+
+.dz-esc-waiting .dz-esc-what {
+    color: var(--dz-muted);
+    font-style: italic;
+}
+
+.dz-esc-resolution {
+    margin-top: 16px;
+    padding: 12px 14px;
+    background: #F1F8F3;
+    border-radius: var(--dz-radius);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-esc-resolution strong {
+    display: block;
+    font-size: var(--dz-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #246E46;
+    margin-bottom: 4px;
+}
+
+.dz-esc-resolution p {
+    margin: 0;
+    color: var(--dz-ink);
+}
+
+.dz-esc-linked {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.dz-esc-linked li {
+    padding: 8px 10px;
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-esc-linked-who {
+    display: block;
+    font-weight: 600;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-esc-linked-body {
+    color: var(--dz-ink);
+}
+
+/* ── Buttons ──────────────────────────────────────────────────────────── */
+
+.dz-esc-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 16px;
+}
+
+.dz-esc-primary,
+.dz-esc-ghost {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: var(--dz-radius-pill);
+    font-family: inherit;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--dz-ease), border-color var(--dz-ease);
+}
+
+.dz-esc-primary {
+    width: 100%;
+    margin-top: 10px;
+    border: 0;
+    background: var(--dz-orange-ink);
+    color: #FFFFFF;
+}
+
+.dz-esc-primary:hover:not(:disabled) {
+    background: var(--dz-orange-dark);
+}
+
+.dz-esc-primary:disabled {
+    background: var(--dz-surface-2);
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-esc-ghost {
+    border: 1px solid var(--dz-line);
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    margin-top: 10px;
+}
+
+.dz-esc-ghost:hover:not(:disabled) {
+    border-color: var(--dz-orange-ink);
+    color: var(--dz-orange-dark);
+}
+
+.dz-esc-ghost--warn:hover:not(:disabled) {
+    border-color: #B3261E;
+    color: #B3261E;
+}
+
+.dz-esc-ghost:disabled {
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+/* ── Admin controls ───────────────────────────────────────────────────── */
+
+.dz-esc-states {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.dz-esc-pip {
+    flex: 1 1 0;
+    text-align: center;
+    padding: 5px 4px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-pill);
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    color: var(--dz-faint);
+    background: var(--dz-surface);
+}
+
+.dz-esc-pip.is-on {
+    border-color: var(--dz-orange-ink);
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-dark);
+}
+
+.dz-esc-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 9px 11px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface);
+    font-family: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    resize: vertical;
+}
+
+.dz-esc-textarea:focus {
+    outline: 2px solid var(--dz-orange-ink);
+    outline-offset: 1px;
+}
+
+.dz-esc-resolve {
+    margin-top: 18px;
+}
+
+/* Says what is missing, under a button that stays pressable. A grey button
+   with no explanation is a dead end, which CLAUDE.md rules out. */
+.dz-esc-missing {
+    margin: 6px 0 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-esc-notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.dz-esc-notes li {
+    position: relative;
+    padding: 8px 30px 8px 10px;
+    background: #FFF9F0;
+    border: 1px solid #F0E3CE;
+    border-radius: var(--dz-radius);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-esc-note-who {
+    display: block;
+    font-weight: 600;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-esc-note-body {
+    color: var(--dz-ink);
+    white-space: pre-wrap;
+}
+
+.dz-esc-note-remove {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 22px;
+    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--dz-faint);
+    cursor: pointer;
+}
+
+.dz-esc-note-remove:hover {
+    background: var(--dz-surface-2);
+    color: #B3261E;
+}
+
+.dz-esc-note-none {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: var(--dz-muted);
+    font-size: var(--dz-text-sm);
+}
+
+/* ── The side card ────────────────────────────────────────────────────── */
+
+.dz-esc-side {
+    position: sticky;
+    top: 16px;
+}
+
+.dz-esc-card {
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-surface);
+    padding: 18px;
+}
+
+.dz-esc-card-title {
+    margin: 0 0 6px;
+    font-size: var(--dz-text-base);
+    font-weight: 700;
+    color: var(--dz-ink);
+}
+
+.dz-esc-card-note {
+    margin: 0 0 10px;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+    line-height: 1.6;
+}
+
+.dz-esc-card-foot {
+    margin: 12px 0 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+    line-height: 1.6;
+}
+
+.dz-esc-card-buttons {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.dz-esc-card-buttons .dz-esc-primary,
+.dz-esc-card-buttons .dz-esc-ghost {
+    flex: 1 1 0;
+    margin-top: 0;
+}
+
+/* ── Narrow ───────────────────────────────────────────────────────────── */
+
+@media (max-width: 1040px) {
+    .dz-esc-layout {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dz-esc-side {
+        position: static;
+        order: -1;
+    }
+
+    .dz-esc-detail-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .dz-esc-timeline li {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 2px;
+    }
+}
+
+/* ── The Escalate dialog, raised from a chat ──────────────────────────── */
+
+.dz-esc-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    background: rgba(13, 27, 42, 0.45);
+}
+
+.dz-esc-dialog {
+    width: 100%;
+    max-width: 460px;
+    max-height: 90vh;
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 20px 22px 22px;
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-surface);
+    box-shadow: 0 18px 50px rgba(13, 27, 42, 0.28);
+}
+
+.dz-esc-dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+}
+
+.dz-esc-dialog-head h2 {
+    margin: 0;
+    font-size: var(--dz-text-lg);
+    font-weight: 700;
+    color: var(--dz-ink);
+}
+
+.dz-esc-dialog-close {
+    width: 28px;
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--dz-muted);
+    cursor: pointer;
+}
+
+.dz-esc-dialog-close:hover {
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
+}

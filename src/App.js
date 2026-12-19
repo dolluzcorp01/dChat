@@ -35,6 +35,7 @@ import AppShell from "./AppShell";
 import Placeholder from "./Placeholder";
 import Chats from "./chat/Chats";
 import Files from "./files/Files";
+import Escalations from "./escalations/Escalations";
 import SignIn from "./SignIn";
 import ClientInvite from "./ClientInvite";
 import { SessionProvider, useSession } from "./session";
@@ -109,16 +110,10 @@ function Gate() {
                     <Route path="/chats" element={<Chats />} />
                     <Route path="/chats/:conversationId" element={<Chats />} />
 
-                    <Route
-                        path="/escalations"
-                        element={
-                            <Placeholder
-                                title="Escalations"
-                                summary="Raise an issue to Dolluz leadership and follow it to closure, with the time taken to acknowledge and to resolve."
-                                phase="phase 3"
-                            />
-                        }
-                    />
+                    {/* The status filter and the opened item live in the
+                        address (?status=, ?open=), so a view can be sent to
+                        somebody, survives a reload, and back works. */}
+                    <Route path="/escalations" element={<Escalations />} />
 
                     {/* The filters live in the address (?q=, ?kind=,
                         ?chat=), so a filtered view can be sent to
