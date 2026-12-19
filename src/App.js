@@ -71,9 +71,19 @@ function Gate() {
     // Acting on the status itself would redirect on every render and would
     // make a reload behave like a sign-in.
     const previous = useRef(status);
+    const onInvite = Boolean(invitePath);
     useEffect(() => {
         const was = previous.current;
         previous.current = status;
+
+        // The invite page is the exception. A first load there goes
+        // "loading" then "out", which counts as leaving and would send
+        // somebody following an invite link to /chats before the Join
+        // screen ever rendered: they would land on the password form with
+        // nothing said about the invite. Once they are IN, the redirect
+        // below is exactly what should happen, so only the signed-out case
+        // is held back.
+        if (onInvite && status !== "in") return;
 
         const leaving = status === "out" && was !== "out";
         const arriving = status === "in" && was === "out";
@@ -84,7 +94,7 @@ function Gate() {
         // account menu, for one - would close for no reason with it.
         if (window.location.pathname === "/chats") return;
         navigate("/chats", { replace: true });
-    }, [status, navigate]);
+    }, [status, navigate, onInvite]);
 
     // THE ONE PUBLIC PAGE. Somebody following an invite link has no session
     // yet, so the gate below would show them the sign-in card and the link

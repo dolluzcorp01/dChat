@@ -545,3 +545,59 @@ test("a browser filling a saved email and password signs in on the first press",
     });
     expect(screen.queryByText("Enter your work email.")).not.toBeInTheDocument();
 });
+
+// ── The invite link ──────────────────────────────────────────────────────
+//
+// Found in the browser on 19 December: the gate redirects to /chats when
+// the session goes from "loading" to "out", and on a first load that fired
+// before the Join screen had rendered. Somebody following an invite link
+// landed on the password form with nothing said about the invite at all.
+
+describe("the invite link", () => {
+    const atInvite = (token = "a-token") => {
+        window.history.pushState({}, "", `/invite/${token}`);
+    };
+
+    afterEach(() => {
+        window.history.pushState({}, "", "/");
+    });
+
+    test("an invite link shows the Join screen and stays at its own address", async () => {
+        signedOut();
+        atInvite();
+        routes["/api/v1/client/invite/"] = [200, {
+            state: "ok",
+            email: "ka****@example.com",
+            clientName: "A client",
+            hasPassword: false,
+        }];
+        render(<App />);
+
+        expect(await screen.findByText(/ka\*\*\*\*@example\.com/)).toBeInTheDocument();
+        expect(window.location.pathname).toBe("/invite/a-token");
+        expect(screen.queryByLabelText(/work email/i)).not.toBeInTheDocument();
+    });
+
+    test("a dead invite link says so, rather than showing the password form", async () => {
+        signedOut();
+        atInvite("not-a-real-token");
+        routes["/api/v1/client/invite/"] = [404, {
+            state: "dead",
+            message: "This invite link is no longer valid. Ask whoever invited you for a new one.",
+        }];
+        render(<App />);
+
+        expect(await screen.findByText(/no longer valid/i)).toBeInTheDocument();
+        expect(window.location.pathname).toBe("/invite/not-a-real-token");
+        expect(screen.queryByLabelText(/work email/i)).not.toBeInTheDocument();
+        expect(screen.getByText(/go to the sign-in page/i)).toBeInTheDocument();
+    });
+
+    test("a signed-in person does not sit on an invite link", async () => {
+        routes["/login/me"] = [200, SIGNED_IN];
+        atInvite();
+        render(<App />);
+
+        await waitFor(() => expect(window.location.pathname).toBe("/chats"));
+    });
+});
