@@ -2265,3 +2265,104 @@
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+/* =========================================================================
+   THE FULL SIZE PICTURE
+   ========================================================================= */
+
+.dz-viewer {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--dz-space-4);
+    background: rgba(13, 27, 42, 0.78);
+}
+
+.dz-viewer-panel {
+    display: flex;
+    flex-direction: column;
+    max-width: min(1100px, 100%);
+    max-height: 100%;
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-surface);
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+}
+
+.dz-viewer-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border-bottom: 1px solid var(--dz-line-2);
+}
+
+.dz-viewer-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-viewer-size {
+    font-weight: 400;
+    color: var(--dz-muted);
+}
+
+.dz-viewer-tools {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+}
+
+.dz-viewer-stage {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 120px;
+    padding: var(--dz-space-3);
+    background: var(--dz-surface-2);
+    overflow: auto;
+}
+
+.dz-viewer-stage img {
+    max-width: 100%;
+    /* The head is about 48px, the padding 24, and the backdrop another 32.
+       This keeps a tall picture whole rather than scrolling it. */
+    max-height: calc(100vh - 160px);
+    object-fit: contain;
+}
+
+.dz-viewer-waiting,
+.dz-viewer-error {
+    margin: 0;
+    padding: var(--dz-space-5);
+    color: var(--dz-muted);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-viewer-error {
+    color: var(--dz-red);
+}
+
+@media (max-width: 720px) {
+    .dz-viewer {
+        padding: 0;
+    }
+
+    .dz-viewer-panel {
+        width: 100%;
+        height: 100%;
+        max-height: 100%;
+        border-radius: 0;
+    }
+}

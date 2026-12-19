@@ -219,12 +219,32 @@ async function namesFor(memberRows) {
 // nothing having happened since.
 const PREVIEW_MAX = 140;
 
-function previewOf(row) {
+// What ONE file is, in a word, for a row in the sidebar. A picture is a
+// Photo; everything else is said by its extension, which is the word
+// somebody would use themselves. The file name is NOT used: a name in
+// this business can carry a client or a condition, and the sidebar is the
+// most glanced-at surface in the app.
+function oneFileWord(file) {
+    if (!file) return "Sent a file";
+    if (String(file.mime_type || "").startsWith("image/")) return "Photo";
+    const dot = String(file.original_name || "").lastIndexOf(".");
+    const ext = dot >= 0 ? String(file.original_name).slice(dot + 1).toUpperCase() : "";
+    return ext && ext.length <= 5 ? ext : "File";
+}
+
+function previewOf(row, files) {
     if (!row.last_message_id) return null;
     if (row.last_deleted_time) return { kind: "deleted", text: "Message deleted" };
     if (row.last_kind === "voice") return { kind: "voice", text: "Voice note" };
-    if (row.last_kind === "file" || (!row.last_body_text && row.last_attachment_count)) {
-        return { kind: "file", text: "Sent a file" };
+
+    // A MESSAGE WITH WORDS SHOWS ITS WORDS, even when it carries files:
+    // what somebody wrote is more use in a sidebar than what they
+    // attached. Only a message that is nothing but files is described by
+    // its files.
+    if (!row.last_body_text && (row.last_kind === "file" || row.last_attachment_count)) {
+        const n = Number(row.last_attachment_count || 0);
+        if (n > 1) return { kind: "file", text: `Sent ${n} files` };
+        return { kind: "file", text: oneFileWord(files && files[0]) };
     }
 
     const text = String(row.last_body_text || "")
@@ -273,6 +293,36 @@ router.get("/", async (req, res) => {
             prefsFor(me),
         ]);
 
+        // The files on the last message of each row, but ONLY where that
+        // message has no words: those are the only rows whose preview is
+        // built from a file. One query for the page, and nothing at all
+        // when no row needs it.
+        const wordless = rows
+            .filter((r) => r.last_message_id && !r.last_body_text && Number(r.last_attachment_count || 0) > 0)
+            .map((r) => Number(r.last_message_id));
+
+        const filesByMessage = new Map();
+        if (wordless.length) {
+            try {
+                const found = await q(
+                    `SELECT message_id, mime_type, original_name
+                       FROM message_attachment
+                      WHERE message_id IN (?) AND deleted_time IS NULL
+                      ORDER BY attachment_id ASC`,
+                    [wordless]
+                );
+                for (const f of found) {
+                    const key = Number(f.message_id);
+                    if (!filesByMessage.has(key)) filesByMessage.set(key, []);
+                    filesByMessage.get(key).push(f);
+                }
+            } catch (e) {
+                // A sidebar that says "Sent a file" is worse than one that
+                // says "Photo" and better than one that does not load.
+                console.error("preview file lookup failed:", e.code || e.message);
+            }
+        }
+
         const conversations = rows.map((row) => {
             const id = Number(row.conversation_id);
             const members = (memberMap.get(id) || []).map((m) => ({
@@ -282,7 +332,9 @@ router.get("/", async (req, res) => {
                 is_me: m.member_key === me,
             }));
 
-            const preview = prefs.hide_previews ? null : previewOf(row);
+            const preview = prefs.hide_previews
+                ? null
+                : previewOf(row, filesByMessage.get(Number(row.last_message_id)));
             const who = row.last_sender_key
                 ? {
                     member_key: row.last_sender_key,
@@ -923,4 +975,8 @@ router.post("/:id/join", writeLimiter, async (req, res) => {
     }
 });
 
+// previewOf is exported so the wording of a sidebar line can be tested
+// without standing up a conversation list: what a row says when a message
+// is nothing but files is a rule, and rules deserve their own test.
 module.exports = router;
+module.exports.previewOf = previewOf;

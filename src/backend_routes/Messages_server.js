@@ -405,14 +405,24 @@ byConversation.post("/", sendLimiter, async (req, res) => {
         // message with no words is allowed when it has a file, and refused
         // when it has not.
         const askedFiles = Array.isArray(req.body?.attachment_ids)
-            ? req.body.attachment_ids
-                .map(Number)
-                .filter((n) => Number.isInteger(n) && n > 0)
-                .slice(0, attachments.MAX_FILES_PER_SEND)
+            ? [...new Set(
+                req.body.attachment_ids
+                    .map(Number)
+                    .filter((n) => Number.isInteger(n) && n > 0)
+              )].slice(0, attachments.ABSOLUTE_MAX_FILES)
             : [];
 
         let mine = [];
         if (askedFiles.length) {
+            // CHECKED HERE TOO, not only at upload. The upload route counts
+            // what is waiting, but a person with two tabs open could have
+            // uploaded ten in each and sent twenty in one message. The
+            // setting is about the message, so the message is where it has
+            // to hold.
+            const { maxFiles } = await attachments.limitsNow();
+            if (askedFiles.length > maxFiles) {
+                return res.status(400).json({ message: attachments.tooManyFiles(maxFiles) });
+            }
             mine = await q(
                 `SELECT attachment_id, mime_type FROM message_attachment
                   WHERE attachment_id IN (?)

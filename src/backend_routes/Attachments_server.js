@@ -51,12 +51,13 @@ const q = (sql, params = []) =>
 
 const NOT_FOUND = "File not found.";
 
-// The hard ceiling multer enforces while reading the request, before any of
-// it is in memory. The real limit is the setting, checked below; this is the
-// number that stops somebody streaming a gigabyte at the server to find out
-// what the setting is. Deliberately above any sane setting value.
+// The hard ceilings multer enforces while reading the request, before any
+// of it is in memory. The real limits are the settings, checked below;
+// these are the numbers that stop somebody streaming a gigabyte at the
+// server to find out what the settings are. Deliberately above any sane
+// setting value, and NOT the limits a person is told about.
 const ABSOLUTE_MAX_BYTES = 64 * 1024 * 1024;
-const MAX_FILES_PER_SEND = 10;
+const ABSOLUTE_MAX_FILES = 50;
 
 // In memory, not on disk. The bytes have to be inspected and, for an image,
 // re-encoded before anything is written, so a disk temporary file would be
@@ -64,7 +65,7 @@ const MAX_FILES_PER_SEND = 10;
 // by the limit above.
 const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: ABSOLUTE_MAX_BYTES, files: MAX_FILES_PER_SEND, fields: 4 },
+    limits: { fileSize: ABSOLUTE_MAX_BYTES, files: ABSOLUTE_MAX_FILES, fields: 4 },
 });
 
 // Uploading is heavier than anything else a person does here.
@@ -116,9 +117,19 @@ function present(row) {
 // The two settings, read fresh (the settings helper caches for ten seconds).
 async function limitsNow() {
     const mb = Number(await getSetting("max_file_mb")) || 25;
+    const count = Number(await getSetting("max_files_per_message")) || 10;
     const allowed = inspect.allowedFrom(await getSetting("allowed_file_types"));
-    return { maxBytes: Math.max(1, mb) * 1024 * 1024, mb, allowed };
+    return {
+        maxBytes: Math.max(1, mb) * 1024 * 1024,
+        mb,
+        maxFiles: Math.min(Math.max(1, Math.floor(count)), ABSOLUTE_MAX_FILES),
+        allowed,
+    };
 }
+
+// The sentence somebody sees when they pick one too many. Written once, so
+// the upload route and the send route cannot disagree about the number.
+const tooManyFiles = (n) => `Up to ${n} ${n === 1 ? "file" : "files"} per message.`;
 
 // ── POST /api/v1/conversations/:id/attachments ───────────────────────────
 // One or more files, multipart, field name "files".
@@ -127,7 +138,7 @@ async function limitsNow() {
 // refuse the other two: they are stored, and the answer names the one that
 // was refused and why. Anything else makes a person re-pick three files
 // because the fourth was a zip.
-byConversation.post("/", uploadLimiter, upload.array("files", MAX_FILES_PER_SEND), async (req, res) => {
+byConversation.post("/", uploadLimiter, upload.array("files", ABSOLUTE_MAX_FILES), async (req, res) => {
     try {
         const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
         if (!conversation) return res.status(404).json({ message: "Conversation not found." });
@@ -158,7 +169,30 @@ byConversation.post("/", uploadLimiter, upload.array("files", MAX_FILES_PER_SEND
         }
 
         const me = conv.memberKeyOf(req.actor);
-        const { maxBytes, allowed } = await limitsNow();
+        const { maxBytes, maxFiles, mb, allowed } = await limitsNow();
+
+        // COUNTED AGAINST WHAT IS ALREADY WAITING, not against this batch.
+        // Somebody who picks six files and then six more has picked
+        // twelve, and the limit is about the message, not about how many
+        // times they pressed the paperclip.
+        const waiting = await q(
+            `SELECT COUNT(*) AS n FROM message_attachment
+              WHERE conversation_id = ? AND uploaded_by = ?
+                AND message_id IS NULL AND claimed_time IS NULL AND deleted_time IS NULL`,
+            [conversation.conversation_id, me]
+        );
+        const already = Number(waiting[0] ? waiting[0].n : 0);
+        if (already + files.length > maxFiles) {
+            return res.status(400).json({
+                message: tooManyFiles(maxFiles),
+                attachments: [],
+                refused: files.map((f) => ({
+                    name: String(f.originalname || "").slice(0, 180),
+                    reason: tooManyFiles(maxFiles),
+                })),
+                max_files_per_message: maxFiles,
+            });
+        }
 
         const stored = [];
         const refused = [];
@@ -207,8 +241,9 @@ byConversation.post("/", uploadLimiter, upload.array("files", MAX_FILES_PER_SEND
         res.status(stored.length ? 201 : 400).json({
             attachments: stored,
             refused,
-            // So the screen can say the limit rather than guess it.
-            max_file_mb: (await limitsNow()).mb,
+            // So the screen can say the limits rather than guess them.
+            max_file_mb: mb,
+            max_files_per_message: maxFiles,
         });
     } catch (e) {
         if (e && e.code === "LIMIT_FILE_SIZE") {
@@ -235,7 +270,7 @@ byConversation.get("/pending", async (req, res) => {
                 AND message_id IS NULL AND claimed_time IS NULL AND deleted_time IS NULL
               ORDER BY attachment_id ASC
               LIMIT ?`,
-            [conversation.conversation_id, conv.memberKeyOf(req.actor), MAX_FILES_PER_SEND]
+            [conversation.conversation_id, conv.memberKeyOf(req.actor), ABSOLUTE_MAX_FILES]
         );
         res.json({ attachments: rows.map(present) });
     } catch (e) {
@@ -412,4 +447,4 @@ byId.delete("/:id", async (req, res) => {
     }
 });
 
-module.exports = { byConversation, byId, present, MAX_FILES_PER_SEND };
+module.exports = { byConversation, byId, present, limitsNow, tooManyFiles, ABSOLUTE_MAX_FILES };

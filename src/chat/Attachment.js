@@ -22,6 +22,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FiDownload, FiFile, FiImage, FiAlertCircle } from "react-icons/fi";
 
 import { fetchAttachment } from "../api";
+import ImageViewer from "./ImageViewer";
 
 export function sizeLabel(bytes) {
     const n = Number(bytes) || 0;
@@ -42,7 +43,9 @@ export default function Attachment({ attachment }) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [src, setSrc] = useState(null);
+    const [open, setOpen] = useState(false);
     const holder = useRef(null);
+    const opener = useRef(null);
     const urlRef = useRef(null);
 
     const isImage = Boolean(attachment.is_image);
@@ -127,8 +130,13 @@ export default function Attachment({ attachment }) {
                     type="button"
                     className="dz-attach-picture"
                     style={{ aspectRatio: ratio }}
-                    onClick={download}
-                    title={`${attachment.name} - ${sizeLabel(attachment.size_bytes)}. Press to save it.`}
+                    ref={opener}
+                    // PRESS OPENS IT, it does not save it. Saving was what
+                    // this did and it was the wrong verb: a thumbnail of a
+                    // scan is something to look at first and keep second.
+                    // Download is in the viewer.
+                    onClick={() => setOpen(true)}
+                    title={`${attachment.name} - ${sizeLabel(attachment.size_bytes)}. Press to see it full size.`}
                 >
                     {src
                         ? <img src={src} alt={attachment.name} />
@@ -139,6 +147,19 @@ export default function Attachment({ attachment }) {
                 <figcaption className="dz-attach-caption">
                     {error || `${attachment.name} - ${sizeLabel(attachment.size_bytes)}`}
                 </figcaption>
+
+                {open && (
+                    <ImageViewer
+                        attachment={attachment}
+                        src={src}
+                        onClose={() => {
+                            setOpen(false);
+                            // Back where it came from, not the top of the
+                            // page.
+                            if (opener.current) opener.current.focus();
+                        }}
+                    />
+                )}
             </figure>
         );
     }

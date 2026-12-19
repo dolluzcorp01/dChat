@@ -112,6 +112,11 @@ export default function Chats() {
     // conversation's composer and the other way round. Two lists would be
     // two copies of the same four handlers.
     const [uploads, setUploads] = useState([]);
+    // What the server says the limit is. Starts at the same default the
+    // setting has, and is corrected by the first answer, so the composer
+    // can refuse the eleventh file without a round trip while never
+    // disagreeing with the server about the number.
+    const [maxFiles, setMaxFiles] = useState(10);
     const [starting, setStarting] = useState(false);
     const [notice, setNotice] = useState("");
 
@@ -471,6 +476,22 @@ export default function Chats() {
         if (!open) return;
         const room = open.conversation_id;
 
+        // SAID HERE AS WELL AS ON THE SERVER. The server is what enforces
+        // it; this is so somebody who drags fifteen files sees one
+        // sentence rather than fifteen refused rows.
+        const here = uploads.filter((u) => u.where === where && !u.error);
+        const room_left = Math.max(0, maxFiles - here.length);
+        if (picked.length > room_left) {
+            const over = picked.length - room_left;
+            setNotice(
+                room_left === 0
+                    ? `Up to ${maxFiles} files per message. Send these first.`
+                    : `Up to ${maxFiles} files per message, so ${over === 1 ? "one file was" : `${over} files were`} left out.`
+            );
+            if (room_left === 0) return;
+            picked = picked.slice(0, room_left);
+        }
+
         for (const file of picked) {
             const key = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
             const entry = { key, where, name: file.name, size: file.size, progress: 0, attachment_id: null, stored: null, error: "" };
@@ -483,6 +504,7 @@ export default function Chats() {
             setUploads((was) => [...was, { ...entry, cancel: job.cancel }]);
 
             job.done.then((answer) => {
+                if (answer.max_files_per_message) setMaxFiles(Number(answer.max_files_per_message));
                 const stored = (answer.attachments || [])[0];
                 const refused = (answer.refused || [])[0];
                 setUploads((was) => was.map((u) => (u.key === key
@@ -500,6 +522,9 @@ export default function Chats() {
                 // file in the queue would fail the same way, so the queue
                 // is emptied and the reason is said once, at the top,
                 // rather than repeated on four rows.
+                if (e && e.body && e.body.max_files_per_message) {
+                    setMaxFiles(Number(e.body.max_files_per_message));
+                }
                 if (e && e.body && e.body.storage_not_ready) {
                     setUploads([]);
                     setNotice("File sharing is not set up yet. Your message can still be sent as text.");

@@ -855,3 +855,84 @@ test("no request value is ever pasted into a statement", () => {
         assert.deepEqual(bad, [], `${file} interpolates a request value into a statement`);
     }
 });
+
+// ── What a sidebar row says ──────────────────────────────────────────────
+//
+//  The line under a chat's name is the most glanced-at text in dChat, and
+//  for a message that is nothing but files there are no words to show. It
+//  must say something true and short, and it must never say a file name:
+//  a name in this business can carry a client or a condition.
+
+const { previewOf } = conversations;
+
+const lastMessage = (over) => ({
+    last_message_id: 90,
+    last_kind: "text",
+    last_body_text: null,
+    last_attachment_count: 0,
+    last_deleted_time: null,
+    ...over,
+});
+
+test("a message of two files says how many", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 2 }),
+        [{ mime_type: "application/pdf", original_name: "Quarter report.pdf" },
+         { mime_type: "image/png", original_name: "scan.png" }]
+    );
+    assert.deepEqual(line, { kind: "file", text: "Sent 2 files" });
+});
+
+test("a message of one picture says Photo", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 1 }),
+        [{ mime_type: "image/jpeg", original_name: "holiday.jpg" }]
+    );
+    assert.deepEqual(line, { kind: "file", text: "Photo" });
+});
+
+test("a message of one document says its type", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 1 }),
+        [{ mime_type: "application/pdf", original_name: "Quarter report.pdf" }]
+    );
+    assert.deepEqual(line, { kind: "file", text: "PDF" });
+});
+
+test("a sidebar line never carries a file name", () => {
+    for (const files of [
+        [{ mime_type: "application/pdf", original_name: "Priya Sharma discharge summary.pdf" }],
+        [{ mime_type: "image/png", original_name: "Priya Sharma scan.png" }],
+        [{ mime_type: "application/pdf", original_name: "a.pdf" },
+         { mime_type: "application/pdf", original_name: "Priya Sharma b.pdf" }],
+    ]) {
+        const line = previewOf(
+            lastMessage({ last_kind: "file", last_attachment_count: files.length }),
+            files
+        );
+        assert.ok(!/Priya|Sharma|discharge|scan|\.pdf|\.png/i.test(line.text), `leaked: ${line.text}`);
+    }
+});
+
+test("words win over files, because words say more", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 2, last_body_text: "Here are both reports" }),
+        [{ mime_type: "application/pdf", original_name: "a.pdf" }]
+    );
+    assert.equal(line.kind, "text");
+    assert.equal(line.text, "Here are both reports");
+});
+
+test("a deleted message says so, whatever it was carrying", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 3, last_deleted_time: "2026-12-19 10:00:00.000" }),
+        [{ mime_type: "image/png", original_name: "scan.png" }]
+    );
+    assert.deepEqual(line, { kind: "deleted", text: "Message deleted" });
+});
+
+test("a file whose row could not be read still says something", () => {
+    // The lookup is allowed to fail without taking the sidebar with it.
+    const line = previewOf(lastMessage({ last_kind: "file", last_attachment_count: 1 }), undefined);
+    assert.equal(line.text, "Sent a file");
+});

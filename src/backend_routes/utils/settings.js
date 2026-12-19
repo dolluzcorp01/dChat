@@ -51,6 +51,11 @@ const DEFAULTS = Object.freeze({
     message_edit_window_hours: "24",
     allow_delete_own: "1",
     max_file_mb: "25",
+    // How many files may ride on one message. Beside the size limit,
+    // because the two answer the same question from different ends: one
+    // very large file, or forty small ones. Read for real by the upload
+    // and the send routes, so it is NOT in NOT_YET_IN_FORCE.
+    max_files_per_message: "10",
     allowed_file_types: "pdf, docx, xlsx, csv, png, jpg",
     notify_unread_minutes: "15",
     escalation_alerts_to: "all_admins",
@@ -188,6 +193,7 @@ const SETTING_LABELS = Object.freeze({
         (v === "0" ? "not allowed" : `${v} hours`)],
     allow_delete_own: ["Users deleting their own messages", ON_OFF],
     max_file_mb: ["Max file size", (v) => `${v} MB`],
+    max_files_per_message: ["Max files per message", (v) => `${v} files`],
     allowed_file_types: ["Allowed file types", (v) => v],
     virus_scan_enabled: ["Virus scanning", ON_OFF],
     notify_unread_minutes: ["Email if a mention or DM is unread for", MINUTES],

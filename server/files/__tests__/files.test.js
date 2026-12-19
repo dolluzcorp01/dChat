@@ -71,6 +71,7 @@ let nextId = 5000;
 
 const SETTINGS = {
     max_file_mb: "25",
+    max_files_per_message: "10",
     allowed_file_types: "pdf, docx, xlsx, csv, png, jpg",
     always_in_every_team: "",
     group_member_limit: "12",
@@ -165,6 +166,19 @@ function answer(sql, params) {
 
     if (/FROM message_attachment WHERE attachment_id = \?/.test(s)) {
         return ATTACHMENTS.filter((a) => Number(a.attachment_id) === Number(params[0]));
+    }
+
+    // The upload route counting what is already waiting to be sent.
+    if (/SELECT COUNT\(\*\) AS n FROM message_attachment/.test(s)) {
+        return [{
+            n: ATTACHMENTS.filter(
+                (a) => Number(a.conversation_id) === Number(params[0])
+                    && a.uploaded_by === params[1]
+                    && a.message_id === null
+                    && a.claimed_time === null
+                    && !a.deleted_time
+            ).length,
+        }];
     }
 
     if (/FROM message_attachment/.test(s) && /conversation_id = \?/.test(s) && /uploaded_by = \?/.test(s)) {
@@ -313,6 +327,21 @@ const EXE_BYTES = Buffer.concat([
     Buffer.from("MZ", "ascii"),
     Buffer.alloc(200, 0x90),
 ]);
+
+// EVERY TEST STARTS WITH AN EMPTY QUEUE. Uploading without sending leaves
+// a row waiting, and once the "how many files per message" limit existed,
+// a dozen leftovers from earlier tests made the next upload fail for a
+// reason that had nothing to do with the test. Each case gets a clean
+// composer, which is also what a person gets.
+test.beforeEach(() => {
+    for (const a of ATTACHMENTS) {
+        if (a.message_id === null && !a.deleted_time) a.deleted_time = nowStamp();
+    }
+    SETTINGS.max_files_per_message = "10";
+    SETTINGS.max_file_mb = "25";
+    SETTINGS.allowed_file_types = "pdf, docx, xlsx, csv, png, jpg";
+    clearSettingCache();
+});
 
 test.after(async () => {
     await fsp.rm(TEMP, { recursive: true, force: true });
@@ -609,6 +638,97 @@ test("a storage folder inside the project is refused", () => {
 test("a storage key cannot be made to walk out of the folder", async () => {
     await assert.rejects(() => storage.sizeOf("../../etc/passwd"), /Bad storage key/);
     await assert.rejects(() => storage.remove("ab/" + "../".repeat(8) + "secret"), /Bad storage key/);
+});
+
+// ── How many files one message may carry ─────────────────────────────────
+
+test("the eleventh file is refused, and the limit is a setting", async () => {
+    SETTINGS.max_files_per_message = "10";
+    clearSettingCache();
+
+    const out = await withServer(async (base) => {
+        // Ten, one at a time, the way the composer sends them.
+        for (let i = 0; i < 10; i += 1) {
+            const one = await upload(base, "TEST_EMP1", 1001, {
+                name: `note-${i}.pdf`, type: "application/pdf", bytes: PDF_BYTES,
+            });
+            assert.equal(one.status, 201, `file ${i} was refused: ${JSON.stringify(one.body)}`);
+        }
+        return upload(base, "TEST_EMP1", 1001, {
+            name: "one-too-many.pdf", type: "application/pdf", bytes: PDF_BYTES,
+        });
+    });
+
+    assert.equal(out.status, 400);
+    assert.equal(out.body.message, "Up to 10 files per message.");
+    assert.deepEqual(out.body.attachments, []);
+    assert.equal(out.body.max_files_per_message, 10);
+
+    // And the eleventh really was not stored.
+    const waiting = ATTACHMENTS.filter(
+        (a) => a.uploaded_by === "e:TEST_EMP1" && a.message_id === null && !a.deleted_time
+    );
+    assert.equal(waiting.length, 10);
+
+    // Clean up, so the next test does not start with a full queue.
+    for (const a of waiting) a.deleted_time = nowStamp();
+});
+
+test("turning the setting down turns the limit down", async () => {
+    SETTINGS.max_files_per_message = "2";
+    clearSettingCache();
+    try {
+        const out = await withServer(async (base) => {
+            await upload(base, "TEST_EMP1", 1001, { name: "a.pdf", type: "application/pdf", bytes: PDF_BYTES });
+            await upload(base, "TEST_EMP1", 1001, { name: "b.pdf", type: "application/pdf", bytes: PDF_BYTES });
+            return upload(base, "TEST_EMP1", 1001, { name: "c.pdf", type: "application/pdf", bytes: PDF_BYTES });
+        });
+        assert.equal(out.status, 400);
+        assert.equal(out.body.message, "Up to 2 files per message.");
+    } finally {
+        for (const a of ATTACHMENTS) {
+            if (a.uploaded_by === "e:TEST_EMP1" && a.message_id === null) a.deleted_time = nowStamp();
+        }
+        SETTINGS.max_files_per_message = "10";
+        clearSettingCache();
+    }
+});
+
+test("picking three then eight is eleven, not three and eight", async () => {
+    SETTINGS.max_files_per_message = "10";
+    clearSettingCache();
+    try {
+        const out = await withServer(async (base) => {
+            // Three in one batch.
+            const form = new FormData();
+            for (const name of ["a.pdf", "b.pdf", "c.pdf"]) {
+                form.append("files", new Blob([PDF_BYTES], { type: "application/pdf" }), name);
+            }
+            const first = await fetch(`${base}/conversations/1001/attachments`, {
+                method: "POST", headers: { cookie: cookieFor("TEST_EMP1") }, body: form,
+            });
+            assert.equal(first.status, 201);
+
+            // Eight in the next. Three plus eight is over ten, so the whole
+            // second batch is refused rather than five of it landing.
+            const more = new FormData();
+            for (let i = 0; i < 8; i += 1) {
+                more.append("files", new Blob([PDF_BYTES], { type: "application/pdf" }), `d-${i}.pdf`);
+            }
+            const second = await fetch(`${base}/conversations/1001/attachments`, {
+                method: "POST", headers: { cookie: cookieFor("TEST_EMP1") }, body: more,
+            });
+            return { status: second.status, body: await second.json() };
+        });
+
+        assert.equal(out.status, 400);
+        assert.equal(out.body.message, "Up to 10 files per message.");
+        assert.equal(out.body.refused.length, 8, "the batch was part accepted");
+    } finally {
+        for (const a of ATTACHMENTS) {
+            if (a.uploaded_by === "e:TEST_EMP1" && a.message_id === null) a.deleted_time = nowStamp();
+        }
+    }
 });
 
 // ── When storage is not set up ───────────────────────────────────────────
