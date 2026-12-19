@@ -61,6 +61,7 @@ DELIMITER $$
 CREATE PROCEDURE `zz_handover_check_017`()
 BEGIN
     DECLARE missing TEXT;
+    DECLARE msg VARCHAR(128);
 
     SELECT GROUP_CONCAT(want.n ORDER BY want.n SEPARATOR ', ') INTO missing
       FROM (
@@ -76,8 +77,8 @@ BEGIN
            );
 
     IF missing IS NOT NULL THEN
-        SIGNAL SQLSTATE '45000'
-           SET MESSAGE_TEXT = CONCAT('017 is out of order. Run 007 and 012 first. Missing: ', missing);
+        SET msg = CONCAT('017 is out of order. Run 007 and 012 first. Missing: ', missing);
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = msg;
     END IF;
 END$$
 DELIMITER ;

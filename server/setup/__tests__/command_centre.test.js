@@ -628,3 +628,68 @@ test("a message a person reads fits in what MySQL will show them", () => {
         }
     }
 });
+
+// ── The handover files have to survive Workbench ─────────────────────────
+
+test("every CREATE PROCEDURE and CREATE TRIGGER sits inside a DELIMITER block", () => {
+    // Workbench and the mysql command line both split a script on ";".
+    // A routine body is full of them, so without DELIMITER the first
+    // semicolon inside BEGIN ends the statement and the rest is nonsense.
+    const dir = path.join(ROOT, "sql", "handover");
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+        const sql = fs.readFileSync(path.join(dir, file), "utf8");
+        const lines = sql.split(/\r?\n/);
+        let delim = ";";
+        const open = [];
+        lines.forEach((line, i) => {
+            const set = line.match(/^DELIMITER\s+(\S+)\s*$/);
+            if (set) {
+                delim = set[1];
+                return;
+            }
+            if (/^\s*CREATE\s+(PROCEDURE|FUNCTION|TRIGGER|EVENT)\b/i.test(line)) {
+                assert.notEqual(
+                    delim, ";",
+                    `${file} line ${i + 1}: a routine is declared while the delimiter is still ";"`
+                );
+                open.push(i + 1);
+            }
+        });
+        assert.equal(delim, ";", `${file} ends without putting the delimiter back to ";"`);
+        if (open.length) {
+            assert.ok(
+                /^DELIMITER\s+;\s*$/m.test(sql),
+                `${file} opens a DELIMITER block and never closes it`
+            );
+        }
+    }
+});
+
+test("no routine body signals a message MySQL will not accept", () => {
+    // SIGNAL ... SET MESSAGE_TEXT takes a literal or a variable. A function
+    // call there is a syntax error, which is how 017 failed on 19 December.
+    const dir = path.join(ROOT, "sql", "handover");
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+        const sql = fs.readFileSync(path.join(dir, file), "utf8");
+        for (const found of sql.match(/MESSAGE_TEXT\s*=\s*[^;\n]+/g) || []) {
+            assert.ok(
+                /MESSAGE_TEXT\s*=\s*('[^']*'|[A-Za-z_@][\w@.]*)\s*$/.test(found.trim()),
+                `${file}: MESSAGE_TEXT must be a literal or a variable, not ${found.trim()}`
+            );
+        }
+    }
+});
+
+test("no stop message carries an unescaped apostrophe", () => {
+    // The message ends up inside a SQL string literal, so "dAdmin's" there
+    // closes the literal early and the file stops parsing.
+    const dir = path.join(ROOT, "sql", "handover");
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+        const sql = fs.readFileSync(path.join(dir, file), "utf8");
+        for (const line of sql.split(/\r?\n/)) {
+            if (!/SET msg = CONCAT\(|MESSAGE_TEXT\s*=\s*'/.test(line)) continue;
+            const quotes = (line.match(/'/g) || []).length;
+            assert.equal(quotes % 2, 0, `${file}: odd number of quotes in: ${line.trim()}`);
+        }
+    }
+});

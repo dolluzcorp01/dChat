@@ -43,7 +43,7 @@ USE `dadmin`;
 --  003 needs the tables listed below to exist already. If one of them is
 --  missing, the CALL below fails with a plain message naming it and nothing
 --  after this point runs, so a half-built schema is not left behind.
---  access_levels is dAdmin's own table, then run this file again.
+--  access_levels is a dAdmin table and is always there, then run this file again.
 --
 --  The check leaves nothing behind: the procedure is dropped either way.
 -- ---------------------------------------------------------------------------
@@ -52,6 +52,7 @@ DELIMITER $$
 CREATE PROCEDURE `zz_handover_check_003`()
 BEGIN
     DECLARE missing TEXT;
+    DECLARE msg VARCHAR(128);
 
     SELECT GROUP_CONCAT(want.n ORDER BY want.n SEPARATOR ', ') INTO missing
       FROM (
@@ -65,8 +66,8 @@ BEGIN
            );
 
     IF missing IS NOT NULL THEN
-        SIGNAL SQLSTATE '45000'
-           SET MESSAGE_TEXT = CONCAT('003 is out of order. access_levels is dAdmin's own table. Missing: ', missing);
+        SET msg = CONCAT('003 is out of order. access_levels is a dAdmin table and is always there. Missing: ', missing);
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = msg;
     END IF;
 END$$
 DELIMITER ;
