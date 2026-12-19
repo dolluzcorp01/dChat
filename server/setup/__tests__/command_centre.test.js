@@ -578,3 +578,53 @@ test("the command centre does not rebuild dAdmin's setup screens", () => {
     assert.ok(!/INSERT INTO team_member|UPDATE team_member|INSERT INTO client\b|UPDATE setting/.test(SOURCE));
     assert.match(SOURCE, /setupUrl/);
 });
+
+// ── The handover files run in one order and say so ───────────────────────
+
+test("every handover file refuses to run out of order", () => {
+    const dir = path.join(ROOT, "sql", "handover");
+    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+    assert.ok(files.length >= 18);
+    for (const file of files) {
+        const num = file.slice(0, 3);
+        const sql = fs.readFileSync(path.join(dir, file), "utf8");
+        const name = `zz_handover_check_${num}`;
+        assert.ok(sql.includes(`CREATE PROCEDURE \`${name}\``), `${file} has no guard`);
+        assert.ok(sql.includes(`CALL \`${name}\`()`), `${file} defines a guard and never calls it`);
+        assert.ok(
+            sql.lastIndexOf(`DROP PROCEDURE \`${name}\``) > sql.indexOf(`CALL \`${name}\`()`),
+            `${file} leaves its guard procedure behind`
+        );
+        assert.match(sql, /SIGNAL SQLSTATE '45000'/);
+        // The guard has to come before the first thing the file builds, or
+        // it is a report rather than a stop.
+        const guardAt = sql.indexOf(`CALL \`${name}\`()`);
+        const buildAt = sql.search(/^(CREATE TABLE|ALTER TABLE|INSERT|GRANT|CREATE INDEX)/im);
+        if (buildAt !== -1) {
+            assert.ok(guardAt < buildAt, `${file} builds something before it checks`);
+        }
+    }
+});
+
+test("018 names the file that creates the table it was missing", () => {
+    const sql = fs.readFileSync(path.join(ROOT, "sql", "handover", "018_dchat_command_centre.sql"), "utf8");
+    assert.match(sql, /SELECT 'escalation' AS n/);
+    assert.match(sql, /Run 012 and 017 first/);
+    // And 017 is the file that really does create it.
+    const seventeen = fs.readFileSync(path.join(ROOT, "sql", "handover", "017_dchat_escalations.sql"), "utf8");
+    assert.match(seventeen, /CREATE TABLE IF NOT EXISTS `escalation`/);
+});
+
+test("a message a person reads fits in what MySQL will show them", () => {
+    // MESSAGE_TEXT is truncated at 128 characters, silently apart from a
+    // warning nobody reads. The fixed part of each message must leave room
+    // for the table names appended to it.
+    const dir = path.join(ROOT, "sql", "handover");
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+        const sql = fs.readFileSync(path.join(dir, file), "utf8");
+        for (const quoted of sql.match(/MESSAGE_TEXT = CONCAT\('([^']*)'/g) || []) {
+            const text = quoted.match(/CONCAT\('([^']*)'/)[1];
+            assert.ok(text.length <= 90, `${file}: the stop message leaves no room for the table names`);
+        }
+    }
+});

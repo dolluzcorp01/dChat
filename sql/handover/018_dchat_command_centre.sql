@@ -44,6 +44,43 @@
 USE `dchat`;
 
 
+-- ---------------------------------------------------------------------------
+--  STOP IF THIS FILE IS OUT OF ORDER
+--
+--  018 needs the tables listed below to exist already. If one of them is
+--  missing, the CALL below fails with a plain message naming it and nothing
+--  after this point runs, so a half-built schema is not left behind.
+--  Run 012 and 017 first, then run this file again.
+--
+--  The check leaves nothing behind: the procedure is dropped either way.
+-- ---------------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS `zz_handover_check_018`;
+DELIMITER $$
+CREATE PROCEDURE `zz_handover_check_018`()
+BEGIN
+    DECLARE missing TEXT;
+
+    SELECT GROUP_CONCAT(want.n ORDER BY want.n SEPARATOR ', ') INTO missing
+      FROM (
+            SELECT 'escalation' AS n
+      UNION SELECT 'conversation'
+           ) AS want
+     WHERE NOT EXISTS (
+               SELECT 1
+                 FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME   = want.n
+           );
+
+    IF missing IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = CONCAT('018 is out of order. Run 012 and 017 first. Missing: ', missing);
+    END IF;
+END$$
+DELIMITER ;
+CALL `zz_handover_check_018`();
+DROP PROCEDURE `zz_handover_check_018`;
+
 -- ----------------------------------------------------------------------------
 -- 1. presence_day
 --    Four numbers per employee per day: when they first appeared, when they

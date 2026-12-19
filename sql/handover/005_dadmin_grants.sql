@@ -33,6 +33,48 @@
 -- ============================================================================
 USE `dadmin`;
 
+-- ---------------------------------------------------------------------------
+--  STOP IF THIS FILE IS OUT OF ORDER
+--
+--  005 needs the tables listed below to exist already. If one of them is
+--  missing, the CALL below fails with a plain message naming it and nothing
+--  after this point runs, so a half-built schema is not left behind.
+--  Run 001 to 004 first, then run this file again.
+--
+--  The check leaves nothing behind: the procedure is dropped either way.
+-- ---------------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS `zz_handover_check_005`;
+DELIMITER $$
+CREATE PROCEDURE `zz_handover_check_005`()
+BEGIN
+    DECLARE missing TEXT;
+
+    SELECT GROUP_CONCAT(want.n ORDER BY want.n SEPARATOR ', ') INTO missing
+      FROM (
+            SELECT 'employee' AS n
+      UNION SELECT 'access_levels'
+      UNION SELECT 'app_visibility'
+      UNION SELECT 'login_app_config'
+      UNION SELECT 'login_otp'
+      UNION SELECT 'login_session_revoke'
+      UNION SELECT 'login_2fa_trust'
+           ) AS want
+     WHERE NOT EXISTS (
+               SELECT 1
+                 FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME   = want.n
+           );
+
+    IF missing IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = CONCAT('005 is out of order. Run 001 to 004 first. Missing: ', missing);
+    END IF;
+END$$
+DELIMITER ;
+CALL `zz_handover_check_005`();
+DROP PROCEDURE `zz_handover_check_005`;
+
 -- Local only. 'localhost' deliberately, not '%', so this account cannot be
 -- reached from another machine even if the password leaked.
 CREATE USER IF NOT EXISTS 'dchat_app'@'localhost'

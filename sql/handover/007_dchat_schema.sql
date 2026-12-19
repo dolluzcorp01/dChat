@@ -37,6 +37,26 @@ CREATE DATABASE IF NOT EXISTS `dchat`
 USE `dchat`;
 
 
+-- ---------------------------------------------------------------------------
+--  STOP IF THIS FILE IS POINTED AT THE WRONG DATABASE
+--
+--  007 is the first dchat file and depends on no table, but it does depend
+--  on being run inside `dchat`. If the USE line above did not take, this
+--  CALL fails and nothing after it runs.
+-- ---------------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS `zz_handover_check_007`;
+DELIMITER $$
+CREATE PROCEDURE `zz_handover_check_007`()
+BEGIN
+    IF DATABASE() <> 'dchat' THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = '007 must be run inside the dchat database.';
+    END IF;
+END$$
+DELIMITER ;
+CALL `zz_handover_check_007`();
+DROP PROCEDURE `zz_handover_check_007`;
+
 -- ----------------------------------------------------------------------------
 -- 1. client
 --    A client company as dChat knows it. depr_client_id is the optional link

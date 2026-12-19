@@ -29,6 +29,45 @@
 -- ============================================================================
 USE `depr`;
 
+-- ---------------------------------------------------------------------------
+--  STOP IF THIS FILE IS OUT OF ORDER
+--
+--  006 needs the tables listed below to exist already. If one of them is
+--  missing, the CALL below fails with a plain message naming it and nothing
+--  after this point runs, so a half-built schema is not left behind.
+--  These are dEpr's own tables, then run this file again.
+--
+--  The check leaves nothing behind: the procedure is dropped either way.
+-- ---------------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS `zz_handover_check_006`;
+DELIMITER $$
+CREATE PROCEDURE `zz_handover_check_006`()
+BEGIN
+    DECLARE missing TEXT;
+
+    SELECT GROUP_CONCAT(want.n ORDER BY want.n SEPARATOR ', ') INTO missing
+      FROM (
+            SELECT 'clients' AS n
+      UNION SELECT 'client_contacts'
+      UNION SELECT 'client_domains'
+      UNION SELECT 'stakeholders'
+           ) AS want
+     WHERE NOT EXISTS (
+               SELECT 1
+                 FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME   = want.n
+           );
+
+    IF missing IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = CONCAT('006 is out of order. These are dEpr's own tables. Missing: ', missing);
+    END IF;
+END$$
+DELIMITER ;
+CALL `zz_handover_check_006`();
+DROP PROCEDURE `zz_handover_check_006`;
+
 GRANT SELECT ON `depr`.`clients`         TO 'dchat_app'@'localhost';
 GRANT SELECT ON `depr`.`client_domains`  TO 'dchat_app'@'localhost';
 GRANT SELECT ON `depr`.`stakeholders`    TO 'dchat_app'@'localhost';

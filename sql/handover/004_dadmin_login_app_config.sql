@@ -27,6 +27,42 @@
 -- ============================================================================
 USE `dadmin`;
 
+-- ---------------------------------------------------------------------------
+--  STOP IF THIS FILE IS OUT OF ORDER
+--
+--  004 needs the tables listed below to exist already. If one of them is
+--  missing, the CALL below fails with a plain message naming it and nothing
+--  after this point runs, so a half-built schema is not left behind.
+--  login_app_config is dAdmin's own table, then run this file again.
+--
+--  The check leaves nothing behind: the procedure is dropped either way.
+-- ---------------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS `zz_handover_check_004`;
+DELIMITER $$
+CREATE PROCEDURE `zz_handover_check_004`()
+BEGIN
+    DECLARE missing TEXT;
+
+    SELECT GROUP_CONCAT(want.n ORDER BY want.n SEPARATOR ', ') INTO missing
+      FROM (
+            SELECT 'login_app_config' AS n
+           ) AS want
+     WHERE NOT EXISTS (
+               SELECT 1
+                 FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME   = want.n
+           );
+
+    IF missing IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = CONCAT('004 is out of order. login_app_config is dAdmin's own table. Missing: ', missing);
+    END IF;
+END$$
+DELIMITER ;
+CALL `zz_handover_check_004`();
+DROP PROCEDURE `zz_handover_check_004`;
+
 INSERT INTO `login_app_config`
   (`app_key`, `rotate_seconds`, `two_factor_enabled`, `trust_days`,
    `panel_stats`, `edited_by`)

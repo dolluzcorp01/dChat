@@ -65,6 +65,42 @@
 -- ============================================================================
 USE `dadmin`;
 
+-- ---------------------------------------------------------------------------
+--  STOP IF THIS FILE IS OUT OF ORDER
+--
+--  010 needs the tables listed below to exist already. If one of them is
+--  missing, the CALL below fails with a plain message naming it and nothing
+--  after this point runs, so a half-built schema is not left behind.
+--  employee is dAdmin's own table, then run this file again.
+--
+--  The check leaves nothing behind: the procedure is dropped either way.
+-- ---------------------------------------------------------------------------
+DROP PROCEDURE IF EXISTS `zz_handover_check_010`;
+DELIMITER $$
+CREATE PROCEDURE `zz_handover_check_010`()
+BEGIN
+    DECLARE missing TEXT;
+
+    SELECT GROUP_CONCAT(want.n ORDER BY want.n SEPARATOR ', ') INTO missing
+      FROM (
+            SELECT 'employee' AS n
+           ) AS want
+     WHERE NOT EXISTS (
+               SELECT 1
+                 FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME   = want.n
+           );
+
+    IF missing IS NOT NULL THEN
+        SIGNAL SQLSTATE '45000'
+           SET MESSAGE_TEXT = CONCAT('010 is out of order. employee is dAdmin's own table. Missing: ', missing);
+    END IF;
+END$$
+DELIMITER ;
+CALL `zz_handover_check_010`();
+DROP PROCEDURE `zz_handover_check_010`;
+
 GRANT SELECT (`account_pass`) ON `dadmin`.`employee` TO 'dchat_app'@'localhost';
 
 FLUSH PRIVILEGES;
