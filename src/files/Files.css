@@ -124,40 +124,23 @@
     background: var(--dz-paper);
 }
 
+/* The picture button is now only a hit area: the square itself, its
+   border and its corners come from FileTile, so a picture row and a
+   document row line up exactly. */
 .dz-filerow-thumb {
     flex: 0 0 auto;
     display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 44px;
-    height: 44px;
     padding: 0;
-    overflow: hidden;
-    border: 1px solid var(--dz-line);
-    border-radius: var(--dz-radius-sm);
-    background: var(--dz-paper);
-    color: var(--dz-muted);
+    border: 0;
+    background: none;
     cursor: pointer;
-    transition: border-color var(--dz-ease);
+    border-radius: 9px;
+    transition: box-shadow var(--dz-ease);
 }
 
-.dz-filerow-thumb:hover {
-    border-color: var(--dz-orange);
-}
-
-.dz-filerow-thumb--plain {
-    cursor: default;
-}
-
-.dz-filerow-thumb--plain:hover {
-    border-color: var(--dz-line);
-}
-
-.dz-filerow-thumb img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
+.dz-filerow-thumb:hover .dz-ftile,
+.dz-filerow-thumb:focus-visible .dz-ftile {
+    box-shadow: inset 0 0 0 2px var(--dz-orange);
 }
 
 .dz-filerow-what {

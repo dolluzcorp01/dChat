@@ -19,24 +19,18 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FiDownload, FiFile, FiImage, FiAlertCircle } from "react-icons/fi";
+import { FiDownload, FiImage, FiAlertCircle } from "react-icons/fi";
 
 import { fetchAttachment } from "../api";
 import ImageViewer from "./ImageViewer";
+import FileTile from "../files/FileTile";
+import { typeLabel } from "../files/fileType";
 
 export function sizeLabel(bytes) {
     const n = Number(bytes) || 0;
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
     return `${(n / (1024 * 1024)).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
-}
-
-// "Quarter report.pdf" -> "PDF". The extension, which is what somebody
-// glances at, rather than the mime type, which is for the machine.
-function typeLabel(name, mime) {
-    const dot = String(name || "").lastIndexOf(".");
-    if (dot >= 0) return String(name).slice(dot + 1).toUpperCase();
-    return String(mime || "File").split("/").pop().toUpperCase();
 }
 
 export default function Attachment({ attachment }) {
@@ -166,7 +160,7 @@ export default function Attachment({ attachment }) {
 
     return (
         <div className="dz-attach dz-attach--file">
-            <span className="dz-attach-icon" aria-hidden="true"><FiFile /></span>
+            <FileTile name={attachment.name} mime={attachment.mime_type} size="sm" />
             <span className="dz-attach-what">
                 <span className="dz-attach-name" title={attachment.name}>{attachment.name}</span>
                 <span className="dz-attach-meta">

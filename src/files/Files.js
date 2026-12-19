@@ -30,13 +30,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
 import {
-    FiDownload, FiFile, FiImage, FiMessageSquare, FiSearch, FiX, FiAlertCircle,
+    FiDownload, FiMessageSquare, FiSearch, FiX, FiAlertCircle,
 } from "react-icons/fi";
 
 import { api, fetchAttachment } from "../api";
 import { sizeLabel } from "../chat/Attachment";
 import ImageViewer from "../chat/ImageViewer";
 import Dropdown from "../chat/Dropdown";
+import FileTile from "./FileTile";
+import { typeLabel } from "./fileType";
 import "./Files.css";
 
 // Called "type" in the address, not "kind": a query parameter named kind
@@ -47,12 +49,6 @@ const TYPES = [
     { value: "images", label: "Pictures" },
     { value: "documents", label: "Documents" },
 ];
-
-function typeLabel(name, mime) {
-    const dot = String(name || "").lastIndexOf(".");
-    if (dot >= 0) return String(name).slice(dot + 1).toUpperCase();
-    return String(mime || "File").split("/").pop().toUpperCase();
-}
 
 // "Today", "Yesterday", then the date. A file list is read by when, so the
 // exact minute is in the tooltip and the glance gets the day.
@@ -397,14 +393,10 @@ function FileRow({ file, onOpenPicture, onOpenChat }) {
                     onClick={() => onOpenPicture(src)}
                     title={`See ${file.name} full size`}
                 >
-                    {src
-                        ? <img src={src} alt={file.name} />
-                        : <FiImage aria-hidden="true" />}
+                    <FileTile name={file.name} mime={file.mime_type} thumbnail={src} />
                 </button>
             ) : (
-                <span className="dz-filerow-thumb dz-filerow-thumb--plain" aria-hidden="true">
-                    <FiFile />
-                </span>
+                <FileTile name={file.name} mime={file.mime_type} />
             )}
 
             <span className="dz-filerow-what">

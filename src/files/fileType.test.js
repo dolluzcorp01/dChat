@@ -1,0 +1,147 @@
+// THE TWO TABLES HAVE TO AGREE.
+//
+// The server decides which files may be uploaded at all (FORMATS in
+// server/files/inspect.js). This front end decides what each one looks
+// like. They are two files because Create React App will not import from
+// outside src/, and two files drift.
+//
+// So this test reads the server's table as TEXT, which needs no database
+// and no node-only module, and fails the build if either side knows
+// about a format the other does not.
+
+import fs from "fs";
+import path from "path";
+import { fileType, typeLabel, APPEARANCE_KEYS, EXTENSION_KEYS } from "./fileType";
+
+const SOURCE = fs.readFileSync(
+    path.join(__dirname, "..", "..", "server", "files", "inspect.js"),
+    "utf8"
+);
+
+// The keys of FORMATS, read out of the one object literal.
+function serverFormats() {
+    const start = SOURCE.indexOf("const FORMATS = {");
+    const end = SOURCE.indexOf("\n};", start);
+    const body = SOURCE.slice(start, end);
+    const keys = [];
+    for (const line of body.split("\n")) {
+        const m = line.match(/^ {4}([a-z0-9]+): \{$/);
+        if (m) keys.push(m[1]);
+    }
+    return keys;
+}
+
+// Every extension the server accepts, for every format.
+function serverExtensions() {
+    const start = SOURCE.indexOf("const FORMATS = {");
+    const end = SOURCE.indexOf("\n};", start);
+    const body = SOURCE.slice(start, end);
+    const out = {};
+    let current = null;
+    for (const line of body.split("\n")) {
+        const key = line.match(/^ {4}([a-z0-9]+): \{$/);
+        if (key) { current = key[1]; continue; }
+        const exts = line.match(/^ {8}extensions: \[([^\]]*)\]/);
+        if (exts && current) {
+            out[current] = exts[1].split(",")
+                .map((x) => x.trim().replace(/^"|"$/g, ""))
+                .filter(Boolean);
+        }
+    }
+    return out;
+}
+
+describe("the file type table", () => {
+    test("the server's table can still be read, or this whole test means nothing", () => {
+        const keys = serverFormats();
+        expect(keys.length).toBeGreaterThan(8);
+        expect(keys).toContain("pdf");
+        expect(keys).toContain("xlsx");
+    });
+
+    test("every format the server accepts has an appearance here", () => {
+        for (const key of serverFormats()) {
+            expect(APPEARANCE_KEYS).toContain(key);
+        }
+    });
+
+    test("no appearance here is for a format the server refuses", () => {
+        const known = serverFormats();
+        for (const key of APPEARANCE_KEYS) {
+            expect(known).toContain(key);
+        }
+    });
+
+    test("every extension the server accepts maps to the right tile", () => {
+        const byFormat = serverExtensions();
+        for (const [key, extensions] of Object.entries(byFormat)) {
+            for (const ext of extensions) {
+                const got = fileType(`a file.${ext}`);
+                expect([ext, got.key]).toEqual([ext, key]);
+            }
+        }
+    });
+
+    test("no extension in this table is one the server has never heard of", () => {
+        const accepted = new Set(Object.values(serverExtensions()).flat());
+        // doc, xls and ppt are the old binary formats. The server refuses
+        // them, and they are here on purpose so that somebody who sends
+        // one still sees a sensible tile wherever a name survives.
+        const deliberate = new Set(["doc", "xls", "ppt"]);
+        for (const ext of Object.keys(EXTENSION_KEYS)) {
+            if (deliberate.has(ext)) continue;
+            expect(accepted.has(ext)).toBe(true);
+        }
+    });
+});
+
+describe("what a tile says", () => {
+    test("the colours are the ones people expect from every other file list", () => {
+        expect(fileType("report.pdf").tone).toBe("red");
+        expect(fileType("budget.xlsx").tone).toBe("green");
+        expect(fileType("rows.csv").tone).toBe("green");
+        expect(fileType("letter.docx").tone).toBe("blue");
+        expect(fileType("deck.pptx").tone).toBe("amber");
+        expect(fileType("scan.png").tone).toBe("violet");
+    });
+
+    test("a tile never says only a colour: the short name is always there", () => {
+        for (const name of ["a.pdf", "a.xlsx", "a.docx", "a.png", "a.txt", "a.wat", "noextension"]) {
+            const t = fileType(name);
+            expect(t.short.length).toBeGreaterThan(0);
+            expect(t.short.length).toBeLessThanOrEqual(4);
+            expect(t.label.length).toBeGreaterThan(t.short.length);
+        }
+    });
+
+    test("the case of the extension does not matter", () => {
+        expect(fileType("SCAN.PDF").key).toBe("pdf");
+        expect(fileType("Budget.XlSx").key).toBe("xlsx");
+    });
+
+    test("a name with dots in it reads the last one", () => {
+        expect(fileType("v1.2.final.pdf").key).toBe("pdf");
+    });
+
+    test("something the table does not know gets grey and its own letters", () => {
+        const t = fileType("archive.rar");
+        expect(t.key).toBe(null);
+        expect(t.tone).toBe("slate");
+        expect(t.short).toBe("RAR");
+    });
+
+    test("a name with no extension falls back to the declared type", () => {
+        expect(fileType("just a name", "application/pdf").short).toBe("PDF");
+        expect(fileType("", "").short).toBe("FILE");
+    });
+
+    test("a very long extension is cut rather than stretching the row", () => {
+        expect(fileType("x.somethingverylong").short).toBe("SOME");
+    });
+
+    test("the meta line and the tile say the same word", () => {
+        for (const name of ["a.pdf", "a.xlsx", "a.heic", "a.rar"]) {
+            expect(typeLabel(name)).toBe(fileType(name).short);
+        }
+    });
+});

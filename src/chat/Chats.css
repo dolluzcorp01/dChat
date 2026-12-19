@@ -2060,11 +2060,13 @@
     background: var(--dz-surface);
 }
 
-.dz-attach-icon {
-    flex: 0 0 auto;
-    display: inline-flex;
-    font-size: 18px;
-    color: var(--dz-muted);
+/* The icon square is FileTile now. What is left here is the one thing
+   the tile cannot know: an attachment sitting inside one of my own
+   messages is on navy, and a pale wash with pale ink would vanish on
+   it, so the tile goes to a white-on-navy treatment there. */
+.dz-message.is-mine .dz-attach .dz-ftile {
+    background: rgba(255, 255, 255, 0.14);
+    color: #FFFFFF;
 }
 
 .dz-attach-what {
@@ -2101,9 +2103,6 @@
 }
 
 .dz-message.is-mine .dz-attach-name,
-.dz-message.is-mine .dz-attach-icon {
-    color: #fff;
-}
 
 .dz-message.is-mine .dz-attach-meta,
 .dz-message.is-mine .dz-attach-caption {
