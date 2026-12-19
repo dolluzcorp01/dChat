@@ -395,8 +395,11 @@ app.use("/api/v1/search", require("./src/backend_routes/Search_server"));
 {
     const files = require("./server/files/storage");
     files.check()
-        .then((dir) => console.log(`📎 attachment storage ready at ${dir}`))
-        .catch((e) => console.error(`📎 attachments are NOT available: ${e.message}`));
+        .then((state) => {
+            if (state.ready) console.log(`📎 File storage: ready at ${state.dir}`);
+            else console.error(`📎 File storage: NOT ready. ${state.reason}`);
+        })
+        .catch((e) => console.error(`📎 File storage: NOT ready. ${e.message}`));
 }
 
 // ── Serving the built front end ──────────────────────────────────────────

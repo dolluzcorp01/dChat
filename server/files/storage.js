@@ -143,15 +143,108 @@ async function remove(key) {
     }
 }
 
-// Checked at startup so a missing or unwritable folder is a line in the
-// console on boot, not a failed upload for the first person who tries one.
-async function check() {
-    const dir = root();
-    await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
-    const probe = path.join(dir, `.write-probe-${crypto.randomBytes(4).toString("hex")}`);
-    await fsp.writeFile(probe, "ok");
-    await fsp.unlink(probe);
-    return dir;
+// ── Is storage usable, and if not, exactly why ───────────────────────────
+//
+// CHECKED AT START-UP, AND REMEMBERED. A missing or unwritable folder is a
+// line in the console while somebody is looking at it, not a 503 for the
+// first person who tries to send a file. The answer is kept so every
+// upload route can ask it without touching the disk, and so the person on
+// the screen gets one plain sentence while the log gets the real reason.
+//
+// DEVELOPMENT CREATES THE FOLDER, PRODUCTION DOES NOT. On a laptop, a
+// folder that does not exist yet is an empty folder waiting to be made,
+// and making somebody create it by hand is a step that teaches nothing.
+// On the server it is the opposite: a path that does not exist usually
+// means a disk that did not mount, and creating a folder on the root
+// volume would quietly put client files somewhere that is not backed up
+// and will fill up. So production says what is wrong and refuses.
+let state = { ready: false, dir: null, reason: "Storage has not been checked yet." };
+let checkedAt = 0;
+
+function status() {
+    return { ...state };
 }
 
-module.exports = { put, openStream, sizeOf, exists, remove, check, root, resetRoot, newKey };
+// For tests, which point the folder somewhere else between cases.
+function resetStatus() {
+    state = { ready: false, dir: null, reason: "Storage has not been checked yet." };
+    checkedAt = 0;
+}
+
+// WHAT A ROUTE ASKS, rather than status() or check(). Once storage is
+// ready the answer is a field read. While it is not, it is re-checked at
+// most twice a minute, because a folder that was missing at boot may have
+// been created since and nobody should have to restart dChat to make a
+// folder work. The throttle lives here, beside the state it guards, so
+// resetting one resets the other.
+const RECHECK_MS = 30 * 1000;
+
+async function ensure() {
+    if (state.ready) return status();
+    if (checkedAt && Date.now() - checkedAt < RECHECK_MS) return status();
+    return check();
+}
+
+async function check() {
+    checkedAt = Date.now();
+    const isProd = String(process.env.NODE_ENV || "") === "production";
+
+    let dir;
+    try {
+        dir = root();
+    } catch (e) {
+        state = { ready: false, dir: null, reason: e.message };
+        return state;
+    }
+
+    let there = false;
+    try {
+        const stat = await fsp.stat(dir);
+        if (!stat.isDirectory()) {
+            state = { ready: false, dir, reason: `${dir} exists but is a file, not a folder.` };
+            return state;
+        }
+        there = true;
+    } catch (e) {
+        if (e.code !== "ENOENT") {
+            state = { ready: false, dir, reason: `${dir} could not be read (${e.code}).` };
+            return state;
+        }
+    }
+
+    if (!there) {
+        if (isProd) {
+            state = {
+                ready: false,
+                dir,
+                reason: `${dir} does not exist. Create it, give it to the account this app runs as, and chmod 700. It is NOT created automatically in production, because a path that is missing on a server usually means a disk that did not mount.`,
+            };
+            return state;
+        }
+        try {
+            await fsp.mkdir(dir, { recursive: true, mode: 0o700 });
+        } catch (e) {
+            state = { ready: false, dir, reason: `${dir} could not be created (${e.code}).` };
+            return state;
+        }
+    }
+
+    // Writable, proved rather than assumed. A folder can exist and belong
+    // to somebody else, which looks fine until the first upload.
+    const probe = path.join(dir, `.write-probe-${crypto.randomBytes(4).toString("hex")}`);
+    try {
+        await fsp.writeFile(probe, "ok");
+        await fsp.unlink(probe);
+    } catch (e) {
+        state = { ready: false, dir, reason: `${dir} is not writable by this account (${e.code}).` };
+        return state;
+    }
+
+    state = { ready: true, dir, reason: "" };
+    return state;
+}
+
+module.exports = {
+    put, openStream, sizeOf, exists, remove,
+    check, ensure, status, resetStatus, root, resetRoot, newKey,
+};

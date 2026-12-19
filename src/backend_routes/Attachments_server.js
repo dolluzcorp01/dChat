@@ -144,6 +144,19 @@ byConversation.post("/", uploadLimiter, upload.array("files", MAX_FILES_PER_SEND
         const files = Array.isArray(req.files) ? req.files : [];
         if (!files.length) return res.status(400).json({ message: "Pick a file first." });
 
+        // STORAGE NOT BEING SET UP IS NOT THE SENDER'S PROBLEM TO READ. The
+        // person gets one plain sentence; the log gets the path, the reason
+        // and what to do about it, because that sentence is for whoever
+        // runs the server and the person sending a file cannot act on it.
+        const store = await storage.ensure();
+        if (!store.ready) {
+            console.error(`attachment upload refused, storage not ready: ${store.reason}`);
+            return res.status(503).json({
+                message: "File sharing is not set up yet. Your message can still be sent as text.",
+                storage_not_ready: true,
+            });
+        }
+
         const me = conv.memberKeyOf(req.actor);
         const { maxBytes, allowed } = await limitsNow();
 

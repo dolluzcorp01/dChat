@@ -611,6 +611,95 @@ test("a storage key cannot be made to walk out of the folder", async () => {
     await assert.rejects(() => storage.remove("ab/" + "../".repeat(8) + "secret"), /Bad storage key/);
 });
 
+// ── When storage is not set up ───────────────────────────────────────────
+
+test("development makes the folder; production refuses and says why", async () => {
+    const wasDir = process.env.DCHAT_FILES_DIR;
+    const wasEnv = process.env.NODE_ENV;
+    const wanted = path.join(TEMP, "not-made-yet");
+
+    try {
+        // On a laptop, a folder that is not there yet is made.
+        storage.resetRoot();
+        storage.resetStatus();
+        process.env.NODE_ENV = "development";
+        process.env.DCHAT_FILES_DIR = wanted;
+        const made = await storage.check();
+        assert.equal(made.ready, true, made.reason);
+        assert.equal(fs.existsSync(wanted), true);
+
+        // On the server it is not, and the reason says what to do.
+        await fsp.rm(wanted, { recursive: true, force: true });
+        storage.resetRoot();
+        storage.resetStatus();
+        process.env.NODE_ENV = "production";
+        const refused = await storage.check();
+        assert.equal(refused.ready, false);
+        assert.match(refused.reason, /does not exist/i);
+        assert.match(refused.reason, /NOT created automatically in production/i);
+        assert.equal(fs.existsSync(wanted), false, "production created the folder anyway");
+    } finally {
+        process.env.NODE_ENV = wasEnv;
+        process.env.DCHAT_FILES_DIR = wasDir;
+        storage.resetRoot();
+        storage.resetStatus();
+        await storage.check();
+    }
+});
+
+test("an unset folder is a reason, not a crash", async () => {
+    const was = process.env.DCHAT_FILES_DIR;
+    try {
+        storage.resetRoot();
+        storage.resetStatus();
+        delete process.env.DCHAT_FILES_DIR;
+        const state = await storage.check();
+        assert.equal(state.ready, false);
+        assert.match(state.reason, /DCHAT_FILES_DIR is not set/);
+    } finally {
+        process.env.DCHAT_FILES_DIR = was;
+        storage.resetRoot();
+        storage.resetStatus();
+        await storage.check();
+    }
+});
+
+test("with storage unset, an upload says so plainly and logs the reason", async () => {
+    const was = process.env.DCHAT_FILES_DIR;
+    const errors = [];
+    const realError = console.error;
+    console.error = (...args) => errors.push(args.join(" "));
+
+    try {
+        storage.resetRoot();
+        storage.resetStatus();
+        delete process.env.DCHAT_FILES_DIR;
+
+        const r = await withServer(async (base) =>
+            upload(base, "TEST_EMP1", 1001, {
+                name: "note.pdf", type: "application/pdf", bytes: PDF_BYTES,
+            })
+        );
+
+        assert.equal(r.status, 503);
+        assert.equal(r.body.message, "File sharing is not set up yet. Your message can still be sent as text.");
+        assert.equal(r.body.storage_not_ready, true);
+
+        // The person is told one sentence; the log is told the real reason.
+        const line = errors.find((e) => /storage not ready/.test(e));
+        assert.ok(line, "nothing was logged about why uploads are refused");
+        assert.match(line, /DCHAT_FILES_DIR is not set/);
+        // And no file name went into the log, which is the standing rule.
+        assert.ok(!/note\.pdf/.test(errors.join(" ")), "a file name reached the log");
+    } finally {
+        console.error = realError;
+        process.env.DCHAT_FILES_DIR = was;
+        storage.resetRoot();
+        storage.resetStatus();
+        await storage.check();
+    }
+});
+
 // ── The allowlist reader ─────────────────────────────────────────────────
 
 test("a type the server has never been taught cannot be allowed by typing it", () => {

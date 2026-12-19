@@ -3,7 +3,12 @@
 
 <head>
   <meta charset="utf-8" />
-  <link rel="icon" href="%PUBLIC_URL%/favicon.ico" />
+  <!-- The "d." of the left rail, as shapes rather than text, so the icon
+       does not depend on a font. The .ico holds 16, 32, 48 and 64 for
+       Windows and for old browsers; the PNG is what everything modern
+       picks. -->
+  <link rel="icon" href="%PUBLIC_URL%/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="%PUBLIC_URL%/favicon-32.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <!-- Matches the rail, so the browser chrome on a phone does not sit as a
        pale band above a dark app. -->
@@ -12,7 +17,7 @@
   <!-- Invite-only and private: nothing here should ever be indexed. The
        server sends headers too; this is the belt to that pair of braces. -->
   <meta name="robots" content="noindex, nofollow" />
-  <link rel="apple-touch-icon" href="%PUBLIC_URL%/logo192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="%PUBLIC_URL%/apple-touch-icon.png" />
   <link rel="manifest" href="%PUBLIC_URL%/manifest.json" />
 
   <!-- No font links. Poppins (headings) and Inter (body) are served from

@@ -2200,3 +2200,68 @@
     border-color: var(--dz-orange);
     box-shadow: 0 0 0 3px var(--dz-orange-wash);
 }
+
+/* =========================================================================
+   THE HOVER TOOLBAR, ABOVE THE BUBBLE RATHER THAN ON IT
+   It used to sit at top: -10px, which is ten pixels above the message box
+   and twenty-two pixels INTO the bubble. On a wide message the reply,
+   edit and delete buttons covered the first line of what somebody wrote,
+   which is the one thing a message must never do.
+   ========================================================================= */
+
+.dz-message-tools {
+    /* Its bottom edge at the top edge of the message, so no part of it is
+       ever over the text. Two pixels of air, so it does not read as part
+       of the bubble. */
+    top: auto;
+    bottom: 100%;
+    margin-bottom: 2px;
+}
+
+/* Room for it to sit in. Without this the bar lands on the message above,
+   which is the same bug one row up. */
+.dz-message:not(.is-grouped) {
+    margin-top: var(--dz-space-5);
+}
+
+.dz-message.is-grouped {
+    margin-top: var(--dz-space-4);
+}
+
+/* NO HOVER ON A TOUCH SCREEN. The first version of this hid the bar and
+   waited for focus, which cannot happen: a button inside a display:none
+   bar is not focusable, so on a phone there was no way to reach reply,
+   edit or delete at all.
+   So on touch the bar is always there, in the flow under the bubble where
+   it can never cover anything. What it loses is the strip of one-press
+   emoji, which is the noisy half of it and the half a thumb misses; the
+   full set is still behind the three dots. */
+@media (hover: none), (max-width: 720px) {
+    .dz-message-tools {
+        position: static;
+        display: flex;
+        margin: var(--dz-space-2) 0 0;
+        align-self: flex-start;
+        border-color: transparent;
+        background: transparent;
+        box-shadow: none;
+        padding: 0;
+    }
+
+    .dz-message.is-mine .dz-message-tools {
+        align-self: flex-end;
+    }
+
+    .dz-message-tools .dz-quick {
+        display: none;
+    }
+}
+
+/* The line under a conversation's name is as long as the room has people
+   in it, and on a phone it ran under the Files button and off the edge.
+   One line, cut with an ellipsis; the whole of it is in the title. */
+.dz-room-head-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}

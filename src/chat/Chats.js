@@ -496,6 +496,15 @@ export default function Chats() {
                     : u)));
             }).catch((e) => {
                 if (e && e.cancelled) return;         // the row is already gone
+                // STORAGE NOT BEING SET UP IS NOT ONE FILE FAILING. Every
+                // file in the queue would fail the same way, so the queue
+                // is emptied and the reason is said once, at the top,
+                // rather than repeated on four rows.
+                if (e && e.body && e.body.storage_not_ready) {
+                    setUploads([]);
+                    setNotice("File sharing is not set up yet. Your message can still be sent as text.");
+                    return;
+                }
                 setUploads((was) => was.map((u) => (u.key === key ? { ...u, error: e.message } : u)));
             });
         }
@@ -816,7 +825,13 @@ export default function Chats() {
                                         {nameFor(open)}
                                         {open.archived && <span className="dz-room-tag">Archived</span>}
                                     </h2>
-                                    <p className="dz-room-head-sub">
+                                    <p
+                                        className="dz-room-head-sub"
+                                        // Cut to one line on a narrow
+                                        // screen, so the whole of it is
+                                        // still readable somewhere.
+                                        title={`${headLine}${open.topic ? ` - ${open.topic}` : ""}`}
+                                    >
                                         {headLine}
                                         {open.topic ? ` - ${open.topic}` : ""}
                                     </p>
