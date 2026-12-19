@@ -87,6 +87,13 @@ const MESSAGES = [
     // wall test mean something: the word exists, and it still must not be
     // found by somebody in team 11.
     { message_id: 9002, conversation_id: 2001, sender_type: "employee", sender_emp_id: "TEST_EMP2", sender_client_user_id: null, sender_key: "e:TEST_EMP2", kind: "text", body_html: "<p>pelican in another team</p>", body_text: "pelican in another team", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(2), edited_time: null, deleted_time: null, deleted_by: null },
+    // TWO SHORT WORDS, which the FULLTEXT index does not hold at all. The
+    // search for these goes down the LIKE path instead.
+    { message_id: 7006, conversation_id: 1001, sender_type: "employee", sender_emp_id: "TEST_EMP2", sender_client_user_id: null, sender_key: "e:TEST_EMP2", kind: "text", body_html: "<p>hi pa</p>", body_text: "hi pa", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(3), edited_time: null, deleted_time: null, deleted_by: null },
+    // THE SAME SHORT WORDS IN THE OTHER TEAM. The LIKE fallback is a table
+    // scan, so this is the row that proves the scan still happens inside
+    // the wall and not around it.
+    { message_id: 9003, conversation_id: 2001, sender_type: "employee", sender_emp_id: "TEST_EMP2", sender_client_user_id: null, sender_key: "e:TEST_EMP2", kind: "text", body_html: "<p>hi pa over here</p>", body_text: "hi pa over here", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(3), edited_time: null, deleted_time: null, deleted_by: null },
     // IN THE OTHER TEAM. The one nobody in team 11 may reach by id.
     { message_id: 9001, conversation_id: 2001, sender_type: "employee", sender_emp_id: "TEST_EMP2", sender_client_user_id: null, sender_key: "e:TEST_EMP2", kind: "text", body_html: "<p>beta</p>", body_text: "beta", parent_message_id: null, reply_count: 0, attachment_count: 0, forwarded_from_id: null, client_nonce: null, created_time: hoursAgo(1), edited_time: null, deleted_time: null, deleted_by: null },
 ];
@@ -331,6 +338,19 @@ function answer(sql, params) {
             .filter((m) => ids.includes(Number(m.conversation_id)) && !m.deleted_time)
             .filter((m) => words.every((w) => String(m.body_text || "").toLowerCase().includes(w)))
             .map((m) => ({ ...m, score: 1 }));
+    }
+
+    // Search_server: the LIKE fallback, taken when a word is too short for
+    // the index. Same wall, same "every word must appear", no score.
+    if (/FROM message m/.test(s) && /body_text LIKE \? ESCAPE/.test(s)) {
+        const ids = list(params[0]).map(Number);
+        const terms = params.slice(1).map((t) =>
+            String(t).replace(/^%|%$/g, "").replace(/\\(.)/g, "$1").toLowerCase()
+        );
+        return MESSAGES
+            .filter((m) => ids.includes(Number(m.conversation_id)) && !m.deleted_time)
+            .filter((m) => terms.every((t) => String(m.body_text || "").toLowerCase().includes(t)))
+            .sort((a, b) => Number(b.message_id) - Number(a.message_id));
     }
 
     // utils/person_pref.prefsFor. Nobody in these fixtures has set
@@ -852,13 +872,42 @@ test("search finds a message in a conversation you are in", async () => {
     assert.ok(!/[<>]/.test(hit.snippet), "a search result carried markup");
 });
 
-test("a word too short to be indexed is said, not silently nothing", async () => {
+test("a two letter word is searched for, not explained away", async () => {
+    // "hi pa" is two words the FULLTEXT index does not contain. Before the
+    // LIKE fallback this answered with an empty list and a note about
+    // three letters, which is two answers and neither of them the message
+    // that is plainly there.
     const r = await withServer(async (base) =>
-        as(base, "TEST_EMP1")("GET", "/search/messages?q=on")
+        as(base, "TEST_EMP1")("GET", "/search/messages?q=" + encodeURIComponent("hi pa"))
     );
     assert.equal(r.status, 200);
-    assert.deepEqual(r.body.results, []);
-    assert.match(r.body.note, /at least 3 letters/);
+    assert.equal(r.body.note, "", "a note was shown beside real results");
+    assert.equal(r.body.results.length, 1);
+    assert.equal(r.body.results[0].message_id, 7006);
+    assert.equal(r.body.results[0].snippet, "hi pa");
+});
+
+test("the short word fallback searches inside the wall, not around it", async () => {
+    // 9003 says "hi pa over here" and lives in team 21. The LIKE path is a
+    // scan, so this is the one that could have gone wrong.
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/search/messages?q=" + encodeURIComponent("hi pa"))
+    );
+    assert.equal(r.status, 200);
+    assert.ok(
+        !r.body.results.some((h) => h.conversation_id === 2001),
+        "the short word fallback reached another team"
+    );
+});
+
+test("a wildcard somebody types is a character, not a wildcard", async () => {
+    // "%" is a short word, so it takes the LIKE path, where an unescaped
+    // percent would match every message this person can read.
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("GET", "/search/messages?q=" + encodeURIComponent("%"))
+    );
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.results, [], "a bare percent matched everything");
 });
 
 test("boolean operators somebody types are words, not instructions", async () => {

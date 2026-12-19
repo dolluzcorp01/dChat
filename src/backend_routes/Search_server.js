@@ -13,13 +13,19 @@
 //  A CLIENT SEARCHES THEIR OWN TEAM AND NOTHING ELSE, and that falls out of
 //  the same line: their conversation list is their team's.
 //
-//  FULLTEXT, IN BOOLEAN MODE, over message.body_text, which handover 012
-//  indexed for this. Two things that follow from MySQL's defaults and are
-//  worth knowing rather than discovering:
-//    - innodb_ft_min_token_size is 3, so a one or two letter word finds
-//      nothing. Said on the screen rather than returning a silent nothing.
-//    - the index is on the TEXT somebody typed, not on the generated HTML,
-//      so a search for a word next to an asterisk still finds it.
+//  TWO WAYS OF SEARCHING, AND THE SHORT WORD DECIDES WHICH. FULLTEXT in
+//  boolean mode over message.body_text, which handover 012 indexed for
+//  this, is the fast one and the one used nearly always. But MySQL's
+//  innodb_ft_min_token_size is 3, so the index does not contain a one or
+//  two letter word at all: searching "hi pa" against it finds nothing, for
+//  ever, however many messages say "hi pa". So when ANY word somebody typed
+//  is shorter than that, the whole search falls back to LIKE over the same
+//  plain text. It is a table scan inside the wall, which is why it is
+//  capped and ordered newest first rather than by relevance, and why it is
+//  the fallback and not the rule.
+//
+//  The index is on the TEXT somebody typed, not on the generated HTML, so a
+//  search for a word next to an asterisk still finds it either way.
 //
 //  WHAT IS NOT SEARCHED, and the screen says so: files, because there are
 //  none yet, and people, which is a different list and is filtered in the
@@ -70,16 +76,30 @@ const MIN_WORD = 3;
 // each required, with a trailing * on the last one so the results narrow as
 // they type.
 function booleanQuery(raw) {
-    const words = String(raw || "")
-        .replace(/[+\-><()~*"@]/g, " ")
-        .split(/\s+/)
-        .map((w) => w.trim())
-        .filter((w) => w.length >= MIN_WORD)
-        .slice(0, 8);
-
+    const words = wordsOf(raw).filter((w) => w.length >= MIN_WORD);
     if (!words.length) return null;
     const last = words.length - 1;
     return words.map((w, i) => (i === last ? `+${w}*` : `+${w}`)).join(" ");
+}
+
+// The words somebody typed, with the boolean operators taken out, because
+// those are MySQL's punctuation and not theirs. Used to choose the way of
+// searching, to build the LIKE clauses and to centre the snippet.
+function wordsOf(raw) {
+    return String(raw || "")
+        .replace(/[+\-><()~*"@]/g, " ")
+        .split(/\s+/)
+        .map((w) => w.trim())
+        .filter(Boolean)
+        .slice(0, 8);
+}
+
+// LIKE TAKES ITS OWN WILDCARDS, so a person searching for "100%" or for
+// "a_b" must not have them read as "anything" and "any one character". They
+// are escaped, with the backslash itself escaped first, and the clause says
+// ESCAPE so it does not depend on the server's NO_BACKSLASH_ESCAPES setting.
+function likeTerm(word) {
+    return `%${String(word).replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 }
 
 // A line of context around the hit, built from the TEXT and never from the
@@ -108,20 +128,19 @@ function snippetOf(text, words) {
 // ── GET /messages?q= ─────────────────────────────────────────────────────
 router.get("/messages", searchLimiter, async (req, res) => {
     const raw = String(req.query.q || "").slice(0, 200);
-    const words = raw.split(/\s+/).filter((w) => w.length >= MIN_WORD);
-    const boolean = booleanQuery(raw);
+    const words = wordsOf(raw);
 
-    if (!boolean) {
-        return res.json({
-            results: [],
-            // Said rather than returning an empty list, because "no results"
-            // and "that word is too short to be indexed" look identical and
-            // mean completely different things.
-            note: raw.trim()
-                ? `Search needs a word of at least ${MIN_WORD} letters.`
-                : "",
-        });
-    }
+    // ONE ANSWER, NEVER TWO. There used to be a note here saying a word was
+    // too short to be indexed, printed beside an empty list. A person
+    // reading "Nothing matches" and "Search needs 3 letters" at the same
+    // time cannot tell which of the two is their answer. Now a short word
+    // is searched for rather than explained away, and the only answer is
+    // the list.
+    const boolean = words.some((w) => w.length < MIN_WORD)
+        ? null
+        : booleanQuery(raw);
+
+    if (!words.length) return res.json({ results: [], note: "" });
 
     try {
         const rooms = await conv.listConversations(req.actor, req.teams);
@@ -134,20 +153,38 @@ router.get("/messages", searchLimiter, async (req, res) => {
 
         if (!allowed.length) return res.json({ results: [], note: "" });
 
-        const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
+        const asked = Number(req.query.limit);
+        const limit = Math.min(Math.max(asked || (boolean ? 20 : 50), 1), 50);
 
-        const rows = await q(
-            `SELECT m.message_id, m.conversation_id, m.sender_key, m.body_text,
-                    m.created_time,
-                    MATCH(m.body_text) AGAINST (? IN BOOLEAN MODE) AS score
-               FROM message m
-              WHERE m.conversation_id IN (?)
-                AND m.deleted_time IS NULL
-                AND MATCH(m.body_text) AGAINST (? IN BOOLEAN MODE)
-              ORDER BY score DESC, m.message_id DESC
-              LIMIT ${limit}`,
-            [boolean, allowed, boolean]
-        );
+        // Both queries are scoped by the same conversation_id IN (?) list,
+        // which is the wall. Neither of them can be made to look outside it.
+        const rows = boolean
+            ? await q(
+                `SELECT m.message_id, m.conversation_id, m.sender_key, m.body_text,
+                        m.created_time,
+                        MATCH(m.body_text) AGAINST (? IN BOOLEAN MODE) AS score
+                   FROM message m
+                  WHERE m.conversation_id IN (?)
+                    AND m.deleted_time IS NULL
+                    AND MATCH(m.body_text) AGAINST (? IN BOOLEAN MODE)
+                  ORDER BY score DESC, m.message_id DESC
+                  LIMIT ${limit}`,
+                [boolean, allowed, boolean]
+            )
+            : await q(
+                // Every word must appear, the way the boolean query requires
+                // each one. No score to sort by here, so newest first, which
+                // is what somebody looking for "hi pa" wants anyway.
+                `SELECT m.message_id, m.conversation_id, m.sender_key, m.body_text,
+                        m.created_time
+                   FROM message m
+                  WHERE m.conversation_id IN (?)
+                    AND m.deleted_time IS NULL
+                    AND ${words.map(() => "m.body_text LIKE ? ESCAPE '\\\\'").join(" AND ")}
+                  ORDER BY m.message_id DESC
+                  LIMIT ${limit}`,
+                [allowed, ...words.map(likeTerm)]
+            );
 
         if (!rows.length) return res.json({ results: [], note: "" });
 

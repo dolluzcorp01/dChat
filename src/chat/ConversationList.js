@@ -26,7 +26,7 @@
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from "react";
-import { FiSearch, FiHash, FiLock, FiStar, FiBellOff } from "react-icons/fi";
+import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff } from "react-icons/fi";
 
 import Avatar from "./Avatar";
 import Dropdown from "./Dropdown";
@@ -169,15 +169,34 @@ export default function ConversationList({
                 </button>
             </div>
 
+            {/* NOT type="search". The browser's own clear cross comes with
+                the browser's own cursor and no hover, and it cannot be
+                styled. This is our cross: it clears the box, and clearing
+                the box is what takes the results away. */}
             <div className="dz-search">
                 <FiSearch aria-hidden="true" />
                 <input
-                    type="search"
+                    type="text"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search chats and messages"
                     aria-label="Search chats and messages"
                 />
+                {query !== "" && (
+                    <button
+                        type="button"
+                        className="dz-search-clear"
+                        onClick={() => {
+                            setQuery("");
+                            setHits(null);
+                            setSearchNote("");
+                        }}
+                        aria-label="Clear the search"
+                        title="Clear the search"
+                    >
+                        <FiX aria-hidden="true" />
+                    </button>
+                )}
             </div>
 
             <div className="dz-chips" role="group" aria-label="Filter the list">

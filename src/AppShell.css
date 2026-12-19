@@ -107,6 +107,13 @@
     color: var(--dz-rail-active-ink);
 }
 
+/* The pill keeps its fill, because the page you are on should not flicker
+   under the mouse. It still answers, quietly, so the entry does not read as
+   dead to somebody checking whether it can be pressed. */
+.dz-rail-link.is-active:hover {
+    filter: brightness(0.96);
+}
+
 .dz-rail-link.is-active .dz-rail-label {
     font-weight: 600;
 }

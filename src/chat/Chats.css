@@ -1887,3 +1887,83 @@
     font-size: var(--dz-text-sm);
     color: var(--dz-muted);
 }
+
+/* =========================================================================
+   CLICKABLE THINGS, AUDITED
+   Everything on this page that can be pressed now says so twice: the
+   pointer under the mouse, and something that changes when the mouse is
+   over it. A few had the pointer and nothing else, which reads as dead
+   until you click it and find out otherwise.
+   ========================================================================= */
+
+/* ---- the search box's own clear cross ---------------------------------- */
+
+.dz-search-clear {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin-left: var(--dz-space-2);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--dz-muted);
+    font-size: 15px;
+    line-height: 0;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+}
+
+.dz-search-clear:hover {
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
+}
+
+.dz-search-clear:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+/* ---- the ones that had a pointer and no hover -------------------------- */
+
+.dz-reaction:hover:not(:disabled) {
+    border-color: var(--dz-line);
+    background: var(--dz-surface-2);
+}
+
+.dz-reaction.is-mine:hover:not(:disabled) {
+    border-color: var(--dz-orange);
+}
+
+.dz-thread-link:hover {
+    text-decoration-thickness: 2px;
+}
+
+.dz-linkish:hover {
+    text-decoration-thickness: 2px;
+}
+
+.dz-kind:hover {
+    border-color: var(--dz-line);
+    background: var(--dz-surface-2);
+}
+
+.dz-kind.is-on:hover {
+    border-color: var(--dz-orange);
+}
+
+/* ---- the ones you are already on ---------------------------------------
+   They are still buttons, so they still answer the mouse. Quietly: a chip
+   that is already chosen should not look as though pressing it does
+   something new. */
+
+.dz-chip.is-on:hover {
+    filter: brightness(1.25);
+}
+
+.dz-room.is-open:hover {
+    box-shadow: var(--dz-shadow-2, 0 2px 10px rgba(13, 27, 42, 0.1));
+}
