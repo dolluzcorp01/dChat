@@ -466,3 +466,15 @@
         font-size: var(--dz-text-sm);
     }
 }
+
+/* An anchor that has to look like the primary button. Used on the dead
+   invite screen, where the only thing to do is go to the sign-in page, and
+   a link styled as a sentence reads as optional when it is the only way
+   forward. */
+.dz-signin .dz-button--link {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    box-sizing: border-box;
+}

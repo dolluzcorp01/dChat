@@ -30,12 +30,13 @@
 // opening somebody else's chat without one.
 
 import React, { useEffect, useRef } from "react";
-import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useMatch, useNavigate } from "react-router-dom";
 import AppShell from "./AppShell";
 import Placeholder from "./Placeholder";
 import Chats from "./chat/Chats";
 import Files from "./files/Files";
 import SignIn from "./SignIn";
+import ClientInvite from "./ClientInvite";
 import { SessionProvider, useSession } from "./session";
 
 function Holding() {
@@ -62,6 +63,7 @@ export default function App() {
 function Gate() {
     const { status } = useSession();
     const navigate = useNavigate();
+    const invitePath = useMatch("/invite/:token");
 
     // Only the TRANSITIONS matter, which is why the previous status is kept.
     // Acting on the status itself would redirect on every render and would
@@ -81,6 +83,16 @@ function Gate() {
         if (window.location.pathname === "/chats") return;
         navigate("/chats", { replace: true });
     }, [status, navigate]);
+
+    // THE ONE PUBLIC PAGE. Somebody following an invite link has no session
+    // yet, so the gate below would show them the sign-in card and the link
+    // they were sent would do nothing. It is checked before the gate rather
+    // than inside it, and it is the only address that is.
+    //
+    // Once they finish, refresh() moves the status to "in" and the effect
+    // above takes them to /chats, so nobody is left sitting on /invite with
+    // a used link.
+    if (invitePath && status !== "in") return <ClientInvite token={invitePath.params.token} />;
 
     if (status === "loading") return <Holding />;
     if (status === "out") return <SignIn />;

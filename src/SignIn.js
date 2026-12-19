@@ -5,15 +5,19 @@
 // starts a session. The card swaps its contents rather than navigating, so a
 // person who mistypes the code can go back without losing their place.
 //
-// THE ONE-TIME CODE TAB IS DRAWN AND DISABLED, and that is a deliberate,
-// flagged difference from the frozen screen. Two-factor is switched on for
-// dChat, so the password door asks for two things: something known and
-// something delivered to the work address. A code-only door asks for one,
-// and a low wall beside a high one sets the height of both. The server has
-// the switch (staff_code_only_signin) and it defaults to off, so turning the
-// tab on is a setting rather than a rebuild. Disabled here means no request
-// is made at all, which also means the tab cannot be used to find out which
-// addresses have accounts.
+// THE ONE-TIME CODE TAB IS THE CLIENT DOOR, and that needs saying plainly.
+// A Dolluz employee cannot sign in with a code alone: two-factor is switched
+// on for dChat, so the password door asks for two things, and a code-only
+// door beside it would ask for one, which sets the height of both walls to
+// the lower. The server has the switch (staff_code_only_signin) and it
+// defaults to off. A client user is different: until they have set a
+// password a code is the only thing they can have, so the tab is theirs and
+// the note under it says so.
+//
+// THE PASSWORD TAB SERVES BOTH, by trying staff first and clients second.
+// Both answer with the same single failure sentence, so the second request
+// reveals nothing the first did not, and it is only made when the first has
+// already refused.
 //
 // Nothing on this screen ever tells you WHY a sign-in failed. No such
 // address, deleted, deactivated, dChat switched off and wrong password all
@@ -25,6 +29,7 @@ import { FiEye, FiEyeOff, FiArrowLeft } from "react-icons/fi";
 import { api } from "./api";
 import { useSession } from "./session";
 import useAutofillSync from "./utils/useAutofillSync";
+import SetPassword from "./SetPassword";
 import "./SignIn.css";
 
 const RESEND_SECONDS = 30;
@@ -36,6 +41,16 @@ export default function SignIn() {
     // storage: it is a short-lived credential and a tab that is closed
     // should not leave one behind.
     const [step, setStep] = useState("password");
+    // Which door the code step belongs to, so verify and resend go back to
+    // the server that issued the challenge. The two flows are deliberately
+    // separate routes with separate secrets, and a challenge from one is not
+    // a challenge the other will read.
+    const [codeVia, setCodeVia] = useState("staff");
+    // Which of the two doors on the first card is showing: "password" or
+    // "code". Only the card changes; nothing is decided here.
+    const [tab, setTab] = useState("password");
+    // What the client code step came back with when there is no password yet.
+    const [setup, setSetup] = useState(null);
     const [challenge, setChallenge] = useState(null);
     const [sentTo, setSentTo] = useState("");
     const [expiresInMinutes, setExpiresIn] = useState(5);
@@ -152,20 +167,83 @@ export default function SignIn() {
         setError("");
         setSaid("");
         try {
-            const answer = await api.post("/api/v1/login/password", {
-                email: typedEmail,
-                password: typedPassword,
-                remember,
-            });
+            let answer;
+            try {
+                answer = await api.post("/api/v1/login/password", {
+                    email: typedEmail,
+                    password: typedPassword,
+                    remember,
+                });
+            } catch (staffErr) {
+                // Not a Dolluz employee, or not the right password for one.
+                // Try the client door with the same credentials. Only a
+                // refusal falls through: a 429 or a 503 is the server saying
+                // something about itself and is passed straight on, because
+                // asking the other door would not change the answer and
+                // would spend the other door's rate limit doing it.
+                if (staffErr.status !== 401) throw staffErr;
+                await api.post("/api/v1/client/password", {
+                    email: typedEmail,
+                    password: typedPassword,
+                    remember,
+                });
+                await refresh();
+                return;
+            }
+
             if (answer.stage === "signed-in") {
                 await refresh();
                 return;
             }
+            setCodeVia("staff");
             setChallenge(answer.challenge);
             setSentTo(answer.sentTo || "your work address");
             setExpiresIn(answer.expiresInMinutes || 5);
             setTrustDays(answer.trustDays || 0);
             setPassword("");
+            setResendIn(RESEND_SECONDS);
+            setStep("code");
+            setSaid(`We sent a code to ${answer.sentTo}.`);
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    // The one-time code door. It asks the CLIENT routes and nothing else,
+    // so a Dolluz address typed here gets the same quiet answer as an
+    // address nobody has ever heard of, and no code is sent. The note under
+    // the tab says that before anybody types, which is where the honesty
+    // belongs: in the wording, not in a different answer.
+    async function submitCodeRequest(e) {
+        e.preventDefault();
+        if (busy) return;
+
+        const typedEmail = liveValue(emailRef, email).trim();
+        if (typedEmail !== email) setEmail(typedEmail);
+
+        if (!typedEmail) {
+            setError("Enter your email.");
+            if (emailRef.current) emailRef.current.focus();
+            return;
+        }
+        if (!/.+@.+\..+/.test(typedEmail)) {
+            setError("That does not look like an email address.");
+            if (emailRef.current) emailRef.current.focus();
+            return;
+        }
+
+        setBusy(true);
+        setError("");
+        setSaid("");
+        try {
+            const answer = await api.post("/api/v1/client/code", { email: typedEmail, remember });
+            setCodeVia("client");
+            setChallenge(answer.challenge || null);
+            setSentTo(answer.sentTo || typedEmail);
+            setExpiresIn(answer.expiresInMinutes || 10);
+            setTrustDays(0);
             setResendIn(RESEND_SECONDS);
             setStep("code");
             setSaid(`We sent a code to ${answer.sentTo}.`);
@@ -194,6 +272,24 @@ export default function SignIn() {
         setBusy(true);
         setError("");
         try {
+            if (codeVia === "client") {
+                // No challenge means no code was sent, because there was
+                // nobody to send one to. The wording is the same one a wrong
+                // code gets, so this screen still does not confirm whether
+                // the address is known.
+                if (!challenge) throw Object.assign(
+                    new Error("That code is wrong or has expired. Ask for a new one."),
+                    { status: 400 }
+                );
+                const answer = await api.post("/api/v1/client/code/verify", { challenge, code: typedCode });
+                if (answer.stage === "set_password") {
+                    setSetup(answer);
+                    setStep("set_password");
+                    return;
+                }
+                await refresh();
+                return;
+            }
             await api.post("/api/v1/login/code/verify", { challenge, code: typedCode, trustDevice });
             await refresh();
         } catch (err) {
@@ -207,10 +303,20 @@ export default function SignIn() {
 
     async function resend() {
         if (resendIn > 0 || busy) return;
+        if (!challenge) {
+            // Same reason as above: there is nothing to resend, and saying so
+            // would confirm the address is not known.
+            setResendIn(RESEND_SECONDS);
+            setSaid("We sent another code if that address has a dChat account.");
+            return;
+        }
         setBusy(true);
         setError("");
         try {
-            const answer = await api.post("/api/v1/login/code/resend", { challenge });
+            const answer = await api.post(
+                codeVia === "client" ? "/api/v1/client/code/resend" : "/api/v1/login/code/resend",
+                { challenge }
+            );
             setSentTo(answer.sentTo || sentTo);
             setResendIn(RESEND_SECONDS);
             setSaid(`We sent another code to ${answer.sentTo || sentTo}.`);
@@ -225,6 +331,8 @@ export default function SignIn() {
     function startOver() {
         setStep("password");
         setChallenge(null);
+        setCodeVia("staff");
+        setSetup(null);
         setCode("");
         setError("");
         setSaid("");
@@ -257,8 +365,8 @@ export default function SignIn() {
 
             <section className="dz-signin-panel">
                 <div className="dz-signin-card">
-                    {step === "password" ? (
-                        <form onSubmit={submitPassword} noValidate>
+                    {step === "password" && (
+                        <form onSubmit={tab === "code" ? submitCodeRequest : submitPassword} noValidate>
                             <h2 className="dz-signin-heading">Sign in</h2>
                             <p className="dz-signin-sub">
                                 Use your company email. Same sign-in as other Dolluz apps.
@@ -267,27 +375,31 @@ export default function SignIn() {
                             <div className="dz-segmented" role="group" aria-label="How to sign in">
                                 <button
                                     type="button"
-                                    className="dz-segment is-active"
-                                    aria-pressed="true"
+                                    className={`dz-segment${tab === "password" ? " is-active" : ""}`}
+                                    aria-pressed={tab === "password"}
+                                    onClick={() => { setTab("password"); setError(""); }}
                                 >
                                     Password
                                 </button>
                                 <button
                                     type="button"
-                                    className="dz-segment"
-                                    disabled
-                                    aria-pressed="false"
+                                    className={`dz-segment${tab === "code" ? " is-active" : ""}`}
+                                    aria-pressed={tab === "code"}
                                     aria-describedby="dz-otp-why"
+                                    onClick={() => { setTab("code"); setError(""); }}
                                 >
                                     One-time code (OTP)
                                 </button>
                             </div>
                             <p id="dz-otp-why" className="dz-signin-whynot">
-                                A code on its own is switched off for Dolluz staff. Sign in
-                                with your password and we will email you a code after.
+                                {tab === "code"
+                                    ? "For client accounts. Dolluz staff sign in with a password, and we email a code after that."
+                                    : "Dolluz staff and clients who have set a password. We email a code after your password."}
                             </p>
 
-                            <label className="dz-label" htmlFor="dz-email">Work email</label>
+                            <label className="dz-label" htmlFor="dz-email">
+                                {tab === "code" ? "Your email" : "Work email"}
+                            </label>
                             <input
                                 id="dz-email"
                                 ref={emailRef}
@@ -301,6 +413,8 @@ export default function SignIn() {
                                 placeholder="you@dolluzcorp.com"
                             />
 
+                            {tab === "password" && (
+                              <>
                             <label className="dz-label" htmlFor="dz-password">Password</label>
                             <div className="dz-input-wrap">
                                 <input
@@ -321,6 +435,8 @@ export default function SignIn() {
                                     {showPassword ? <FiEyeOff /> : <FiEye />}
                                 </button>
                             </div>
+                              </>
+                            )}
 
                             <div className="dz-signin-row">
                                 <label className="dz-check">
@@ -341,20 +457,33 @@ export default function SignIn() {
                                     than read from the server, because this
                                     screen is shown to people who have no
                                     session to read anything with. */}
-                                <a
-                                    className="dz-link"
-                                    href="https://inside.dolluzcorp.com/login"
-                                    target="_blank"
-                                    rel="noreferrer"
-                                >
-                                    Forgot password?
-                                </a>
+                                {tab === "password" ? (
+                                    <a
+                                        className="dz-link"
+                                        href="https://inside.dolluzcorp.com/login"
+                                        target="_blank"
+                                        rel="noreferrer"
+                                    >
+                                        Forgot password?
+                                    </a>
+                                ) : (
+                                    // A client who has forgotten theirs is
+                                    // already on the screen that solves it,
+                                    // so this says so rather than sending
+                                    // them to the staff portal, which has
+                                    // nothing of theirs in it.
+                                    <span className="dz-signin-muted">
+                                        Forgotten it? The code signs you in.
+                                    </span>
+                                )}
                             </div>
 
                             {error && <p className="dz-signin-error" role="alert">{error}</p>}
 
                             <button type="submit" className="dz-button" disabled={busy}>
-                                {busy ? "Checking..." : "Sign in"}
+                                {busy
+                                    ? (tab === "code" ? "Sending..." : "Checking...")
+                                    : (tab === "code" ? "Email me a code" : "Sign in")}
                             </button>
 
                             <p className="dz-signin-note">
@@ -362,7 +491,9 @@ export default function SignIn() {
                                 hours. No invite? Ask your Dolluz contact.
                             </p>
                         </form>
-                    ) : (
+                    )}
+
+                    {step === "code" && (
                         <form onSubmit={submitCode} noValidate>
                             <button type="button" className="dz-back" onClick={startOver}>
                                 <FiArrowLeft aria-hidden="true" />
@@ -419,6 +550,15 @@ export default function SignIn() {
                                 )}
                             </div>
                         </form>
+                    )}
+
+                    {step === "set_password" && setup && (
+                        <SetPassword
+                            setupToken={setup.setupToken}
+                            firstName={setup.firstName}
+                            minLength={setup.minLength}
+                            onDone={refresh}
+                        />
                     )}
                 </div>
 

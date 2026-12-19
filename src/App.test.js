@@ -151,15 +151,65 @@ describe("sign-in", () => {
         expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
     });
 
-    test("the code-only tab is disabled and the reason is on the screen", async () => {
+    // THE CODE TAB IS THE CLIENT DOOR. It is live, and what it must never
+    // do is send a Dolluz employee in on a code alone: it asks the client
+    // routes and nothing else, so a staff address typed there gets the same
+    // quiet answer as an address nobody has heard of. The note says so
+    // before anybody types, which is where the honesty belongs.
+    test("the code tab asks the client door and says whose door it is", async () => {
         signedOut();
+        routes["/api/v1/client/code"] = [200, { sentTo: "ka****@example.com", expiresInMinutes: 10 }];
+
         render(<App />);
         await screen.findByRole("heading", { name: "Sign in" });
 
-        expect(screen.getByRole("button", { name: /One-time code/ })).toBeDisabled();
-        expect(
-            screen.getByText(/A code on its own is switched off for Dolluz staff/)
-        ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("button", { name: /One-time code/ }));
+        expect(screen.getByText(/For client accounts/)).toBeInTheDocument();
+
+        // No password field on this tab: there is nothing to type.
+        expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
+
+        await userEvent.type(screen.getByLabelText("Your email"), "karen@example.com");
+        await userEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+
+        await screen.findByRole("heading", { name: "Check your email" });
+        expect(global.fetch).toHaveBeenCalledWith(
+            expect.stringContaining("/api/v1/client/code"),
+            expect.anything()
+        );
+        // The staff code route is never asked, so a Dolluz address cannot be
+        // signed in by a code alone from this tab.
+        expect(global.fetch).not.toHaveBeenCalledWith(
+            expect.stringContaining("/login/code"),
+            expect.anything()
+        );
+    });
+
+    // A code that was never sent, because the address is not known, must
+    // still behave like a wrong code. Anything else turns this screen into a
+    // way to find out who has an account.
+    test("an unknown address on the code tab looks exactly like a known one", async () => {
+        signedOut();
+        // The quiet answer: a masked address, and NO challenge.
+        routes["/api/v1/client/code"] = [200, { sentTo: "no****@example.com", expiresInMinutes: 10 }];
+
+        render(<App />);
+        await screen.findByRole("heading", { name: "Sign in" });
+
+        await userEvent.click(screen.getByRole("button", { name: /One-time code/ }));
+        await userEvent.type(screen.getByLabelText("Your email"), "nobody@example.com");
+        await userEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+
+        await screen.findByRole("heading", { name: "Check your email" });
+        await userEvent.type(screen.getByLabelText("Sign-in code"), "123456");
+        await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+        const shown = await screen.findByRole("alert");
+        expect(shown).toHaveTextContent(/wrong or has expired/i);
+        expect(global.fetch).not.toHaveBeenCalledWith(
+            expect.stringContaining("/code/verify"),
+            expect.anything()
+        );
     });
 
     test("a refused sign-in says one thing, and never which part was wrong", async () => {
@@ -168,6 +218,10 @@ describe("sign-in", () => {
             "We could not sign you in. Check your email and password, then try again. " +
             "If it keeps failing, ask your Dolluz admin whether your dChat access is switched on.";
         routes["/login/password"] = [401, { stage: "failed", message }];
+        // The card tries the client door after the staff one refuses, and
+        // the second answer is the one shown. Both are the same sentence,
+        // which is the point.
+        routes["/api/v1/client/password"] = [401, { message }];
 
         render(<App />);
         await screen.findByRole("heading", { name: "Sign in" });

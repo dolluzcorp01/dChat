@@ -95,6 +95,34 @@ const TEMPLATES = Object.freeze({
         }),
     },
 
+    client_signin_code: {
+        // The client twin of staff_signin_code. The code is NOT recorded,
+        // the client's name is NOT recorded, and nothing here says which
+        // workspace the account belongs to.
+        safeKeys: ["minutes"],
+        build: ({ firstName, code, minutes }) => ({
+            subject: `${code} is your dChat sign-in code`,
+            text:
+                `Your dChat sign-in code is ${code}. It expires in ${minutes} minutes.\n` +
+                `If you did not try to sign in, ignore this email and tell your Dolluz contact.`,
+            html: shell(
+                "Your sign-in code",
+                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   Hi <strong>${firstName}</strong>, enter the code below to sign in to dChat.
+                   It expires in <strong>${minutes} minutes</strong>.
+                 </div>
+                 <div style="font-size:30px;font-weight:700;letter-spacing:8px;color:#C4430A;
+                             background:#FFF4EC;border-radius:10px;padding:16px;text-align:center">
+                   ${code}
+                 </div>
+                 <div style="font-size:12px;color:#7A8795;line-height:1.7;margin-top:20px">
+                   If that was not you, somebody has your email address and is trying to reach
+                   your workspace. Tell your Dolluz contact.
+                 </div>`
+            ),
+        }),
+    },
+
     client_invite: {
         // The inviter's name is here because the person receiving this needs
         // to know who asked for them, and because an invite from a stranger

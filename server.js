@@ -78,7 +78,26 @@ process.on("unhandledRejection", (reason) => {
 // "generate new secrets for dChat". Without it the portal cookie dChat
 // writes could not be read by any sibling app, and single sign-on would
 // quietly stop working rather than fail loudly.
-const REQUIRED_ENV = ["DB_HOST", "DB_USER", "DB_NAME", "JWT_SECRET", "DCHAT_SETUP_KEY"];
+const REQUIRED_ENV = [
+    "DB_HOST", "DB_USER", "DB_NAME", "JWT_SECRET", "DCHAT_SETUP_KEY",
+    // Client sign-in landed, so this is required now rather than later. It
+    // is dChat's OWN key and is shared with nothing: generate it separately.
+    // A client session signed with the suite key would be a client holding
+    // something every other Dolluz app trusts.
+    "CLIENT_JWT_SECRET",
+];
+
+// The two must not be the same string. Identical secrets would mean a client
+// token verifying as a staff token in any code path that read the wrong one,
+// which is exactly the mistake a separate secret exists to make impossible.
+if (String(process.env.JWT_SECRET || "").trim()
+    && String(process.env.JWT_SECRET || "").trim() === String(process.env.CLIENT_JWT_SECRET || "").trim()) {
+    console.error(
+        "❌ dChat cannot start. CLIENT_JWT_SECRET must not be the same as JWT_SECRET.\n" +
+        "   Generate a separate one. See .env.example."
+    );
+    process.exit(1);
+}
 
 // Production also needs the CA file the database certificate is checked
 // against. config/db.js throws without it rather than accepting any
@@ -316,6 +335,13 @@ app.get("/api/health", async (req, res) => {
 // Step 8 mounts the setup API, called only by dAdmin's backend with the
 // shared key. Everything else arrives with its own step.
 app.use("/api/v1/login", require("./src/backend_routes/Login_server"));
+
+// Client sign-in. A separate router with a separate secret and a separate
+// cookie, because a client user is not a Dolluz employee and must never be
+// able to hold the shared portal cookie. Most of it is PUBLIC by necessity:
+// somebody following an invite link has no session yet. Every public route
+// is rate limited and none of them confirms whether an address is known.
+app.use("/api/v1/client", require("./src/backend_routes/ClientLogin_server"));
 
 // Server to server only. No cookie is read here and no browser session is
 // involved: the caller proves itself with the shared key and names the admin

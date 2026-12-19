@@ -55,6 +55,7 @@ const { rateLimit } = require("express-rate-limit");
 
 const dadmin = require("../../server/auth/dadmin");
 const sessionGate = require("../../server/auth/session");
+const clientToken = require("../../server/auth/client_token");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
 const { isOn } = require("./utils/settings");
@@ -187,6 +188,11 @@ function clearSession(res) {
     // a copy the clear did not match and the person stays signed in.
     res.clearCookie("dChat_token", ownCookieOptions(false));
     res.clearCookie("dolluzcorp_token", portalCookieOptions());
+    // And the client cookie, which the same middleware may be clearing on
+    // behalf of a client whose access was cut. Clearing a cookie that is not
+    // there costs one header and nothing else; leaving one behind when the
+    // gate has just refused it is a person who stays signed in.
+    clientToken.clear(res);
 }
 
 // ── Who is calling ────────────────────────────────────────────
@@ -207,7 +213,22 @@ function clearSession(res) {
 // claim to be, and is the signature real".
 function principalFromCookies(cookies) {
     const token = cookies?.dChat_token || cookies?.dolluzcorp_token;
-    if (!token) return { error: { status: 401, message: "Not signed in.", clear: false } };
+
+    // NO STAFF COOKIE: this may still be a client, who carries a different
+    // cookie signed with a different secret. The client branch is read here,
+    // in the one reader, rather than in a second one beside it. Everything
+    // downstream - the gate, the sweep, the socket handshake - then treats
+    // the two kinds identically, which is the only way the one minute
+    // cut-off stays true for both.
+    //
+    // Staff first, deliberately. A browser holding both cookies belongs to
+    // somebody who signed in as staff on a machine a client used, and the
+    // staff session is the newer of the two.
+    if (!token) {
+        const asClient = clientToken.principalFromCookies(cookies);
+        if (asClient) return asClient;
+        return { error: { status: 401, message: "Not signed in.", clear: false } };
+    }
 
     let decoded;
     try {
@@ -540,6 +561,54 @@ router.post("/code/request", codeLimiter, async (req, res) => {
 // offer. Role is never read from the client.
 router.get("/me", verifyJWT, async (req, res) => {
     const actor = req.actor;
+
+    // A CLIENT SEES A SMALLER APP, and the server is what makes it smaller.
+    //
+    // No Mailbox: that is a Dolluz company mailbox and a client has no
+    // business being pointed at it. No Apps launcher: the tiles come from
+    // dAdmin app grants and a client has none, so the rail hides the item
+    // rather than drawing an empty grid. No command centre: that is F2, and
+    // the F2 header says in its own words that clients never see this page.
+    //
+    // None of this is a permission. Every admin route re-derives the role on
+    // the server, and a client who edited this answer in their browser would
+    // get a rail full of 401s.
+    if (actor.kind === "client") {
+        let prefs = {};
+        try {
+            prefs = await prefsFor(conv.memberKeyOf(actor));
+        } catch (e) {
+            console.error("person prefs read failed:", e.message);
+            prefs = personPrefDefaults();
+        }
+
+        return res.json({
+            prefs,
+            viewer: {
+                kind: "client",
+                client_user_id: actor.client_user_id,
+                client_id: actor.client_id,
+                name: actor.name,
+                firstName: actor.first_name,
+                initials: initialsOf(actor.name),
+                email: actor.email,
+                avatar: null,
+                role: null,
+            },
+            can: {
+                chats: true,
+                escalations: true,
+                files: true,
+                people: true,
+                mailbox: false,
+                apps: false,
+                commandCentre: false,
+            },
+            tiles: [],
+            mailboxUrl: "",
+            portalUrl: "",
+        });
+    }
 
     let tiles = [];
     try {
