@@ -144,7 +144,11 @@ export default function EscalateDialog({ conversation, message, onClose, onRaise
                     <button type="button" className="dz-esc-ghost" onClick={onClose}>
                         Cancel
                     </button>
-                    <button type="submit" className="dz-esc-primary" disabled={busy}>
+                    <button
+                        type="submit"
+                        className="dz-esc-primary"
+                        disabled={Boolean(busy) || Boolean(missing)}
+                    >
                         {busy ? "Raising..." : "Escalate"}
                     </button>
                 </div>

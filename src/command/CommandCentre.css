@@ -461,3 +461,14 @@
         grid-template-columns: minmax(0, 1fr);
     }
 }
+
+/* The acknowledgement figure, under the list it describes. */
+.dz-cc-figure-label {
+    display: block;
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dz-faint);
+    margin-bottom: 2px;
+}

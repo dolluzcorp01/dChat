@@ -23,6 +23,7 @@ import {
 import { api, downloadFile } from "../api";
 import Dropdown from "../chat/Dropdown";
 import "./CommandCentre.css";
+import { when, whenExact, clock } from "../utils/when";
 
 const VIEWS = [
     { value: "overview", label: "Overview" },
@@ -132,9 +133,10 @@ function Overview({ params, change }) {
                     >
                         <span className="dz-cc-client-name">{c.name}</span>
                         <span className="dz-cc-client-sub">
+                            {`${c.teams} team${c.teams === 1 ? "" : "s"}`}
                             {c.open_escalations
-                                ? `${c.open_escalations} open`
-                                : `${c.teams} team${c.teams === 1 ? "" : "s"}`}
+                                ? ` \u00b7 ${c.open_escalations} open`
+                                : ""}
                         </span>
                     </button>
                 ))}
@@ -181,11 +183,6 @@ function Overview({ params, change }) {
 
                 <section className="dz-cc-panel">
                     <h2 className="dz-cc-panel-title">Escalations</h2>
-                    <p className="dz-cc-figure">
-                        {state.figures.avg_acknowledge_minutes === null
-                            ? "Nothing has been acknowledged in the last 30 days."
-                            : `Average time to acknowledge: ${state.figures.avg_acknowledge_minutes} min, over ${state.figures.acknowledged_count} in 30 days.`}
-                    </p>
                     <ul className="dz-cc-escalations">
                         {state.escalations.map((e) => (
                             <li key={e.escalation_id}>
@@ -210,6 +207,16 @@ function Overview({ params, change }) {
                             <li className="dz-cc-none">Nothing open for this client.</li>
                         )}
                     </ul>
+                    {/* UNDER the list, and labelled. Above it, with no
+                        label, "Nothing has been acknowledged in the last
+                        30 days" read as the empty state for the list
+                        underneath, which was sitting there full. */}
+                    <p className="dz-cc-figure">
+                        <span className="dz-cc-figure-label">Time to acknowledge</span>
+                        {state.figures.avg_acknowledge_minutes === null
+                            ? "nothing acknowledged in the last 30 days"
+                            : `${state.figures.avg_acknowledge_minutes} min on average, over ${state.figures.acknowledged_count} in 30 days`}
+                    </p>
                 </section>
             </div>
 
@@ -309,11 +316,11 @@ function Presence() {
                                         <td>{r.name}</td>
                                         <td>{r.role}</td>
                                         <td>{r.date}</td>
-                                        <td>{r.first_online ? new Date(r.first_online).toLocaleTimeString() : ""}</td>
+                                        <td>{clock(r.first_online)}</td>
                                         <td>
                                             {typeof r.last_seen === "string" && /now$/.test(r.last_seen)
                                                 ? r.last_seen
-                                                : new Date(r.last_seen).toLocaleTimeString()}
+                                                : clock(r.last_seen)}
                                         </td>
                                         <td>{r.online}</td>
                                         <td>{r.away}</td>
@@ -419,7 +426,7 @@ function Audit() {
                     <tbody>
                         {state && state.rows.map((r) => (
                             <tr key={r.audit_id}>
-                                <td>{new Date(r.when).toLocaleString()}</td>
+                                <td>{whenExact(r.when)}</td>
                                 <td>{r.who}</td>
                                 <td>{r.action}</td>
                                 <td>{r.target}{r.target_id ? ` ${r.target_id}` : ""}</td>
@@ -592,7 +599,7 @@ function Review() {
                                 <li key={m.message_id}>
                                     <span className="dz-cc-review-who">
                                         {m.who}
-                                        <time>{new Date(m.created_time).toLocaleString()}</time>
+                                        <time>{when(m.created_time)}</time>
                                     </span>
                                     <span
                                         className="dz-cc-review-body"

@@ -40,6 +40,7 @@ import Dropdown from "../chat/Dropdown";
 import FileTile from "./FileTile";
 import { typeLabel } from "./fileType";
 import "./Files.css";
+import { whenExact } from "../utils/when";
 
 // Called "type" in the address, not "kind": a query parameter named kind
 // is banned across this repository, because that is the word for what a
@@ -73,7 +74,7 @@ function whenLabel(stamp) {
 
 const fullWhen = (stamp) => {
     const then = new Date(String(stamp).replace(" ", "T"));
-    return Number.isNaN(then.getTime()) ? "" : then.toLocaleString();
+    return Number.isNaN(then.getTime()) ? "" : whenExact(then);
 };
 
 export default function Files() {

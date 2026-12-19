@@ -28,6 +28,7 @@ import { useSession } from "../session";
 import { getSocket } from "../realtime";
 import Dropdown from "../chat/Dropdown";
 import "./Escalations.css";
+import { whenExact } from "../utils/when";
 
 const FILTERS = [
     { value: "all", label: "All" },
@@ -334,7 +335,7 @@ function Detail({ id, administer, onChanged, onOpenChat }) {
                         {state.timeline.map((line) => (
                             <li key={line.event_id}>
                                 <span className="dz-esc-when">
-                                    {new Date(line.created_time).toLocaleString()}
+                                    {whenExact(line.created_time)}
                                 </span>
                                 <span className="dz-esc-what">{wordFor(line)}</span>
                             </li>
@@ -462,7 +463,7 @@ function Detail({ id, administer, onChanged, onOpenChat }) {
                                 <button
                                     type="button"
                                     className="dz-esc-primary"
-                                    disabled={busy === "resolve"}
+                                    disabled={busy === "resolve" || !resolution.trim()}
                                     onClick={() => act("resolve", "/resolve", { resolution_note: resolution })}
                                 >
                                     <FiCheckCircle aria-hidden="true" />
@@ -532,7 +533,7 @@ function Detail({ id, administer, onChanged, onOpenChat }) {
                         <button
                             type="button"
                             className="dz-esc-ghost"
-                            disabled={busy === "note"}
+                            disabled={busy === "note" || !noteText.trim()}
                             onClick={async () => {
                                 if (!noteText.trim()) return;
                                 await act("note", "/notes", { body: noteText });
@@ -676,7 +677,11 @@ function RaiseForm({ onCancel, onDone }) {
                 <button type="button" className="dz-esc-ghost" onClick={onCancel}>
                     Cancel
                 </button>
-                <button type="submit" className="dz-esc-primary" disabled={busy}>
+                <button
+                    type="submit"
+                    className="dz-esc-primary"
+                    disabled={Boolean(busy) || Boolean(missing)}
+                >
                     <FiUser aria-hidden="true" />
                     {busy ? "Raising..." : "Raise escalation"}
                 </button>

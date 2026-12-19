@@ -364,8 +364,11 @@
     margin-top: 18px;
 }
 
-/* Says what is missing, under a button that stays pressable. A grey button
-   with no explanation is a dead end, which CLAUDE.md rules out. */
+/* Says what is missing, under a button that IS disabled until it is not.
+   This read the other way round until 19 December: the button stayed
+   pressable and did nothing when pressed, which is worse than a grey one,
+   because the only way to find out was to press it. CLAUDE.md asks for a
+   disabled button to say what is missing, and this is the saying. */
 .dz-esc-missing {
     margin: 6px 0 0;
     font-size: var(--dz-text-xs);
