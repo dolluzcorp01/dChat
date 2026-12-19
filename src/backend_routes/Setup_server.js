@@ -1400,25 +1400,35 @@ async function createInvite(req, { team, email, resendOf = null }) {
 // on that screen they are one list of "who can get in".
 router.get("/invites", handle(async (req, res) => {
     const scope = req.setupScope;
-    const where = ["t.deleted_time IS NULL", "c.deleted_time IS NULL"];
-    const params = [];
+
+    // THE SCOPE AND THE FILTERS ARE KEPT APART.
+    //
+    // The scope is what this admin may see at all. The filters are what
+    // they have asked to look at just now. The four tiles count the
+    // first and ignore the second, or picking "Blocked" in the dropdown
+    // would take "Joined this month" to zero, which it did.
+    const scopeWhere = ["t.deleted_time IS NULL", "c.deleted_time IS NULL"];
+    const scopeParams = [];
+    if (!scope.all) {
+        scopeWhere.push("(c.client_id IN (?) OR t.team_id IN (?))");
+        scopeParams.push(scope.clients.size ? [...scope.clients] : [-1]);
+        scopeParams.push(scope.teams.size ? [...scope.teams] : [-1]);
+    }
+
+    const where = [...scopeWhere];
+    const params = [...scopeParams];
 
     if (req.query.client_id) {
         const client = await clientInScope(req, req.query.client_id);
         if (!client) return notFound(res);
         where.push("c.client_id = ?");
         params.push(client.client_id);
-    } else if (!scope.all) {
-        where.push("(c.client_id IN (?) OR t.team_id IN (?))");
-        params.push(scope.clients.size ? [...scope.clients] : [-1]);
-        params.push(scope.teams.size ? [...scope.teams] : [-1]);
     }
 
     const status = String(req.query.status || "");
-    if (["sent", "joined", "expired", "revoked", "blocked"].includes(status)) {
-        where.push("ci.status = ?");
-        params.push(status);
-    }
+    const wantStatus = ["sent", "joined", "expired", "revoked", "blocked"].includes(status)
+        ? status
+        : null;
 
     const search = typeof req.query.q === "string" ? req.query.q.trim().slice(0, 120) : "";
     if (search) {
@@ -1426,22 +1436,44 @@ router.get("/invites", handle(async (req, res) => {
         params.push(`%${search}%`);
     }
 
-    // An invite past its date is expired whether or not anything has got
-    // round to saying so, and a screen that calls it "Sent" is wrong. The
-    // status is corrected on the way out rather than by a nightly job that
-    // may not have run.
+    // THE STATUS IS WORKED OUT WHEN THE PAGE IS READ, not only when
+    // somebody clicks something.
+    //
+    // Two things were wrong with trusting ci.status. An invite past its
+    // date is expired whether or not anything got round to saying so. And
+    // a blocked address stayed whatever it was before the block: a client
+    // who had joined and was then blocked kept a row reading "Joined"
+    // with a Block button on it, while the Blocked counter said 1 and
+    // they were locked out. Every block made before this was written is
+    // in that state, and nothing is going to run SQL by hand to fix them.
+    //
+    // So the block table is joined in and it wins. The order below is the
+    // order of authority: an active block beats everything, then the
+    // calendar, then whatever the row says about itself.
+    const effective = `CASE
+                    WHEN b.block_id IS NOT NULL THEN 'blocked'
+                    WHEN ci.status = 'sent' AND ci.expires_at < NOW() THEN 'expired'
+                    ELSE ci.status END`;
+
+    const having = wantStatus ? "HAVING status = ?" : "";
     const rows = await q(
-        `SELECT ci.invite_id, ci.email, ci.invited_by, ci.status, ci.expires_at,
+        `SELECT ci.invite_id, ci.email, ci.invited_by, ci.expires_at,
                 ci.created_time, ci.joined_time,
-                CASE WHEN ci.status = 'sent' AND ci.expires_at < NOW() THEN 1 ELSE 0 END AS past_due,
-                t.team_id, t.name AS team_name, c.client_id, c.name AS client_name
+                b.block_id, b.blocked_time, b.blocked_by,
+                t.team_id, t.name AS team_name, c.client_id, c.name AS client_name,
+                ${effective} AS status
            FROM client_invite ci
            JOIN team t   ON t.team_id = ci.team_id
            JOIN client c ON c.client_id = t.client_id
+           LEFT JOIN blocked_email b
+                  ON b.email = ci.email
+                 AND b.client_id = c.client_id
+                 AND b.unblocked_time IS NULL
           WHERE ${where.join(" AND ")}
+          ${having}
           ORDER BY ci.created_time DESC
           LIMIT 400`,
-        params
+        wantStatus ? [...params, wantStatus] : params
     );
 
     // The blocked list, scoped the same way.
@@ -1489,7 +1521,12 @@ router.get("/invites", handle(async (req, res) => {
         // An invite sent by a client lead has no employee id behind it, so
         // the address stands in rather than a blank column.
         invited_by_name: names.get(r.invited_by) || r.invited_by,
-        status: Number(r.past_due) ? "expired" : r.status,
+        status: r.status,
+        // Sent with the row, so Unblock has something to call without the
+        // screen having to match the two lists up by address.
+        block_id: r.block_id || null,
+        blocked_time: r.blocked_time || null,
+        blocked_by_name: r.blocked_by ? (names.get(r.blocked_by) || r.blocked_by) : null,
         expires_at: r.expires_at,
         created_time: r.created_time,
         joined_time: r.joined_time,
@@ -1500,9 +1537,55 @@ router.get("/invites", handle(async (req, res) => {
         is_new: Boolean(lastSeen && new Date(r.created_time) > new Date(lastSeen)),
     }));
 
-    const monthStart = new Date();
-    monthStart.setDate(1);
-    monthStart.setHours(0, 0, 0, 0);
+    // ── The four tiles ───────────────────────────────────────────────────
+    //
+    // Counted in the database over the WHOLE scope, not over the rows on
+    // screen. Two reasons. They are totals, and a total that moves when
+    // somebody changes a dropdown is not a total. And the list is capped
+    // at 400 rows, so counting what came back would quietly start lying
+    // on a busy client.
+    //
+    // Blocked wins here exactly as it does in the list, so the tiles and
+    // the rows cannot tell two different stories about one address.
+    const blockJoin = `LEFT JOIN blocked_email b
+                              ON b.email = ci.email
+                             AND b.client_id = c.client_id
+                             AND b.unblocked_time IS NULL`;
+    const tileFrom = `FROM client_invite ci
+                      JOIN team t   ON t.team_id = ci.team_id
+                      JOIN client c ON c.client_id = t.client_id
+                      ${blockJoin}
+                     WHERE ${scopeWhere.join(" AND ")}`;
+
+    const [tally] = await q(
+        `SELECT
+            SUM(CASE WHEN b.block_id IS NULL
+                      AND ci.status = 'sent'
+                      AND ci.expires_at >= NOW() THEN 1 ELSE 0 END) AS pending,
+            SUM(CASE WHEN b.block_id IS NULL
+                      AND ci.joined_time IS NOT NULL
+                      AND ci.joined_time >= DATE_FORMAT(NOW(), '%Y-%m-01')
+                     THEN 1 ELSE 0 END) AS joined_this_month,
+            SUM(CASE WHEN ? IS NOT NULL AND ci.created_time > ? THEN 1 ELSE 0 END) AS fresh
+         ${tileFrom}`,
+        [lastSeen, lastSeen, ...scopeParams]
+    );
+
+    // The blocked tile counts the block table, not the invites, because an
+    // address can be blocked with no invite behind it.
+    const blockedTileWhere = ["b.unblocked_time IS NULL", "c.deleted_time IS NULL"];
+    const blockedTileParams = [];
+    if (!scope.all) {
+        blockedTileWhere.push("b.client_id IN (?)");
+        blockedTileParams.push(scope.clients.size ? [...scope.clients] : [-1]);
+    }
+    const [blockedTally] = await q(
+        `SELECT COUNT(*) AS n
+           FROM blocked_email b
+           JOIN client c ON c.client_id = b.client_id
+          WHERE ${blockedTileWhere.join(" AND ")}`,
+        blockedTileParams
+    );
 
     res.json({
         invites,
@@ -1511,17 +1594,10 @@ router.get("/invites", handle(async (req, res) => {
         blocks: blocks.map((b) => ({ ...b, blocked_by_name: names.get(b.blocked_by) || b.blocked_by })),
         lastSeen,
         counts: {
-            new_since_last_visit: invites.filter((i) => i.is_new).length,
-            pending: invites.filter((i) => i.status === "sent").length,
-            // Somebody who joined and has since been blocked is no longer
-            // counted here, because their row no longer says Joined and a
-            // tile that disagrees with the table under it is worse than a
-            // tile that is one short.
-            joined_this_month: invites.filter(
-                (i) => i.status !== "blocked"
-                    && i.joined_time && new Date(i.joined_time) >= monthStart
-            ).length,
-            blocked: blocks.length,
+            new_since_last_visit: Number(tally?.fresh || 0),
+            pending: Number(tally?.pending || 0),
+            joined_this_month: Number(tally?.joined_this_month || 0),
+            blocked: Number(blockedTally?.n || 0),
         },
     });
 }));

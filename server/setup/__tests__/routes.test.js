@@ -319,6 +319,15 @@ test("no value from a request is ever pasted into SQL", () => {
         "${sets.join(\", \")}",
         "${where.join(\" AND \")}",
         "${blockWhere.join(\" AND \")}",
+        // Added 19 December with the read-time status. Every one of these
+        // is built from fixed strings in this file, and the test below
+        // checks each push that builds them.
+        "${scopeWhere.join(\" AND \")}",
+        "${blockedTileWhere.join(\" AND \")}",
+        "${effective}",
+        "${having}",
+        "${blockJoin}",
+        "${tileFrom}",
         "${ending ? \", sessions_revoked_at = NOW(3)\" : \"\"}",
     ]);
     const interpolations = [...SOURCE.matchAll(/\$\{[^}]*\}/g)].map((m) => m[0]);
@@ -344,7 +353,7 @@ test("the only interpolated SQL fragments are built from fixed strings", () => {
     // where / sets are assembled by pushing literals like "name = ?" and
     // pushing the value onto params. If a push ever carried a value instead
     // of a placeholder, the test above would still pass, so check the pushes.
-    const pushes = [...SOURCE.matchAll(/(?:sets|where|blockWhere)\.push\((.*?)\);/g)].map((m) => m[1].trim());
+    const pushes = [...SOURCE.matchAll(/(?:sets|where|blockWhere|scopeWhere|blockedTileWhere)\.push\((.*?)\);/g)].map((m) => m[1].trim());
     assert.ok(pushes.length >= 5, "expected the fragments this file builds");
     for (const p of pushes) {
         assert.ok(
@@ -667,10 +676,86 @@ test("unblocking only touches rows that the block put where they are", () => {
 });
 
 test("the Joined counter does not count somebody the table now calls Blocked", () => {
-    const counts = SOURCE.slice(SOURCE.indexOf("joined_this_month:"), SOURCE.indexOf("blocked: blocks.length"));
-    assert.match(counts, /i\.status !== "blocked"/);
+    // indexOf from the start of the tile block: res.json({ appears in
+    // plenty of earlier routes, and slicing to the first one ran backwards
+    // and silently gave an empty string, which passes nothing and fails
+    // everything.
+    const from = SOURCE.indexOf("const blockJoin =");
+    const tiles = SOURCE.slice(from, SOURCE.indexOf("res.json({", from));
+    const sums = tiles.match(/SUM\(CASE WHEN[\s\S]*?END\) AS (\w+)/g) || [];
+    const byName = {};
+    for (const sum of sums) byName[sum.match(/AS (\w+)$/)[1]] = sum;
+
+    assert.ok(byName.joined_this_month, "the tile is counted in SQL");
+    assert.match(byName.joined_this_month, /b\.block_id IS NULL/,
+        "a blocked client whose row no longer says Joined must not be counted as joined");
+    assert.match(byName.pending, /b\.block_id IS NULL/,
+        "and a blocked invite is not pending either");
 });
 
 test("the invite list still accepts Blocked as a status filter", () => {
     assert.match(SOURCE, /\["sent", "joined", "expired", "revoked", "blocked"\]\.includes\(status\)/);
+});
+
+// ── The status is worked out when the page is read ───────────────────────
+//
+// Reported again on 19 December: the block fix only moved rows at block
+// time, so every block made before it left the invite reading "Joined",
+// and the Blocked filter then showed a second row for the same address.
+
+const LIST_SQL = SOURCE.slice(
+    SOURCE.indexOf('router.get("/invites"'),
+    SOURCE.indexOf('router.get("/invites/badge"')
+);
+
+test("the list joins the block table and lets a block win", () => {
+    assert.match(LIST_SQL, /LEFT JOIN blocked_email b/);
+    assert.match(LIST_SQL, /b\.unblocked_time IS NULL/);
+    const order = LIST_SQL.slice(LIST_SQL.indexOf("const effective ="), LIST_SQL.indexOf("const having"));
+    assert.ok(
+        order.indexOf("WHEN b.block_id IS NOT NULL THEN 'blocked'") < order.indexOf("ELSE ci.status"),
+        "a block has to beat whatever the invite row says about itself"
+    );
+});
+
+test("nothing has to be run by hand to repair a block made before this", () => {
+    // The repair is the read, so there is no UPDATE and no migration.
+    assert.ok(!/UPDATE client_invite/.test(LIST_SQL), "a GET must not write");
+    assert.ok(!/sql\/handover\/019/.test(SOURCE));
+});
+
+test("the status filter is applied to the worked-out status, not the stored one", () => {
+    assert.match(LIST_SQL, /HAVING status = \?/);
+    assert.ok(!/where\.push\("ci\.status = \?"\)/.test(LIST_SQL),
+        "filtering the stored column is what made Blocked show a second row");
+});
+
+test("the row carries its own block id, so Unblock has something to call", () => {
+    assert.match(LIST_SQL, /b\.block_id/);
+    assert.match(LIST_SQL, /block_id: r\.block_id \|\| null/);
+});
+
+test("the four tiles count the scope, never the filters", () => {
+    const tiles = LIST_SQL.slice(LIST_SQL.indexOf("const blockJoin ="));
+    assert.match(tiles, /\$\{scopeWhere\.join\(" AND "\)\}/,
+        "the tiles use the scope clause");
+    assert.ok(!/\$\{where\.join/.test(tiles),
+        "a total that moves when somebody changes a dropdown is not a total");
+    for (const name of ["pending", "joined_this_month"]) {
+        assert.ok(tiles.includes(name), `the ${name} tile is counted in SQL`);
+    }
+});
+
+test("the tiles are counted in the database, not over the 400 rows on screen", () => {
+    const after = LIST_SQL.slice(LIST_SQL.indexOf("counts: {"));
+    assert.ok(!/invites\.filter/.test(after),
+        "counting the page makes the tiles lie as soon as a client passes 400 invites");
+});
+
+test("a blocked address is still blocked in the tiles and in the rows", () => {
+    const tiles = LIST_SQL.slice(LIST_SQL.indexOf("const blockJoin ="));
+    assert.match(tiles, /b\.block_id IS NULL[\s\S]*?ci\.status = 'sent'/,
+        "a blocked invite is not pending");
+    assert.match(tiles, /b\.block_id IS NULL[\s\S]*?ci\.joined_time IS NOT NULL/,
+        "and it is not counted as joined this month either");
 });
