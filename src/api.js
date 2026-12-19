@@ -172,4 +172,45 @@ export async function fetchAttachment(attachmentId, { inline = false } = {}) {
     return { blob: await response.blob(), attachment: link.attachment };
 }
 
+// A file the server builds on the spot: an Excel export, a chat export.
+//
+// Same reasoning as fetchAttachment, and one more: these routes are POSTs
+// or carry a session cookie that a plain <a download> would not send across
+// origins in development. The browser is handed a blob it already has
+// rather than a URL it would have to fetch again without the cookie.
+//
+// Returns nothing and throws on failure, so the caller can say what went
+// wrong rather than leaving somebody looking at a button that did nothing.
+export async function downloadFile(path, { method = "GET", body = null } = {}) {
+    const response = await fetch(`${API_BASE}${path}`, {
+        method,
+        credentials: "include",
+        ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+    });
+
+    if (!response.ok) {
+        if (response.status === 401) onSessionEnded();
+        const said = await response.json().catch(() => ({}));
+        throw new ApiError(said.message || "That could not be downloaded.", response.status);
+    }
+
+    // The name the server chose, which carries the date and the kind of
+    // export. Falling back to something readable rather than to "download".
+    const disposition = response.headers.get("content-disposition") || "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    const name = match ? match[1] : "dchat-export";
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Freed on the next tick: revoking it immediately can beat the click in
+    // some browsers and the file arrives empty.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export { API_BASE };

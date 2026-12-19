@@ -53,6 +53,7 @@ const { Server } = require("socket.io");
 const sessionGate = require("../auth/session");
 const presence = require("./presence");
 const lastSeen = require("../../src/backend_routes/utils/last_seen");
+const presenceDay = require("./presence_day");
 const conv = require("../../src/backend_routes/utils/conversations");
 const { sameTeams } = require("../../src/backend_routes/utils/teams");
 const { getSetting } = require("../../src/backend_routes/utils/settings");
@@ -278,10 +279,17 @@ function attach(httpServer, options = {}) {
         const myKey = conv.memberKeyOf(actor);
 
         function announcePresence() {
-            const payload = { member_key: myKey, status: presence.statusOf(myKey) };
+            const status = presence.statusOf(myKey);
+            const payload = { member_key: myKey, status };
             for (const id of socket.data.teams) {
                 socket.to(teamRoom(id)).emit("presence:changed", payload);
             }
+            // THE ROLLUP THE F2 PRESENCE REPORT READS, and the only thing
+            // written down about when anybody was online. Employees only,
+            // refused for a client in presence_day.js and again by a CHECK
+            // on the table. Never awaited and it cannot throw in here: a
+            // dot must not be able to break a socket.
+            presenceDay.record(myKey, status).catch(() => {});
         }
 
         if (presence.join(myKey, socket.id)) announcePresence();

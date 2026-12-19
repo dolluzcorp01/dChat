@@ -36,6 +36,7 @@ import Placeholder from "./Placeholder";
 import Chats from "./chat/Chats";
 import Files from "./files/Files";
 import Escalations from "./escalations/Escalations";
+import CommandCentre from "./command/CommandCentre";
 import SignIn from "./SignIn";
 import ClientInvite from "./ClientInvite";
 import { SessionProvider, useSession } from "./session";
@@ -155,16 +156,12 @@ function Gate() {
                         }
                     />
 
-                    <Route
-                        path="/command-centre"
-                        element={
-                            <Placeholder
-                                title="Command centre"
-                                summary="Admins only. Who is online, open escalations, presence figures, chat export and the audit log. A sub-admin sees only their assigned clients and teams."
-                                phase="phase 3"
-                            />
-                        }
-                    />
+                    {/* The view and the chosen client live in the
+                        address (?view=, ?client=). Admins only, and the
+                        server answers 404 to everybody else on every route
+                        behind it, so this is what is drawn rather than what
+                        is allowed. */}
+                    <Route path="/command-centre" element={<CommandCentre />} />
 
                     {/* An address nobody recognises goes to Chats rather than
                         a dead end. Somebody who is not signed in never reaches

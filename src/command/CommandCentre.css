@@ -1,0 +1,463 @@
+/* The command centre, F2. Tokens from index.css; the dot colours are the
+   same --dz-green and --dz-amber the chat avatars use, so a dot here and a
+   dot in a conversation mean the same thing and look the same. */
+
+.dz-cc-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 18px;
+    margin-top: 18px;
+}
+
+.dz-cc-panel {
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-surface);
+    padding: 16px 18px 18px;
+    min-width: 0;
+    margin-top: 18px;
+}
+
+.dz-cc-grid .dz-cc-panel {
+    margin-top: 0;
+}
+
+.dz-cc-panel-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 0 0 10px;
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--dz-muted);
+}
+
+.dz-cc-refresh {
+    width: 26px;
+    height: 26px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--dz-muted);
+    cursor: pointer;
+}
+
+.dz-cc-refresh:hover {
+    background: var(--dz-surface-2);
+    color: var(--dz-orange-dark);
+}
+
+.dz-cc-empty,
+.dz-cc-none {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    padding: 10px 0;
+}
+
+.dz-cc-trouble {
+    margin: 12px 0;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-orange-dark);
+}
+
+.dz-cc-note {
+    margin: 12px 0 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+    line-height: 1.7;
+}
+
+.dz-cc-figure {
+    margin: 0 0 10px;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+}
+
+/* ── The client tabs ──────────────────────────────────────────────────── */
+
+.dz-cc-clients {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 18px;
+}
+
+.dz-cc-client {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 150px;
+    padding: 10px 14px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface);
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--dz-ease), background var(--dz-ease);
+}
+
+.dz-cc-client:hover {
+    border-color: var(--dz-orange-ink);
+}
+
+.dz-cc-client.is-on {
+    border-color: var(--dz-orange-ink);
+    background: var(--dz-orange-wash);
+}
+
+.dz-cc-client-name {
+    font-size: var(--dz-text-base);
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+.dz-cc-client-sub {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+/* ── Who is online ────────────────────────────────────────────────────── */
+
+.dz-cc-people {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.dz-cc-people li {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+    grid-template-areas: "dot name side" "dot hours hours";
+    align-items: center;
+    gap: 2px 9px;
+    font-size: var(--dz-text-sm);
+}
+
+.dz-dot {
+    grid-area: dot;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--dz-grey);
+}
+
+.dz-dot--online { background: var(--dz-green); }
+.dz-dot--away { background: var(--dz-amber); }
+
+.dz-cc-person-name {
+    grid-area: name;
+    color: var(--dz-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-cc-person-side {
+    grid-area: side;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+.dz-cc-person-hours {
+    grid-area: hours;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+/* ── Escalations on the overview ──────────────────────────────────────── */
+
+.dz-cc-escalations {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.dz-cc-escalations li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 7px;
+    font-size: var(--dz-text-sm);
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--dz-line-2);
+}
+
+.dz-cc-state {
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    text-transform: capitalize;
+    color: var(--dz-muted);
+}
+
+.dz-cc-state--open { color: var(--dz-orange-dark); }
+.dz-cc-state--acknowledged { color: #8A6210; }
+
+.dz-cc-urgent {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    color: #FFFFFF;
+    background: var(--dz-orange-ink);
+    border-radius: var(--dz-radius-pill);
+    padding: 1px 8px;
+}
+
+.dz-cc-escalation-title {
+    flex: 1 1 100%;
+    color: var(--dz-ink);
+}
+
+.dz-cc-escalation-who {
+    flex: 1 1 100%;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+/* ── Filters, tables, figures ─────────────────────────────────────────── */
+
+.dz-cc-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+    margin-top: 18px;
+}
+
+.dz-cc-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 150px;
+}
+
+.dz-cc .dz-input {
+    height: 36px;
+    box-sizing: border-box;
+    padding: 0 11px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface);
+    font-family: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+}
+
+.dz-cc .dz-input:focus {
+    outline: 2px solid var(--dz-orange-ink);
+    outline-offset: 1px;
+}
+
+.dz-cc-textarea {
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 6px;
+    padding: 9px 11px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface);
+    font-family: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    resize: vertical;
+}
+
+.dz-cc-primary,
+.dz-cc-ghost,
+.dz-cc-out {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: var(--dz-radius-pill);
+    font-family: inherit;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.dz-cc-primary {
+    width: 100%;
+    margin-top: 12px;
+    border: 0;
+    background: var(--dz-orange-ink);
+    color: #FFFFFF;
+}
+
+.dz-cc-primary:hover:not(:disabled) { background: var(--dz-orange-dark); }
+
+.dz-cc-primary:disabled {
+    background: var(--dz-surface-2);
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-cc-ghost,
+.dz-cc-out {
+    border: 1px solid var(--dz-line);
+    background: var(--dz-surface);
+    color: var(--dz-ink);
+    margin-top: 12px;
+}
+
+.dz-cc-ghost:hover:not(:disabled),
+.dz-cc-out:hover {
+    border-color: var(--dz-orange-ink);
+    color: var(--dz-orange-dark);
+}
+
+.dz-cc-missing {
+    margin: 6px 0 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-cc-figures {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 18px;
+}
+
+.dz-cc-figurecard {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 150px;
+    padding: 12px 16px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface);
+}
+
+.dz-cc-figurevalue {
+    font-size: 21px;
+    font-weight: 700;
+    color: var(--dz-orange-dark);
+}
+
+.dz-cc-figurelabel {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-cc-tablewrap {
+    margin-top: 16px;
+    overflow-x: auto;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-surface);
+}
+
+.dz-cc-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--dz-text-sm);
+}
+
+.dz-cc-table th,
+.dz-cc-table td {
+    text-align: left;
+    padding: 9px 13px;
+    white-space: nowrap;
+}
+
+.dz-cc-table th {
+    font-size: var(--dz-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.7px;
+    color: var(--dz-muted);
+    border-bottom: 1px solid var(--dz-line);
+}
+
+.dz-cc-table tbody tr:nth-child(even) {
+    background: var(--dz-surface-2);
+}
+
+.dz-cc-detail {
+    white-space: normal;
+    max-width: 320px;
+    color: var(--dz-muted);
+}
+
+/* ── The review panel ─────────────────────────────────────────────────── */
+
+.dz-cc-readonly {
+    margin: 0 0 10px;
+    padding: 9px 12px;
+    border-radius: var(--dz-radius);
+    background: var(--dz-orange-wash);
+    border: 1px solid #F4D4BE;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-orange-dark);
+    line-height: 1.6;
+}
+
+.dz-cc-review {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: 420px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+}
+
+.dz-cc-review li {
+    padding: 9px 11px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface-2);
+}
+
+.dz-cc-review-who {
+    display: flex;
+    gap: 9px;
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    color: var(--dz-muted);
+    margin-bottom: 3px;
+}
+
+.dz-cc-review-who time {
+    font-weight: 400;
+    color: var(--dz-faint);
+}
+
+.dz-cc-review-body {
+    display: block;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    line-height: 1.6;
+}
+
+.dz-cc-review-files {
+    display: block;
+    margin-top: 4px;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+@media (max-width: 1040px) {
+    .dz-cc-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

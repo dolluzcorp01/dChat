@@ -388,6 +388,13 @@ app.use("/api/v1/conversations", require("./src/backend_routes/Conversations_ser
 // and the ones raised in a room they are in, never their whole team's.
 app.use("/api/v1/escalations", require("./src/backend_routes/Escalations_server"));
 
+// The command centre, F2. Admins and Sub Admins only, checked inside the
+// file, and a 404 for everybody else: the existence of these routes is not
+// a client's business. Members, Clients and Settings are deliberately NOT
+// here - dAdmin owns setup for the suite and a second copy would be two
+// screens changing the same rows with two sets of rules.
+app.use("/api/v1/admin", require("./src/backend_routes/Admin_server"));
+
 app.use("/api/v1/search", require("./src/backend_routes/Search_server"));
 app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 
@@ -521,7 +528,13 @@ require("./server/realtime/bus").set(realtime);
 // not leave the directory being polled by a process that is going away.
 for (const signal of ["SIGINT", "SIGTERM"]) {
     process.once(signal, () => {
-        realtime.stop().finally(() => process.exit(0));
+        // The presence rollup first. A span that is still running is only
+        // in memory, so a planned restart would otherwise lose everybody's
+        // afternoon out of the F2 report. It is not allowed to hold the
+        // shutdown up if the database is unreachable.
+        require("./server/realtime/presence_day").flush()
+            .catch(() => {})
+            .finally(() => realtime.stop().finally(() => process.exit(0)));
     });
 }
 
