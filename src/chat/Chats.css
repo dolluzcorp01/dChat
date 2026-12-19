@@ -281,6 +281,24 @@
     color: var(--dz-muted);
 }
 
+/* A file preview is a tiny tile and the file name, on one line, with
+   the name doing the clipping rather than the tile being squeezed. */
+.dz-room-preview-file {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    vertical-align: bottom;
+}
+
+.dz-room-preview-filename {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
 .dz-room.has-unread .dz-room-preview {
     color: var(--dz-ink);
     font-weight: 600;

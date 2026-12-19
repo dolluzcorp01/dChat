@@ -883,56 +883,78 @@ test("a message of two files says how many", () => {
     assert.deepEqual(line, { kind: "file", text: "Sent 2 files" });
 });
 
-test("a message of one picture says Photo", () => {
-    const line = previewOf(
-        lastMessage({ last_kind: "file", last_attachment_count: 1 }),
-        [{ mime_type: "image/jpeg", original_name: "holiday.jpg" }]
-    );
-    assert.deepEqual(line, { kind: "file", text: "Photo" });
-});
-
-test("a message of one document says its type", () => {
+test("a message of one file names it, with what the tile needs to draw it", () => {
     const line = previewOf(
         lastMessage({ last_kind: "file", last_attachment_count: 1 }),
         [{ mime_type: "application/pdf", original_name: "Quarter report.pdf" }]
     );
-    assert.deepEqual(line, { kind: "file", text: "PDF" });
+    assert.equal(line.kind, "file");
+    assert.equal(line.text, "Quarter report.pdf");
+    assert.deepEqual(line.file, {
+        name: "Quarter report.pdf",
+        mime_type: "application/pdf",
+        is_image: 0,
+    });
 });
 
-test("a sidebar line never carries a file name", () => {
-    for (const files of [
-        [{ mime_type: "application/pdf", original_name: "Priya Sharma discharge summary.pdf" }],
-        [{ mime_type: "image/png", original_name: "Priya Sharma scan.png" }],
-        [{ mime_type: "application/pdf", original_name: "a.pdf" },
-         { mime_type: "application/pdf", original_name: "Priya Sharma b.pdf" }],
-    ]) {
-        const line = previewOf(
-            lastMessage({ last_kind: "file", last_attachment_count: files.length }),
-            files
-        );
-        assert.ok(!/Priya|Sharma|discharge|scan|\.pdf|\.png/i.test(line.text), `leaked: ${line.text}`);
-    }
-});
-
-test("words win over files, because words say more", () => {
+test("a picture is named too, and is marked as a picture", () => {
     const line = previewOf(
-        lastMessage({ last_kind: "file", last_attachment_count: 2, last_body_text: "Here are both reports" }),
-        [{ mime_type: "application/pdf", original_name: "a.pdf" }]
+        lastMessage({ last_kind: "file", last_attachment_count: 1 }),
+        [{ mime_type: "image/jpeg", original_name: "holiday.jpg" }]
     );
-    assert.equal(line.kind, "text");
-    assert.equal(line.text, "Here are both reports");
+    assert.equal(line.text, "holiday.jpg");
+    assert.equal(line.file.is_image, 1);
 });
 
-test("a deleted message says so, whatever it was carrying", () => {
+// THE RULE CHANGED ON 19 DECEMBER, deliberately, and this test is the
+// record of how far.
+//
+// The old rule was that a file name never reaches the sidebar at all,
+// because a name in this business can carry a patient. Pavithran asked
+// for the name, as the F1 screens draw it, and the reasoning is that the
+// sidebar is behind the team wall and only ever lists rooms this person
+// is already in, while "PDF" told them nothing about which of today's
+// four documents had arrived.
+//
+// WHAT DID NOT CHANGE: a name still never goes in an email, a log, an
+// audit row or an escalation timeline. Those leave the building. This
+// test pins the boundary so the next person to read the old comment
+// knows which half of it still stands.
+test("the server never spells out a file type: that is the browser's one table", () => {
     const line = previewOf(
-        lastMessage({ last_kind: "file", last_attachment_count: 3, last_deleted_time: "2026-12-19 10:00:00.000" }),
-        [{ mime_type: "image/png", original_name: "scan.png" }]
+        lastMessage({ last_kind: "file", last_attachment_count: 1 }),
+        [{ mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+           original_name: "Budget 2026.xlsx" }]
+    );
+    // Not "XLSX", which is what the sidebar used to say while the chat
+    // said "XLS" for the very same file.
+    assert.ok(!/XLSX|XLS\b/.test(line.text), `the server is labelling types again: ${line.text}`);
+    assert.equal(line.text, "Budget 2026.xlsx");
+});
+
+test("several files are still only a count, with no name among them", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 3 }),
+        [{ mime_type: "application/pdf", original_name: "Priya Sharma discharge summary.pdf" },
+         { mime_type: "application/pdf", original_name: "b.pdf" },
+         { mime_type: "application/pdf", original_name: "c.pdf" }]
+    );
+    assert.deepEqual(line, { kind: "file", text: "Sent 3 files" });
+    assert.equal(line.file, undefined);
+});
+
+test("a message with words still shows the words, not the attachment", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 1, last_body_text: "here it is" }),
+        [{ mime_type: "application/pdf", original_name: "Priya Sharma discharge summary.pdf" }]
+    );
+    assert.ok(!/Priya|Sharma|\.pdf/i.test(line.text), `leaked: ${line.text}`);
+});
+
+test("a deleted message says so rather than naming what was attached", () => {
+    const line = previewOf(
+        lastMessage({ last_kind: "file", last_attachment_count: 1, last_deleted_time: "2026-12-19 10:00:00" }),
+        [{ mime_type: "application/pdf", original_name: "Priya Sharma discharge summary.pdf" }]
     );
     assert.deepEqual(line, { kind: "deleted", text: "Message deleted" });
-});
-
-test("a file whose row could not be read still says something", () => {
-    // The lookup is allowed to fail without taking the sidebar with it.
-    const line = previewOf(lastMessage({ last_kind: "file", last_attachment_count: 1 }), undefined);
-    assert.equal(line.text, "Sent a file");
 });

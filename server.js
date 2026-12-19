@@ -105,6 +105,14 @@ if (String(process.env.JWT_SECRET || "").trim()
 // than a failed connection on the first sign-in.
 if (isProd) REQUIRED_ENV.push("DB_SSL_CA");
 
+// EVERY LINK IN EVERY EMAIL IS BUILT FROM DCHAT_APP_URL. Left empty it
+// falls back to the live address, which in production is right and in
+// development means an invite email sends somebody to the real server
+// with a token only the local one knows. That is a dead link and a
+// confusing one, so production refuses to start and development says so
+// out loud at every boot.
+if (isProd) REQUIRED_ENV.push("DCHAT_APP_URL");
+
 const missing = REQUIRED_ENV.filter((k) => !String(process.env[k] || "").trim());
 if (missing.length) {
     console.error(
@@ -112,6 +120,15 @@ if (missing.length) {
         `   Copy .env.example to .env and fill it in. See README.md.`
     );
     process.exit(1);
+}
+
+if (!isProd && !String(process.env.DCHAT_APP_URL || "").trim()) {
+    console.warn(
+        "⚠  DCHAT_APP_URL is empty, so every link in every email points at\n" +
+        "   https://dchat.dolluzcorp.com. An invite sent from here will send\n" +
+        "   somebody to the live server with a token only this one knows.\n" +
+        "   Set DCHAT_APP_URL=http://localhost:3000 in .env."
+    );
 }
 
 // ── Never as root ────────────────────────────────────────────────────────

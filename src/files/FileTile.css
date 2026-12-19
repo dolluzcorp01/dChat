@@ -74,3 +74,12 @@
     object-fit: cover;
     display: block;
 }
+
+/* The smallest one: in a sidebar row, beside a file name, where the row
+   is 2 lines tall and a 30px square would own it. */
+.dz-ftile--xs {
+    --dz-ftile-size: 18px;
+    --dz-ftile-radius: 4px;
+}
+
+.dz-ftile--xs .dz-ftile-short { font-size: 6.5px; letter-spacing: 0; }

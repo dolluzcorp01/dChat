@@ -1513,8 +1513,13 @@ router.get("/invites", handle(async (req, res) => {
         counts: {
             new_since_last_visit: invites.filter((i) => i.is_new).length,
             pending: invites.filter((i) => i.status === "sent").length,
+            // Somebody who joined and has since been blocked is no longer
+            // counted here, because their row no longer says Joined and a
+            // tile that disagrees with the table under it is worse than a
+            // tile that is one short.
             joined_this_month: invites.filter(
-                (i) => i.joined_time && new Date(i.joined_time) >= monthStart
+                (i) => i.status !== "blocked"
+                    && i.joined_time && new Date(i.joined_time) >= monthStart
             ).length,
             blocked: blocks.length,
         },
@@ -1798,9 +1803,13 @@ router.post("/invites/:id/block", handle(async (req, res) => {
         reason,
     });
 
+    // Every status except revoked, JOINED INCLUDED. Leaving joined out is
+    // what made a blocked client keep a row reading "Joined" with a Block
+    // button beside it, while the Blocked counter said 1. A revoked invite
+    // is already dead and saying "blocked" over it would lose that.
     await q(
         `UPDATE client_invite SET status = 'blocked', updated_by = ?
-          WHERE email = ? AND status IN ('sent', 'expired')`,
+          WHERE email = ? AND status IN ('sent', 'expired', 'joined')`,
         [req.setupActor.emp_id, invite.email]
     );
 
@@ -1827,7 +1836,7 @@ router.post("/blocks", handle(async (req, res) => {
         `UPDATE client_invite ci
            JOIN team t ON t.team_id = ci.team_id
             SET ci.status = 'blocked', ci.updated_by = ?
-          WHERE ci.email = ? AND t.client_id = ? AND ci.status IN ('sent', 'expired')`,
+          WHERE ci.email = ? AND t.client_id = ? AND ci.status IN ('sent', 'expired', 'joined')`,
         [req.setupActor.emp_id, email, client.client_id]
     );
 
@@ -1894,19 +1903,53 @@ router.post("/blocks/:id/unblock", handle(async (req, res) => {
         [req.setupActor.emp_id, blockId]
     );
 
-    // Unblocking lets them be invited again. It does NOT quietly switch a
-    // blocked account back on: somebody has to invite or reactivate them,
-    // which is a decision with a name against it.
+    // UNBLOCKING PUTS THEM BACK WHERE THEY WERE. Blocking took two things
+    // away at once, the invite and the account, so giving back only one of
+    // them leaves a person who is no longer blocked and still cannot get
+    // in, with no screen saying why.
+    //
+    // It does NOT invite anybody. Somebody who never set a password goes
+    // back to "invited" and still needs their link; somebody who had an
+    // account gets that account back.
+    const back = await q(
+        `UPDATE client_user
+            SET status = CASE WHEN password_hash IS NULL THEN 'invited' ELSE 'active' END,
+                updated_by = ?
+          WHERE email = ? AND client_id = ? AND status = 'blocked'
+            AND deleted_time IS NULL`,
+        [req.setupActor.emp_id, block.email, block.client_id]
+    );
+
+    // And the invite row, back to what it plainly is rather than to
+    // whatever it said before, which nothing records. Joined if they ever
+    // joined, expired if the date has passed, otherwise still sent.
+    await q(
+        `UPDATE client_invite ci
+           JOIN team t ON t.team_id = ci.team_id
+            SET ci.status = CASE
+                    WHEN ci.joined_time IS NOT NULL THEN 'joined'
+                    WHEN ci.expires_at < NOW() THEN 'expired'
+                    ELSE 'sent' END,
+                ci.updated_by = ?
+          WHERE ci.email = ? AND t.client_id = ? AND ci.status = 'blocked'`,
+        [req.setupActor.emp_id, block.email, block.client_id]
+    );
+
+    const account = Number(back?.affectedRows || 0) > 0;
+
     await history.record(req, {
         actor: req.setupActor,
         action: "Email unblocked",
         entity_type: "blocked_email",
         entity_id: block.email,
         client_id: block.client_id,
-        summary: `${block.email} unblocked for ${block.client_name}, can be invited again`,
+        summary: `${block.email} unblocked for ${block.client_name}`
+            + (account
+                ? ", account switched back on and they can sign in again"
+                : ", can be invited again. No account to switch back on"),
     });
 
-    res.json({ block_id: blockId, unblocked: true });
+    res.json({ block_id: blockId, unblocked: true, account_restored: account });
 }));
 
 // ── Settings ─────────────────────────────────────────────────────────────

@@ -145,3 +145,36 @@ describe("what a tile says", () => {
         }
     });
 });
+
+// ── The sidebar and the chat must call a file the same thing ─────────────
+//
+// Reported on 19 December: the conversation list said "XLSX" and the tile
+// in the chat said "XLS" for the same file, because the server built its
+// own label out of the raw extension.
+
+describe("one source for the type label", () => {
+    const SERVER = fs.readFileSync(
+        path.join(__dirname, "..", "..", "src", "backend_routes", "Conversations_server.js"),
+        "utf8"
+    );
+
+    test("the server no longer spells out a file type for the sidebar", () => {
+        expect(SERVER).not.toMatch(/slice\(dot \+ 1\)\.toUpperCase\(\)/);
+        expect(SERVER).not.toContain("oneFileWord");
+    });
+
+    test("the server sends the name and the declared type, and lets the browser draw it", () => {
+        expect(SERVER).toContain("function oneFilePreview(");
+        expect(SERVER).toMatch(/name: String\(file\.original_name/);
+        expect(SERVER).toMatch(/mime_type: String\(file\.mime_type/);
+    });
+
+    test("whatever the sidebar draws, it is the same word as the chat", () => {
+        // Both go through this module, so the only way they can disagree
+        // is if one of them stops using it.
+        for (const name of ["Budget 2026.xlsx", "scan.heic", "notes.txt", "odd.rar"]) {
+            expect(typeLabel(name)).toBe(fileType(name).short);
+        }
+        expect(typeLabel("Budget 2026.xlsx")).toBe("XLS");
+    });
+});

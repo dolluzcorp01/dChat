@@ -30,6 +30,7 @@ import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff, FiPaperclip } from "r
 
 import Avatar from "./Avatar";
 import Dropdown from "./Dropdown";
+import FileTile from "../files/FileTile";
 
 // 11:02 today, Mon this week, 14 Dec before that. The F1 sidebar shows all
 // three, and a full date on every row is noise.
@@ -444,7 +445,18 @@ export default function ConversationList({
                                                     {who && who.is_me && (
                                                         <span className="dz-room-preview-who">You: </span>
                                                     )}
-                                                    {room.preview.text}
+                                                    {room.preview.file
+                                                        ? <span className="dz-room-preview-file">
+                                                            <FileTile
+                                                                name={room.preview.file.name}
+                                                                mime={room.preview.file.mime_type}
+                                                                size="xs"
+                                                            />
+                                                            <span className="dz-room-preview-filename">
+                                                                {room.preview.file.name}
+                                                            </span>
+                                                        </span>
+                                                        : room.preview.text}
                                                 </>
                                                 : room.last_message_time
                                                     ? <span className="dz-room-preview-quiet">Message hidden</span>

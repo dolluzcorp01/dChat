@@ -219,17 +219,34 @@ async function namesFor(memberRows) {
 // nothing having happened since.
 const PREVIEW_MAX = 140;
 
-// What ONE file is, in a word, for a row in the sidebar. A picture is a
-// Photo; everything else is said by its extension, which is the word
-// somebody would use themselves. The file name is NOT used: a name in
-// this business can carry a client or a condition, and the sidebar is the
-// most glanced-at surface in the app.
-function oneFileWord(file) {
-    if (!file) return "Sent a file";
-    if (String(file.mime_type || "").startsWith("image/")) return "Photo";
-    const dot = String(file.original_name || "").lastIndexOf(".");
-    const ext = dot >= 0 ? String(file.original_name).slice(dot + 1).toUpperCase() : "";
-    return ext && ext.length <= 5 ? ext : "File";
+// What ONE file is, for a row in the sidebar.
+//
+// THE NAME IS NOW SHOWN, which reverses an earlier decision in this file.
+// It said a file name in this business can carry a client or a condition
+// and the sidebar is the most glanced-at surface in the app. That is
+// still true, and it is why a name never goes in an email or a log. But
+// the sidebar is behind the team wall, it only ever shows rooms this
+// person is already in, and "XLSX" told them nothing about which of
+// today's four spreadsheets had arrived. Pavithran asked for the name on
+// 19 December and the F1 screens show it.
+//
+// THE TYPE IS NOT SPELLED OUT HERE. The browser draws the same tile it
+// draws everywhere else, from the one table in src/files/fileType.js, so
+// the sidebar and the message cannot call the same file two things, as
+// they did: "XLSX" here and "XLS" in the chat.
+function oneFilePreview(file) {
+    if (!file) return { kind: "file", text: "Sent a file" };
+    return {
+        kind: "file",
+        // The text is the fallback, and it is what a screen reader and
+        // the notification title use.
+        text: String(file.original_name || "Sent a file"),
+        file: {
+            name: String(file.original_name || ""),
+            mime_type: String(file.mime_type || ""),
+            is_image: String(file.mime_type || "").startsWith("image/") ? 1 : 0,
+        },
+    };
 }
 
 function previewOf(row, files) {
@@ -244,7 +261,7 @@ function previewOf(row, files) {
     if (!row.last_body_text && (row.last_kind === "file" || row.last_attachment_count)) {
         const n = Number(row.last_attachment_count || 0);
         if (n > 1) return { kind: "file", text: `Sent ${n} files` };
-        return { kind: "file", text: oneFileWord(files && files[0]) };
+        return oneFilePreview(files && files[0]);
     }
 
     const text = String(row.last_body_text || "")

@@ -651,3 +651,52 @@ test("nothing in dChat trusts the browser for who somebody is", () => {
     }
     assert.deepEqual(offenders, [], `these keep session state in the browser: ${offenders.join(", ")}`);
 });
+
+// ── The address every email link is built from ───────────────────────────
+//
+// Reported on 19 December: invite emails from a local server pointed at
+// https://dchat.dolluzcorp.com, because DCHAT_APP_URL was empty and the
+// fallback is the live address. The link then carried a token only the
+// local database knew, so it was dead wherever it was clicked.
+
+function boot(env) {
+    const { spawnSync } = require("node:child_process");
+    return spawnSync(process.execPath, [path.join(repoRoot, "server.js")], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        timeout: 20000,
+        env: {
+            ...process.env,
+            DB_HOST: "dchat-test-no-such-host.invalid",
+            DB_USER: "dchat_app_test",
+            DB_PASSWORD: "not-a-real-password",
+            DB_NAME: "dchat",
+            JWT_SECRET: "staff-secret-for-this-test-only-aaaaaaaa",
+            CLIENT_JWT_SECRET: "client-secret-for-this-test-only-bbbb",
+            DCHAT_SETUP_KEY: "setup-key-for-this-test-only-cccccccccc",
+            ...env,
+        },
+    });
+}
+
+test("production refuses to start with no DCHAT_APP_URL", () => {
+    const run = boot({ NODE_ENV: "production", DCHAT_APP_URL: "", DB_SSL_CA: "/not/a/real/ca.pem" });
+    assert.equal(run.status, 1, "it started in production with no app address");
+    assert.match(`${run.stdout}${run.stderr}`, /DCHAT_APP_URL/,
+        "and it has to say which value is missing");
+});
+
+test("development starts, but says out loud that the links will be wrong", () => {
+    const run = boot({ NODE_ENV: "", DCHAT_APP_URL: "" });
+    const said = `${run.stdout}${run.stderr}`;
+    assert.match(said, /DCHAT_APP_URL is empty/);
+    assert.match(said, /dchat\.dolluzcorp\.com/,
+        "the warning has to name the address the links would really use");
+    // It still boots: a warning that stops local work gets removed.
+    assert.ok(!/cannot start[\s\S]*DCHAT_APP_URL/.test(said));
+});
+
+test("with an address set, development says nothing about it", () => {
+    const run = boot({ NODE_ENV: "", DCHAT_APP_URL: "http://localhost:3000" });
+    assert.ok(!/DCHAT_APP_URL is empty/.test(`${run.stdout}${run.stderr}`));
+});

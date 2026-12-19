@@ -607,3 +607,70 @@ test("the server refuses to start without the setup key", () => {
     assert.match(server, /REQUIRED_ENV = \[[^\]]*DCHAT_SETUP_KEY/,
         "a missing setup key would look exactly like a wrong one, from dAdmin");
 });
+
+// ── Blocking, and putting it back ────────────────────────────────────────
+//
+// Reported on 19 December: after blocking a client who had already
+// joined, the Blocked counter went to 1, the client was thrown out, and
+// the row still said "Joined" with a Block button on it. The cause is
+// below, in the one word missing from a WHERE clause.
+
+const BLOCK_SQL = SOURCE.slice(
+    SOURCE.indexOf('router.post("/invites/:id/block"'),
+    SOURCE.indexOf("// ── Settings ")
+);
+
+test("blocking moves a JOINED invite to blocked, not only a pending one", () => {
+    const updates = BLOCK_SQL.match(/UPDATE client_invite[\s\S]*?`/g) || [];
+    // SET, not WHERE: the unblock route reads status = 'blocked' too.
+    const toBlocked = updates.filter((u) => /SET (ci\.)?status = 'blocked'/.test(u));
+    assert.equal(toBlocked.length, 2, "both block routes set the invite status");
+    for (const u of toBlocked) {
+        assert.match(u, /IN \('sent', 'expired', 'joined'\)/,
+            "a joined invite left out here is a row that keeps saying Joined after a block");
+        assert.ok(!/'revoked'/.test(u),
+            "a revoked invite is already dead and writing blocked over it loses that");
+    }
+});
+
+test("blocking closes the account as well as the invite", () => {
+    assert.match(BLOCK_SQL, /UPDATE client_user[\s\S]*?status = 'blocked'/);
+    assert.match(BLOCK_SQL, /sessions_revoked_at = NOW\(3\)/);
+});
+
+test("unblocking gives back both of the things blocking took", () => {
+    const un = SOURCE.slice(SOURCE.indexOf('router.post("/blocks/:id/unblock"'));
+    assert.match(un, /UPDATE blocked_email SET unblocked_time/);
+    assert.match(un, /UPDATE client_user[\s\S]*?WHEN password_hash IS NULL THEN 'invited' ELSE 'active'/,
+        "somebody who is no longer blocked and still cannot sign in has no screen telling them why");
+    assert.match(un, /UPDATE client_invite[\s\S]*?WHEN ci\.joined_time IS NOT NULL THEN 'joined'/,
+        "the row has to stop saying Blocked");
+});
+
+test("unblocking never sends an invite or creates one", () => {
+    const un = SOURCE.slice(
+        SOURCE.indexOf('router.post("/blocks/:id/unblock"'),
+        SOURCE.indexOf("// ── Settings ")
+    );
+    assert.ok(!/INSERT INTO client_invite/.test(un));
+    assert.ok(!/sendTemplate|mailer\./.test(un),
+        "unblocking is not a reason to email anybody");
+});
+
+test("unblocking only touches rows that the block put where they are", () => {
+    const un = SOURCE.slice(SOURCE.indexOf('router.post("/blocks/:id/unblock"'));
+    const userUpdate = un.match(/UPDATE client_user[\s\S]*?`/)[0];
+    assert.match(userUpdate, /status = 'blocked'/,
+        "a deactivated account must not be switched on by an unblock");
+    const inviteUpdate = un.match(/UPDATE client_invite[\s\S]*?`/)[0];
+    assert.match(inviteUpdate, /ci\.status = 'blocked'/);
+});
+
+test("the Joined counter does not count somebody the table now calls Blocked", () => {
+    const counts = SOURCE.slice(SOURCE.indexOf("joined_this_month:"), SOURCE.indexOf("blocked: blocks.length"));
+    assert.match(counts, /i\.status !== "blocked"/);
+});
+
+test("the invite list still accepts Blocked as a status filter", () => {
+    assert.match(SOURCE, /\["sent", "joined", "expired", "revoked", "blocked"\]\.includes\(status\)/);
+});
