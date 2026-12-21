@@ -269,10 +269,16 @@ function answer(sql, params) {
             return { insertId: ++nextId, affectedRows: 1 };
         }
         if (/^INSERT INTO audit_log/i.test(s)) {
+            // The columns are the shared writer's, in its order:
+            // actor_type, actor_id, action, entity_type, entity_id,
+            // client_id, team_id, detail, ip, user_agent. Everything
+            // that writes an audit row goes through it now, including
+            // this one, so the mapping is read from there.
             AUDIT.push({
                 actor_type: params[0], actor_id: params[1], action: params[2],
-                entity_id: params[3], client_id: params[4], team_id: params[5],
-                detail: params[6],
+                entity_type: params[3], entity_id: params[4],
+                client_id: params[5], team_id: params[6],
+                detail: params[7],
             });
             return { insertId: ++nextId, affectedRows: 1 };
         }

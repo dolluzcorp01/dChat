@@ -35,6 +35,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { FiX, FiPaperclip, FiFile, FiAlertCircle } from "react-icons/fi";
 import { pastedText } from "./pasteToMarkdown";
 import { sizeLabel } from "./Attachment";
+import useBottomInset from "../utils/useBottomInset";
 
 const MAX_BODY = 8000;
 
@@ -68,6 +69,9 @@ export default function Composer({
     const [showAllowed, setShowAllowed] = useState(false);
     const boxRef = useRef(null);
     const pickerRef = useRef(null);
+    // The whole bar, measured so a toast can float clear of it. See
+    // utils/useBottomInset.
+    const shellRef = useRef(null);
 
     const queue = Array.isArray(uploads) ? uploads : [];
     const readyFiles = queue.filter((u) => u.attachment_id && !u.error);
@@ -83,6 +87,8 @@ export default function Composer({
     // edit into the same box as a half-written message and throwing the
     // message away would be a small, unforgivable loss.
     const draftRef = useRef("");
+
+    useBottomInset(shellRef);
     useEffect(() => {
         if (editing) {
             draftRef.current = boxRef.current && !editing.started ? text : draftRef.current;
@@ -213,7 +219,7 @@ export default function Composer({
 
     if (!canPost) {
         return (
-            <div className="dz-composer dz-composer--shut">
+            <div className="dz-composer dz-composer--shut" ref={shellRef}>
                 <p className="dz-composer-shut-note">
                     {conversation && conversation.archived
                         ? "This conversation is archived, so nobody can post in it."
@@ -224,7 +230,7 @@ export default function Composer({
     }
 
     return (
-        <div className={`dz-composer${editing ? " is-editing" : ""}`}>
+        <div className={`dz-composer${editing ? " is-editing" : ""}`} ref={shellRef}>
             {editing && (
                 <div className="dz-composer-editing">
                     <span>Editing your message</span>

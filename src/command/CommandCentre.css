@@ -391,9 +391,14 @@
     background: var(--dz-surface-2);
 }
 
-.dz-cc-detail {
+/* The sentence that says what happened. It needs the table's own
+   selector: ".dz-cc-table td" sets nowrap and beats a bare class, which
+   is why this column was being cut off mid word ("who raisec..."). */
+.dz-cc-table td.dz-cc-detail {
     white-space: normal;
-    max-width: 320px;
+    overflow-wrap: anywhere;
+    min-width: 240px;
+    max-width: 420px;
     color: var(--dz-muted);
 }
 
@@ -471,4 +476,185 @@
     text-transform: uppercase;
     color: var(--dz-faint);
     margin-bottom: 2px;
+}
+
+/* ── Where a private chat review stands ───────────────────────────────── */
+/* Its own names, not the presence list's: this is a sentence and two
+   people with an answer each, not a grid of dots. */
+
+.dz-rv-state {
+    margin: var(--dz-space-3) 0 var(--dz-space-2);
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    color: var(--dz-navy);
+}
+
+.dz-rv-state.is-declined { color: #B42318; }
+.dz-rv-state.is-allowed { color: #216E4E; }
+
+.dz-rv-people {
+    list-style: none;
+    margin: 0 0 var(--dz-space-3);
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.dz-rv-people li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--dz-space-2);
+    font-size: var(--dz-text-sm);
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--dz-line-2);
+}
+
+.dz-rv-people li strong {
+    margin-left: auto;
+    font-weight: 600;
+}
+
+.dz-rv-people li.is-allow strong { color: #216E4E; }
+.dz-rv-people li.is-decline strong { color: #B42318; }
+.dz-rv-people li.is-waiting strong { color: var(--dz-muted); }
+
+.dz-rv-people li time {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+
+/* ── The audit filters, all on one line ───────────────────────────────── */
+/* The Action picker is a Dropdown, which puts its label beside itself
+   everywhere else in the app. On a filter bar next to two date boxes whose
+   labels are above them, that left one control sitting half a line lower
+   than the other two. Here, and only here, its label goes above too. */
+
+.dz-cc-filters .dz-cc-field .dz-drop {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+}
+
+.dz-cc-filters .dz-drop-label {
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--dz-muted);
+}
+
+.dz-cc-filters .dz-drop-button {
+    height: 36px;
+    box-sizing: border-box;
+    border-radius: var(--dz-radius);
+    padding: 0 11px;
+}
+
+.dz-cc-filters .dz-cc-field { min-width: 200px; }
+
+/* One label style for the whole bar. The shared .dz-label carries a 20px
+   top margin for use inside a form, which on a filter bar pushed the date
+   boxes 28px below the picker beside them. */
+.dz-cc-filters .dz-label,
+.dz-cc-filters .dz-drop-label {
+    margin: 0;
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    line-height: 1.4;
+    color: var(--dz-muted);
+}
+
+.dz-cc-filters > * { margin: 0; }
+
+/* ── Your review requests ─────────────────────────────────────────────── */
+/* Asking to read somebody's chat used to leave nothing on the screen. This
+   is the record of it: one row per request, what became of it, and the way
+   back in when it was allowed. */
+
+.dz-cc-panel--wide { grid-column: 1 / -1; }
+
+.dz-rv-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dz-rv-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 13px;
+    border: 1px solid var(--dz-line);
+    border-left: 3px solid var(--dz-line);
+    border-radius: var(--dz-radius);
+    background: var(--dz-surface);
+}
+
+.dz-rv-row.is-waiting { border-left-color: var(--dz-orange); }
+.dz-rv-row.is-allowed { border-left-color: #216E4E; }
+.dz-rv-row.is-declined { border-left-color: #B42318; }
+.dz-rv-row.is-open { border-left-color: var(--dz-navy); }
+.dz-rv-row.is-expired,
+.dz-rv-row.is-closed { border-left-color: var(--dz-line); }
+
+.dz-rv-row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.dz-rv-row-main strong { font-size: var(--dz-text-sm); }
+
+.dz-rv-row-who,
+.dz-rv-row-when,
+.dz-rv-row-note {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-rv-row-state {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1 1 260px;
+    min-width: 0;
+}
+
+.dz-rv-pill {
+    align-self: flex-start;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
+}
+
+.dz-rv-pill.is-waiting { background: #FFF1E6; color: var(--dz-orange-ink); }
+.dz-rv-pill.is-allowed { background: #E7F4EE; color: #216E4E; }
+.dz-rv-pill.is-declined { background: #FDECEA; color: #B42318; }
+.dz-rv-pill.is-open { background: var(--dz-navy); color: #FFFFFF; }
+
+.dz-rv-row-open { flex: 0 0 auto; }
+
+
+/* The dates a review covers, said above the messages. */
+.dz-cc-window {
+    margin: 0 0 8px;
+    padding: 7px 11px;
+    border-radius: var(--dz-radius);
+    background: #FFF4EC;
+    color: var(--dz-orange-ink);
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
 }

@@ -55,6 +55,8 @@ const { getSetting } = require("./utils/settings");
 const { alwaysInEmployees, ESCALATION_KEY } = require("./utils/always_in");
 const dadmin = require("../../server/auth/dadmin");
 const { sendTemplate } = require("./utils/mailer");
+const auditLog = require("./utils/audit");
+const reviews = require("../../server/review/close");
 
 const router = express.Router();
 
@@ -189,6 +191,31 @@ async function note(escalationId, kind, actor, detail = null) {
     ).catch((e) => console.error("escalation timeline could not be written:", e.message));
 }
 
+// ── The audit row ────────────────────────────────────────────────────────
+// Beside the timeline, not instead of it. The timeline is what the people
+// on the escalation read; the audit log is the permanent record a reviewer
+// follows, it carries the client and the team, and the database refuses to
+// change it. Until now not one escalation step reached it.
+//
+// THE TITLE NEVER COMES IN HERE, and neither does a note or a resolution.
+// All three are typed by a person and are treated exactly like message
+// text. The reference, the ids and the counts are the whole payload.
+async function logIt(req, row, action, detail = {}) {
+    await auditLog.write(req, {
+        action,
+        entity_type: "escalation",
+        entity_id: referenceOf(row.escalation_id),
+        client_id: row.client_id || null,
+        team_id: row.team_id || null,
+        detail,
+    });
+}
+
+// Minutes since it was raised, for the record. Rounded, because a reviewer
+// reads "11 minutes", not a duration to the millisecond.
+const minutesSince = (from) =>
+    Math.max(0, Math.round((Date.now() - new Date(from).getTime()) / 60000));
+
 // ── Who is told ──────────────────────────────────────────────────────────
 // Shoban is always notified. Both frozen screens say so in their own words,
 // so it is a LIST in the settings rather than a rule in code, and the list
@@ -233,12 +260,17 @@ async function tellThem(escalation, kinds) {
 
     // The socket first. It is what somebody with dChat open actually sees,
     // and it costs nothing when nobody is listening.
+    // The reference and nothing a person typed. A toast pops up on a screen
+    // somebody may not be sitting in front of, so it carries what the email
+    // carries: that there is one, and which one.
     const payload = {
         escalation_id: Number(escalation.escalation_id),
         reference: referenceOf(escalation.escalation_id),
         team_id: Number(escalation.team_id),
         status: escalation.status,
         urgency: escalation.urgency,
+        // So a tab does not pop a toast at the person who just raised it.
+        raised_by_key: escalation.raised_by_key,
     };
     bus.toTeam(escalation.team_id, kinds.team, payload);
     bus.toMembers(empIds.map((id) => `e:${id}`), kinds.person, payload);
@@ -295,6 +327,19 @@ function present(row, actor, names) {
         conversation_id: row.conversation_id === null ? null : Number(row.conversation_id),
         conversation_name: row.conversation_name || null,
         conversation_kind: row.conversation_kind || null,
+        // WHERE IT CAME FROM, in pieces rather than in a sentence. "You
+        // raised it in Team meeting" was wrong on both halves: an
+        // escalation raised inside a chat was not raised "in" a team, and
+        // "Team meeting" without the client it belongs to is a name three
+        // clients could share. The screen builds the sentence; this says
+        // what the sentence is about.
+        //
+        // conversation_with is everybody in that chat except the person
+        // reading and the person who raised it, so the three sentences the
+        // screen needs - mine, yours, somebody else's - can all be told
+        // apart without comparing names.
+        conversation_with: row.conversation_with || null,
+        in_conversation: Boolean(row.in_conversation),
         message_id: row.message_id === null ? null : Number(row.message_id),
         raised_by: raisedBy,
         raised_by_side: row.raised_by_type === "client_user" ? "client" : "dolluz",
@@ -321,15 +366,47 @@ function present(row, actor, names) {
 
 // Owner names and raiser names in one pass, so a page of forty rows is two
 // queries rather than eighty.
-async function decorate(rows) {
+async function decorate(rows, actor) {
     const keys = new Set();
     for (const r of rows) {
         keys.add(r.raised_by_key);
         if (r.owner_emp_id) keys.add(`e:${r.owner_emp_id}`);
     }
+
+    // Who else is in the chat each one came from. One query for the page,
+    // and none at all when nothing on it came from a chat. The ids are the
+    // ones load() and the list already pulled through the wall, so this
+    // reads no membership nobody checked.
+    const me = actor ? conv.memberKeyOf(actor) : null;
+    const fromChat = rows
+        .filter((r) => r.conversation_id)
+        .map((r) => Number(r.conversation_id));
+
+    let members = new Map();
+    if (fromChat.length) {
+        try {
+            members = await conv.memberKeysOfMany([...new Set(fromChat)]);
+            for (const list of members.values()) {
+                for (const m of list) keys.add(m.member_key);
+            }
+        } catch (e) {
+            // A sentence that says less is better than a screen that does
+            // not load. It falls back to the team wording.
+            console.error("escalation chat members could not be read:", e.message);
+        }
+    }
+
     const names = await namerFor([...keys]);
     for (const r of rows) {
         if (r.owner_emp_id) r.owner_name = names(`e:${r.owner_emp_id}`);
+
+        const inRoom = r.conversation_id ? (members.get(Number(r.conversation_id)) || []) : [];
+        r.in_conversation = inRoom.some((m) => m.member_key === me);
+        const others = inRoom
+            .filter((m) => m.member_key !== me && m.member_key !== r.raised_by_key)
+            .map((m) => names(m.member_key))
+            .filter(Boolean);
+        r.conversation_with = others.length ? others.join(" and ") : null;
     }
     return names;
 }
@@ -376,7 +453,7 @@ router.get("/", handle(async (req, res) => {
 
     const more = rows.length > PAGE;
     const page = more ? rows.slice(0, PAGE) : rows;
-    const names = await decorate(page);
+    const names = await decorate(page, req.actor);
 
     // The counts are over everything the wall allows, not over this page.
     const tallies = await q(
@@ -474,8 +551,13 @@ router.post("/", handle(async (req, res) => {
         email: true,
     });
     await note(id, "notified", "system", { people: told.length });
+    await logIt(req, row, "escalation_raised", {
+        urgency: row.urgency,
+        from_chat: Boolean(conversationId),
+        notified: told.length,
+    });
 
-    const names = await decorate([row]);
+    const names = await decorate([row], req.actor);
     res.status(201).json({ escalation: present(row, req.actor, names) });
 }));
 
@@ -488,13 +570,23 @@ router.get("/:id", handle(async (req, res) => {
     const row = await load(req, req.params.id);
     if (!row) return missing(res);
 
-    const names = await decorate([row]);
+    const names = await decorate([row], req.actor);
     const escalation = present(row, req.actor, names);
 
+    // THE TIMELINE A CLIENT READS IS NOT THE WHOLE TIMELINE.
+    //
+    // The note bodies were already kept from them, and the screen was
+    // right: no note text ever reached a client. The LINE still did.
+    // "Pavithran V V added an internal note" told the client an internal
+    // note exists, which is the one thing the frozen F2 screen says they
+    // must never learn. Filtered in SQL, so the row is never selected
+    // rather than selected and dropped later.
+    const hideNotes = req.actor.kind !== "employee";
     const events = await q(
         `SELECT event_id, kind, actor_type, actor_id, detail, created_time
            FROM escalation_event
           WHERE escalation_id = ?
+            ${hideNotes ? "AND kind <> 'note_added'" : ""}
           ORDER BY event_id`,
         [row.escalation_id]
     );
@@ -591,12 +683,19 @@ router.delete("/:id", handle(async (req, res) => {
         [conv.memberKeyOf(req.actor), row.escalation_id]
     );
 
+    await logIt(req, row, "escalation_withdrawn", {
+        minutes: minutesSince(row.raised_time),
+    });
+
+    await reviews.closeReviewsFor(row.escalation_id, "withdrawn", req);
+
     bus.toTeam(row.team_id, "escalation:updated", {
         escalation_id: Number(row.escalation_id),
         reference: referenceOf(row.escalation_id),
         team_id: Number(row.team_id),
         status: "withdrawn",
         urgency: row.urgency,
+        raised_by_key: row.raised_by_key,
     });
 
     res.json({ ok: true });
@@ -624,19 +723,41 @@ router.post("/:id/acknowledge", requireAdmin, handle(async (req, res) => {
         return bad(res, "That escalation has already been picked up.");
     }
 
+    // ACKNOWLEDGING TAKES IT. "Owner: nobody yet" on an escalation somebody
+    // has just picked up is a lie the screen tells about itself: the person
+    // who said "I have this" is the owner until they hand it on. IFNULL, so
+    // an owner set deliberately before the acknowledgement is not overwritten
+    // by whoever happens to press the button.
+    const takesIt = !row.owner_emp_id;
+
     await q(
         `UPDATE escalation
             SET status = 'acknowledged', acknowledged_by = ?, acknowledged_time = NOW(3),
+                owner_emp_id = IFNULL(owner_emp_id, ?),
+                owner_set_by = IFNULL(owner_set_by, ?),
+                owner_set_time = IFNULL(owner_set_time, NOW(3)),
                 updated_by = ?
           WHERE escalation_id = ? AND status = 'open'`,
-        [req.actor.emp_id, req.actor.emp_id, row.escalation_id]
+        [req.actor.emp_id, req.actor.emp_id, req.actor.emp_id, req.actor.emp_id,
+         row.escalation_id]
     );
 
     await note(row.escalation_id, "acknowledged", req.actor);
+    // A second line, not a silent change. Every owner change is in the
+    // timeline, and one that happened as a side effect of a button labelled
+    // something else is the one that most needs to be.
+    if (takesIt) {
+        await note(row.escalation_id, "owner_set", req.actor,
+            { owner: req.actor.emp_id, with_acknowledgement: true });
+    }
+    await logIt(req, row, "escalation_acknowledged", {
+        took_ownership: takesIt,
+        minutes: minutesSince(row.raised_time),
+    });
     const fresh = await load(req, row.escalation_id);
     await tellThem(fresh, { team: "escalation:updated", person: "escalation:updated", email: false });
 
-    const names = await decorate([fresh]);
+    const names = await decorate([fresh], req.actor);
     res.json({ escalation: present(fresh, req.actor, names) });
 }));
 
@@ -668,11 +789,12 @@ router.post("/:id/owner", requireAdmin, handle(async (req, res) => {
     // The id, not the name. A timeline row is read by people reviewing an
     // incident and it carries identifiers, never anything a person typed.
     await note(row.escalation_id, "owner_set", req.actor, { owner: empId || null });
+    await logIt(req, row, "escalation_owner_set", { owner: empId || null });
 
     const fresh = await load(req, row.escalation_id);
     await tellThem(fresh, { team: "escalation:updated", person: "escalation:updated", email: false });
 
-    const names = await decorate([fresh]);
+    const names = await decorate([fresh], req.actor);
     res.json({ escalation: present(fresh, req.actor, names) });
 }));
 
@@ -727,10 +849,19 @@ router.post("/:id/resolve", requireAdmin, handle(async (req, res) => {
         });
     }
 
+    await logIt(req, row, "escalation_resolved", {
+        minutes: minutesSince(row.raised_time),
+        told_in_chat: Boolean(row.conversation_id),
+    });
+
+    // The reason anybody may read a private chat for this escalation has
+    // just gone. See server/review/close.js.
+    await reviews.closeReviewsFor(row.escalation_id, "resolved", req);
+
     const fresh = await load(req, row.escalation_id);
     await tellThem(fresh, { team: "escalation:updated", person: "escalation:updated", email: false });
 
-    const names = await decorate([fresh]);
+    const names = await decorate([fresh], req.actor);
     res.json({ escalation: present(fresh, req.actor, names) });
 }));
 
@@ -754,10 +885,13 @@ router.post("/:id/reopen", requireAdmin, handle(async (req, res) => {
     );
 
     await note(row.escalation_id, "reopened", req.actor);
+    await logIt(req, row, "escalation_reopened", {
+        times: Number(row.reopened_count || 0) + 1,
+    });
     const fresh = await load(req, row.escalation_id);
     await tellThem(fresh, { team: "escalation:updated", person: "escalation:updated", email: true });
 
-    const names = await decorate([fresh]);
+    const names = await decorate([fresh], req.actor);
     res.json({ escalation: present(fresh, req.actor, names) });
 }));
 
@@ -781,6 +915,8 @@ router.post("/:id/notes", requireAdmin, handle(async (req, res) => {
     // detail column is read by people reviewing an incident and it carries
     // identifiers and counts, never anything a person typed.
     await note(row.escalation_id, "note_added", req.actor, { note_id: Number(made.insertId) });
+    // That one was written, never what it says.
+    await logIt(req, row, "escalation_note_added", { note_id: Number(made.insertId) });
 
     res.status(201).json({
         note: {

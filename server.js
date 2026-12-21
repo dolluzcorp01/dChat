@@ -412,6 +412,11 @@ app.use("/api/v1/escalations", require("./src/backend_routes/Escalations_server"
 // screens changing the same rows with two sets of rules.
 app.use("/api/v1/admin", require("./src/backend_routes/Admin_server"));
 
+// The other half of the private chat review: the two people in the chat
+// answering. NOT an admin router, because neither of them is an admin and
+// the Command centre's routes answer them 404. See Review_server.js.
+app.use("/api/v1/reviews", require("./src/backend_routes/Review_server"));
+
 app.use("/api/v1/search", require("./src/backend_routes/Search_server"));
 app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 
@@ -430,6 +435,18 @@ app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
     });
     setTimeout(sweep, 30 * 1000).unref();
     setInterval(sweep, 6 * 60 * 60 * 1000).unref();
+}
+
+// A private chat review that nobody closed. Every thirty seconds rather
+// than every six hours: this one is somebody else's messages on a screen,
+// and the two people in that chat are watching a banner that says so.
+{
+    const reviews = require("./server/review/expiry");
+    const sweep = () => reviews.tick().then((n) => {
+        if (n) console.log(`🧹 closed ${n} private chat review${n === 1 ? "" : "s"} whose time ran out`);
+    }).catch((e) => console.error("review expiry sweep failed:", e.message));
+    setTimeout(sweep, 20 * 1000).unref();
+    setInterval(sweep, 30 * 1000).unref();
 }
 
 // Files that were uploaded and never sent. Same shape, same reasoning; the

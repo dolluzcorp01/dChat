@@ -56,13 +56,25 @@ const CONVERSATIONS = {
     301: { conversation_id: 301, kind: "dm", team_id: 11, client_id: 1 },
     302: { conversation_id: 302, kind: "channel", team_id: 11, client_id: 1 },
 };
+// Raised four days ago, so a seven day window reaches back past it.
+const RAISED = new Date(Date.now() - 4 * 86400000);
 const ESCALATIONS = {
-    1: { escalation_id: 1, status: "open", team_id: 11, urgency: "normal" },
-    2: { escalation_id: 2, status: "resolved", team_id: 11, urgency: "normal" },
-    3: { escalation_id: 3, status: "open", team_id: 21, urgency: "normal" },
+    1: { escalation_id: 1, status: "open", team_id: 11, urgency: "normal", created_time: RAISED, resolved_time: null, deleted_time: null },
+    2: { escalation_id: 2, status: "resolved", team_id: 11, urgency: "normal", created_time: RAISED, resolved_time: new Date(), deleted_time: null },
+    3: { escalation_id: 3, status: "open", team_id: 21, urgency: "normal", created_time: RAISED, resolved_time: null, deleted_time: null },
 };
 
 let REQUESTS = {};
+// Who is in the chat under review, and what each of them has answered.
+// A one to one chat has two people, so a review has two answers, and
+// "allowed" means both of them.
+const MEMBERS = {
+    301: [{ member_key: "e:TEST_EMP1" }, { member_key: "c:101" }],
+    302: [{ member_key: "e:TEST_EMP1" }, { member_key: "e:TEST_EMP2" }],
+};
+let ANSWERS = [];
+// A reading that has already happened, when a test wants one.
+let SESSIONS = [];
 let QUERIES = [];
 let WRITES = [];
 const wrote = (fragment) => WRITES.filter((w) => w.sql.includes(fragment));
@@ -73,10 +85,17 @@ function answer(sql, params) {
 
     if (/^INSERT|^UPDATE|^DELETE/i.test(s)) {
         WRITES.push({ sql: s, params });
+        if (/INSERT INTO dm_review_answer/.test(s)) {
+            ANSWERS = ANSWERS.filter(
+                (a) => !(Number(a.request_id) === Number(params[0]) && a.member_key === params[1])
+            );
+            ANSWERS.push({ request_id: Number(params[0]), member_key: params[1], answer: params[2] });
+            return { insertId: 1, affectedRows: 1 };
+        }
         if (/INSERT INTO dm_review_request/.test(s)) {
             REQUESTS[7] = {
                 request_id: 7, conversation_id: Number(params[0]), escalation_id: Number(params[1]),
-                requested_by: params[2], status: params[4], age_hours: 0,
+                requested_by: params[2], reason: params[3], status: params[4], age_hours: 0,
             };
             return { insertId: 7, affectedRows: 1 };
         }
@@ -117,6 +136,12 @@ function answer(sql, params) {
         const e = ESCALATIONS[Number(params[0])];
         return e ? [e] : [];
     }
+    // The admin's own list asks for ids by who made the request.
+    if (/FROM dm_review_request r/.test(s) && /r.requested_by = \?/.test(s)) {
+        return Object.values(REQUESTS)
+            .filter((r) => r.requested_by === params[0])
+            .map((r) => ({ request_id: r.request_id }));
+    }
     if (/FROM dm_review_request r/.test(s)) {
         const r = REQUESTS[Number(params[0])];
         if (!r) return [];
@@ -127,7 +152,19 @@ function answer(sql, params) {
             team_id: c.team_id, client_id: c.client_id, created_time: new Date(),
         }];
     }
-    if (/FROM conversation_member/.test(s)) return [];
+    if (/FROM dm_review_session/.test(s)) {
+        return SESSIONS.filter((x) => Number(x.request_id) === Number(params[0]));
+    }
+    if (/FROM dm_review_answer/.test(s)) {
+        return ANSWERS.filter((a) => Number(a.request_id) === Number(params[0]))
+            .map((a) => ({ ...a, note: a.note || null, answered_time: new Date() }));
+    }
+    if (/FROM conversation_member/.test(s)) {
+        // conv.memberKeysOf asks for one conversation's members.
+        const forOne = MEMBERS[Number(params[0])];
+        if (forOne) return forOne.map((m) => ({ ...m, conversation_id: Number(params[0]) }));
+        return [];
+    }
     if (/FROM message m/.test(s)) return [];
     if (/FROM message_attachment/.test(s)) return [];
     if (/FROM setting/.test(s)) return [];
@@ -206,7 +243,17 @@ preload(path.join("..", "..", "auth", "dadmin"), {
 preload(path.join("..", "..", "..", "src", "backend_routes", "utils", "mailer"), {
     sendTemplate: async () => ({ ok: true }), TEMPLATES: {},
 });
+// Everything said over the socket, captured. What is NOT in it matters
+// more than what is: the two people are never told the admin's reason.
+let TOLD = [];
+preload(path.join("..", "..", "realtime", "bus"), {
+    set: () => {},
+    toTeam: () => {},
+    toMembers: (keys, event, payload) => TOLD.push({ keys, event, payload }),
+    isAttached: () => true,
+});
 
+const audit = require("../../../src/backend_routes/utils/audit");
 const express = require("express");
 const admin = require("../../../src/backend_routes/Admin_server");
 
@@ -236,6 +283,7 @@ async function as(base, who, method, pathname, body) {
     CALLER = WHO[who];
     QUERIES = [];
     WRITES = [];
+    TOLD = [];
     const r = await fetch(`${base}${pathname}`, {
         method,
         headers: body ? { "content-type": "application/json" } : {},
@@ -692,4 +740,428 @@ test("no stop message carries an unescaped apostrophe", () => {
             assert.equal(quotes % 2, 0, `${file}: odd number of quotes in: ${line.trim()}`);
         }
     }
+});
+
+// ============================================================================
+//  ASK FIRST: the two people in the chat decide, not the admin.
+//
+//  These are the promises the screen makes them. Both have to allow it.
+//  One decline stops it. Nobody but an urgent escalation can go ahead
+//  without an answer, and only after the wait, and it is called an
+//  override in the record for ever. None of them is ever shown the reason.
+// ============================================================================
+
+async function askFor(base, { escalation = 1 } = {}) {
+    return as(base, "admin", "POST", "/dm-review", {
+        conversation_id: 301, escalation_id: escalation,
+        reason: "check what was agreed on the report date",
+    });
+}
+
+test("asking tells both people and the admin, and never the reason", async () => {
+    ANSWERS = [];
+    await withApp(async (base) => {
+        const r = await askFor(base);
+        assert.equal(r.status, 201);
+
+        const said = TOLD.filter((t) => t.event === "dm_review:requested");
+        assert.ok(said.length >= 2, "the two people and the admin are all told");
+
+        const toThem = said.find((t) => t.keys.includes("c:101"));
+        assert.ok(toThem, "the client in the chat was not told");
+        assert.ok(toThem.keys.includes("e:TEST_EMP1"), "the employee in the chat was not told");
+
+        for (const t of said) {
+            const text = JSON.stringify(t.payload);
+            assert.ok(!/report date/.test(text), `the reason was sent over the socket: ${text}`);
+            assert.ok(!/reason/.test(text), `a reason field was sent over the socket: ${text}`);
+        }
+    });
+});
+
+test("one answer is not enough: it stays waiting, and says on whom", async () => {
+    ANSWERS = [{ request_id: 7, member_key: "c:101", answer: "allow" }];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review/7");
+        assert.equal(r.status, 200);
+        assert.equal(r.body.review.state, "waiting");
+        assert.equal(r.body.review.may_open, false);
+        assert.equal(r.body.review.waiting_on.length, 1);
+        assert.match(r.body.review.blocked_because, /Waiting for/);
+
+        const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
+        assert.equal(open.status, 409);
+        assert.equal(wrote("INSERT INTO dm_review_session").length, 0);
+    });
+});
+
+test("both allow, and only then may it be opened", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
+    ];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review/7");
+        assert.equal(r.body.review.state, "allowed");
+        assert.equal(r.body.review.may_open, true);
+        assert.equal(r.body.review.blocked_because, "");
+
+        const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
+        assert.equal(open.status, 200);
+        assert.equal(open.body.readOnly, true);
+        assert.equal(wrote("INSERT INTO dm_review_session").length, 1);
+        // It closes itself: the row carries when.
+        assert.match(wrote("INSERT INTO dm_review_session")[0].sql, /expires_time/);
+        assert.match(wrote("INSERT INTO dm_review_session")[0].sql, /DATE_ADD\(NOW\(3\), INTERVAL \? MINUTE\)/);
+        // And both people are told it is being read.
+        assert.ok(TOLD.some((t) => t.event === "dm_review:opened" && t.keys.includes("c:101")));
+    });
+});
+
+test("one decline stops it, and the screen says who and what to do instead", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "decline" },
+    ];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review/7");
+        assert.equal(r.body.review.state, "declined");
+        assert.equal(r.body.review.may_open, false);
+        assert.equal(r.body.review.may_override, false);
+        assert.match(r.body.review.blocked_because, /declined/);
+
+        const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
+        assert.equal(open.status, 409);
+        assert.equal(wrote("INSERT INTO dm_review_session").length, 0,
+            "a declined chat was opened anyway");
+    });
+});
+
+test("a normal escalation has no override, however long nobody answers", async () => {
+    ANSWERS = [];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review/7");
+        assert.equal(r.body.review.may_override, false);
+        assert.match(r.body.review.blocked_because, /urgent/);
+    });
+});
+
+test("the wait comes from Settings, so it can be two minutes locally", () => {
+    assert.match(SOURCE, /getSetting\("private_chat_review_wait_minutes"\)/);
+    assert.match(SOURCE, /getSetting\("private_chat_review_open_minutes"\)/);
+    const DEFAULTS = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "utils", "settings.js"), "utf8");
+    assert.match(DEFAULTS, /private_chat_review_wait_minutes/);
+    assert.match(DEFAULTS, /private_chat_review_open_minutes/);
+});
+
+test("the override is its own word in the record, not an approval", () => {
+    assert.match(SOURCE, /dm_review_overridden/);
+    assert.match(SOURCE, /status = "opened_unanswered"/);
+    assert.match(AUDIT_SOURCE, /dm_review_overridden/);
+});
+
+test("every step of a review is an action the audit log can name", () => {
+    for (const action of [
+        "dm_review_requested", "dm_review_answered", "dm_review_opened",
+        "dm_review_closed", "dm_review_overridden",
+    ]) {
+        assert.match(AUDIT_SOURCE, new RegExp(action), `${action} has no words`);
+    }
+});
+
+// ── The other side: the two people's own routes ──────────────────────────
+
+test("the people's routes are scoped to the chat they are in, in SQL", () => {
+    const REVIEW = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
+    // Every read is fenced by membership of the conversation, bound as a
+    // parameter, not filtered in JavaScript afterwards.
+    assert.match(REVIEW, /FROM conversation_member cm/);
+    assert.match(REVIEW, /cm\.member_key = \?/);
+    assert.match(REVIEW, /removed_time IS NULL/);
+    // The reason is never selected, so it cannot be sent by accident.
+    assert.ok(!/r\.reason/.test(REVIEW), "the people's routes read the admin's reason");
+    // And it is not an admin router: a client has to be able to answer.
+    assert.ok(!/requireSuperAdmin/.test(REVIEW));
+});
+
+test("an answer cannot change a reading that has already happened", () => {
+    const REVIEW = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
+    assert.match(REVIEW, /FROM dm_review_session WHERE request_id = \?/);
+    assert.match(REVIEW, /already been opened/);
+});
+
+test("a review that nobody closed closes itself, and the record says the clock did it", () => {
+    const SWEEP = fs.readFileSync(
+        path.join(ROOT, "server", "review", "expiry.js"), "utf8");
+    assert.match(SWEEP, /ended_reason = 'expired'/);
+    assert.match(SWEEP, /by: "timer"/);
+    assert.match(SWEEP, /dm_review_closed/);
+    assert.match(SWEEP, /expires_time <= NOW\(3\)/);
+    // The server actually runs it.
+    const SERVER = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
+    assert.match(SERVER, /review\/expiry/);
+});
+
+// ============================================================================
+//  ASKING LEAVES A RECORD THE ADMIN CAN SEE.
+//
+//  Sir asked to read a chat and the screen went blank: no request, no
+//  state, nobody's answer, no way back to the Open button, and nothing at
+//  all after a reload. These pin the list that fixes it, and the rule
+//  underneath it: a request that could not be told to anybody is not left
+//  lying in the table pretending it was asked.
+// ============================================================================
+
+test("your own requests come back after a reload, with what became of each", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
+    ];
+    SESSIONS = [];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review");
+        assert.equal(r.status, 200);
+        assert.equal(r.body.reviews.length, 1);
+
+        const row = r.body.reviews[0];
+        assert.equal(row.request_id, 7);
+        assert.equal(row.word, "Allowed");
+        assert.equal(row.may_open, true);
+        assert.ok(row.asked_time, "the list does not say when it was asked");
+        assert.equal(row.people.length, 2);
+        // The admin's own reason, on the admin's own list.
+        assert.match(row.reason, /report date/);
+    });
+});
+
+test("the list is only your own requests, never another admin's", async () => {
+    ANSWERS = [];
+    SESSIONS = [];
+    await withApp(async (base) => {
+        await askFor(base);
+        // The same request, read by a different super admin.
+        CALLER = { actor: { ...PEOPLE.TEST_ADMIN, emp_id: "TEST_OTHER" }, teams: [11, 21] };
+        const r = await fetch(`${base}/dm-review`);
+        const said = await r.json();
+        assert.equal(r.status, 200);
+        assert.equal(said.reviews.length, 0, "another admin's request was listed");
+    });
+});
+
+test("a chat being read now says Open, and says when it closes itself", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
+    ];
+    SESSIONS = [{
+        request_id: 7, session_id: 31, opened_by: "TEST_ADMIN",
+        opened_time: new Date(), ended_time: null, ended_reason: null,
+        expires_time: new Date(Date.now() + 600000), messages_shown: 12, closes_in: 600,
+    }];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review");
+        const row = r.body.reviews[0];
+        assert.equal(row.word, "Open");
+        assert.equal(row.session.open_now, true);
+        assert.ok(row.session.seconds_open_left > 0);
+    });
+});
+
+test("one that ran out of time says Expired, not Closed", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
+    ];
+    SESSIONS = [{
+        request_id: 7, session_id: 32, opened_by: "TEST_ADMIN",
+        opened_time: new Date(Date.now() - 3600000),
+        ended_time: new Date(Date.now() - 1800000), ended_reason: "expired",
+        expires_time: new Date(Date.now() - 1800000), messages_shown: 5, closes_in: -1800,
+    }];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review");
+        assert.equal(r.body.reviews[0].word, "Expired");
+        assert.equal(r.body.reviews[0].session.open_now, false);
+    });
+});
+
+test("one the admin closed says Closed, with how much was read", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
+    ];
+    SESSIONS = [{
+        request_id: 7, session_id: 33, opened_by: "TEST_ADMIN",
+        opened_time: new Date(Date.now() - 600000),
+        ended_time: new Date(), ended_reason: "closed",
+        expires_time: new Date(Date.now() + 600000), messages_shown: 9, closes_in: 600,
+    }];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "GET", "/dm-review");
+        assert.equal(r.body.reviews[0].word, "Closed");
+        assert.equal(r.body.reviews[0].session.messages_shown, 9);
+    });
+});
+
+test("a request that could not be told to anybody is not left behind", () => {
+    // The real case: the consent table did not exist yet, the insert
+    // succeeded and everything after it failed. The admin saw an error and
+    // the two people were never told, but the row sat in the table looking
+    // like a request that had been made.
+    const block = SOURCE.slice(SOURCE.indexOf("INSERT INTO dm_review_request"));
+    assert.match(block.slice(0, 1800), /DELETE FROM dm_review_request WHERE request_id = \?/);
+    assert.match(block.slice(0, 1800), /catch \(e\)/);
+});
+
+// ── Addresses, roles, and India time ─────────────────────────────────────
+
+test("one machine is one address, however the connection arrived", () => {
+    assert.equal(audit.plainAddress("::1"), "127.0.0.1");
+    assert.equal(audit.plainAddress("0:0:0:0:0:0:0:1"), "127.0.0.1");
+    assert.equal(audit.plainAddress("::ffff:127.0.0.1"), "127.0.0.1");
+    assert.equal(audit.plainAddress("::ffff:10.0.0.4"), "10.0.0.4");
+    assert.equal(audit.plainAddress("203.0.113.9"), "203.0.113.9");
+    assert.equal(audit.plainAddress(""), null);
+    assert.equal(audit.plainAddress(null), null);
+    // Old rows are tidied on the way out as well, not only new ones.
+    assert.match(SOURCE, /ip: audit\.plainAddress\(r\.ip\)/);
+});
+
+test("the presence report shows the dChat role, not the word Employee", () => {
+    assert.ok(!/role: "Employee"/.test(SOURCE), "the role is still hardcoded");
+    assert.match(SOURCE, /Sub Admin/);
+    assert.match(SOURCE, /rolerFor/);
+});
+
+// ============================================================================
+//  A REVIEW READS THE ESCALATION, NOT THE WHOLE CHAT.
+//
+//  Sir opened a review for an escalation raised on the 21st and was shown
+//  messages from the 18th belonging to a different escalation. Nobody
+//  asked for those. The window now runs from a few days before the
+//  escalation was raised to when it was resolved, and the dates are shown
+//  on screen and written into the audit row.
+// ============================================================================
+
+test("only the days around the escalation are read, and the dates are recorded", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
+    ];
+    SESSIONS = [];
+    await withApp(async (base) => {
+        await askFor(base);
+        const r = await as(base, "admin", "POST", "/dm-review/7/open", {});
+        assert.equal(r.status, 200);
+
+        // The read is fenced in SQL, with the dates bound as parameters.
+        const read = QUERIES.find((x) => /FROM message m/.test(x.sql));
+        assert.ok(read, "no message read to look at");
+        assert.match(read.sql, /m\.created_time >= \? AND m\.created_time <= \?/);
+        assert.equal(read.params.length, 3, "the window is not bound as parameters");
+        const [, from, to] = read.params;
+        assert.ok(from instanceof Date && to instanceof Date);
+        assert.ok(from < to, "the window runs backwards");
+
+        // Seven days by default, and the window ends no later than now.
+        const days = Math.round((to - from) / 86400000);
+        assert.ok(days >= 7 && days <= 8, `the window is ${days} days wide`);
+
+        // And the screen is told, in the format every screen uses.
+        assert.match(r.body.window.words, /^Showing \d{2}\/\d{2}\/\d{4} to \d{2}\/\d{2}\/\d{4}$/);
+
+        // The audit row says what was shown.
+        const logged = wrote("INSERT INTO audit_log")
+            .map((w) => String(w.params.join(" ")))
+            .find((x) => x.includes("dm_review_opened"));
+        assert.ok(logged, "the opening was not logged");
+        assert.match(logged, /"days_before":7/);
+        assert.match(logged, /"from":"\d{2}\/\d{2}\/\d{4}"/);
+        assert.match(logged, /"to":"\d{2}\/\d{2}\/\d{4}"/);
+    });
+});
+
+test("how far back is a setting, and it cannot be pushed outside 1 to 30 days", () => {
+    assert.match(SOURCE, /getSetting\("private_chat_review_days_before"\)/);
+    assert.match(SOURCE, /Math\.min\(30, Math\.max\(1, Math\.round\(n\)\)\)/);
+    const DEFAULTS = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "utils", "settings.js"), "utf8");
+    assert.match(DEFAULTS, /private_chat_review_days_before: "7"/);
+});
+
+test("a message dChat wrote itself is signed dChat in the review, not system", () => {
+    assert.match(SOURCE, /senderName/);
+    assert.match(SOURCE, /startsWith\("system"\) \? "dChat"/);
+});
+
+// ── An escalation that is over ───────────────────────────────────────────
+
+test("a resolved escalation cannot be read, whoever allowed what", async () => {
+    ANSWERS = [
+        { request_id: 7, member_key: "c:101", answer: "allow" },
+        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
+    ];
+    SESSIONS = [];
+    await withApp(async (base) => {
+        await askFor(base);
+        // The escalation is resolved after the request was made.
+        ESCALATIONS[1].status = "resolved";
+        try {
+            const got = await as(base, "admin", "GET", "/dm-review/7");
+            assert.equal(got.body.review.may_open, false);
+            assert.equal(got.body.review.escalation_over, "resolved");
+            assert.match(got.body.review.blocked_because, /no longer be read/);
+
+            const list = await as(base, "admin", "GET", "/dm-review");
+            assert.equal(list.body.reviews[0].word, "Closed: escalation resolved");
+
+            const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
+            assert.ok(open.status >= 400, "a resolved escalation opened a chat");
+            assert.equal(wrote("INSERT INTO dm_review_session").length, 0);
+        } finally {
+            ESCALATIONS[1].status = "open";
+        }
+    });
+});
+
+test("resolving or withdrawing an escalation closes its reviews and says why", () => {
+    const CLOSE = fs.readFileSync(
+        path.join(ROOT, "server", "review", "close.js"), "utf8");
+    assert.match(CLOSE, /ended_reason = 'closed'/);
+    assert.match(CLOSE, /by: "escalation"/);
+    assert.match(CLOSE, /dm_review:closed/);
+    assert.match(CLOSE, /dm_review_closed/);
+    // Nothing is deleted: what was asked and what was read both stay.
+    assert.ok(!/DELETE FROM dm_review/.test(CLOSE));
+
+    const ESC = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "Escalations_server.js"), "utf8");
+    assert.match(ESC, /closeReviewsFor\(row\.escalation_id, "resolved", req\)/);
+    assert.match(ESC, /closeReviewsFor\(row\.escalation_id, "withdrawn", req\)/);
+
+    // And the two people stop being asked.
+    const REVIEW = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
+    assert.match(REVIEW, /escalation_gone/);
+});
+
+test("an answer may be changed until the chat is opened, and not after", () => {
+    const REVIEW = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
+    // The flag the band reads, and the refusal behind it. Both, because a
+    // hidden button is a courtesy and the refusal is the rule.
+    assert.match(REVIEW, /can_change/);
+    assert.match(REVIEW, /everOpened/);
+    assert.match(REVIEW, /already been opened/);
 });

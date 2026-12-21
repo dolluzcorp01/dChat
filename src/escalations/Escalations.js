@@ -77,6 +77,14 @@ export default function Escalations() {
 
     const [raising, setRaising] = useState(false);
 
+    // THE OPEN CARD HAS TO MOVE AS WELL. The socket used to reload only the
+    // list, so a client sitting on an open escalation watched its header
+    // change to "Resolved in 5 min" while the timeline underneath still
+    // said "Waiting for acknowledgement", the resolution never appeared,
+    // and "Withdraw it" was still offered on something already closed.
+    // Every viewer gets the whole card again, not the parts the list knows.
+    const [pulse, setPulse] = useState(0);
+
     const load = useCallback(async () => {
         try {
             const search = new URLSearchParams();
@@ -102,7 +110,7 @@ export default function Escalations() {
     useEffect(() => {
         const socket = getSocket();
         if (!socket) return undefined;
-        const again = () => load();
+        const again = () => { load(); setPulse((n) => n + 1); };
         socket.on("escalation:new", again);
         socket.on("escalation:updated", again);
         return () => {
@@ -168,6 +176,7 @@ export default function Escalations() {
                                 item={item}
                                 open={openId === item.escalation_id}
                                 administer={administer}
+                                pulse={pulse}
                                 onToggle={() =>
                                     change("open", openId === item.escalation_id ? null : item.escalation_id)}
                                 onChanged={load}
@@ -222,7 +231,7 @@ export default function Escalations() {
 
 // ── One row, which opens into the detail ─────────────────────────────────
 
-function Item({ item, open, administer, onToggle, onChanged, onOpenChat }) {
+function Item({ item, open, administer, pulse, onToggle, onChanged, onOpenChat }) {
     return (
         <li className={`dz-esc-item${open ? " is-open" : ""} is-${item.status}`}>
             <button type="button" className="dz-esc-row" onClick={onToggle} aria-expanded={open}>
@@ -240,15 +249,24 @@ function Item({ item, open, administer, onToggle, onChanged, onOpenChat }) {
             </button>
 
             <p className="dz-esc-sub">
-                {item.raised_by_me ? "You raised it" : `${item.raised_by} raised it`}
-                {item.team_name ? ` in ${item.team_name}` : ""}
+                {whereFrom(item)}
                 {item.owner_name ? ` - owner ${item.owner_name}` : ""}
+                {/* The team as a tag, not as the end of the sentence. A
+                    team name on its own is a name three clients could
+                    share; with the client in front of it, it is an
+                    address. */}
+                {item.team_name && (
+                    <span className="dz-esc-tag">
+                        {item.client_name ? `${item.client_name} - ` : ""}{item.team_name}
+                    </span>
+                )}
             </p>
 
             {open && (
                 <Detail
                     id={item.escalation_id}
                     administer={administer}
+                    pulse={pulse}
                     onChanged={onChanged}
                     onOpenChat={item.conversation_id ? onOpenChat : null}
                 />
@@ -259,7 +277,7 @@ function Item({ item, open, administer, onToggle, onChanged, onOpenChat }) {
 
 // ── The detail, loaded when a row is opened ──────────────────────────────
 
-function Detail({ id, administer, onChanged, onOpenChat }) {
+function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
     const [state, setState] = useState(null);
     const [trouble, setTrouble] = useState("");
     const [busy, setBusy] = useState("");
@@ -281,7 +299,13 @@ function Detail({ id, administer, onChanged, onOpenChat }) {
         } catch (e) {
             setTrouble(e.message);
         }
-    }, [id]);
+        // pulse is not read in here. It is in the dependency list on
+        // purpose: it is the shell's way of saying "ask again", and the
+        // whole answer is re-read rather than patched, so the timeline,
+        // the resolution and the buttons can never disagree with the
+        // status above them.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [id, pulse]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -552,6 +576,46 @@ function Detail({ id, administer, onChanged, onOpenChat }) {
     );
 }
 
+// WHERE IT WAS RAISED, in a sentence.
+//
+// "You raised it in Team meeting" was wrong twice over: an escalation
+// raised inside a chat was not raised "in" a team, and the team name on its
+// own does not say whose team. A chat and a form are two different stories
+// and they get two different sentences. The server sends the pieces:
+// whether it came from a chat, what kind of chat, who else is in it
+// (leaving out the reader and the raiser), and whether the reader is in it.
+export function whereFrom(item) {
+    const mine = item.raised_by_me;
+    const who = mine ? "You" : item.raised_by;
+
+    if (!item.conversation_id) {
+        // From the form on this page. There is no chat, so the team is the
+        // answer to "where", and it is said in full.
+        const place = item.client_name && item.team_name
+            ? `${item.client_name} - ${item.team_name}`
+            : (item.team_name || "");
+        return place ? `${who} raised it in ${place}` : `${who} raised it`;
+    }
+
+    const dm = item.conversation_kind === "dm";
+    const room = item.conversation_name || (dm ? "" : "a chat");
+
+    if (mine) {
+        return dm
+            ? `You raised it from your chat with ${item.conversation_with || "them"}`
+            : `You raised it from ${room}`;
+    }
+    // Somebody else raised it, and the reader is the other half of that
+    // chat. Naming them back to themselves would be odd.
+    if (dm && item.in_conversation) return `${who} raised it from your chat`;
+    if (dm) {
+        return item.conversation_with
+            ? `${who} raised it from a chat with ${item.conversation_with}`
+            : `${who} raised it from a one to one chat`;
+    }
+    return `${who} raised it from ${room}`;
+}
+
 // The timeline in words. The server stores a kind and identifiers; the
 // wording lives here, where somebody changing it can see the sentence.
 function wordFor(line) {
@@ -559,9 +623,13 @@ function wordFor(line) {
         case "raised": return `${line.who} raised it`;
         case "notified": return `Dolluz leadership notified: ${(line.detail || {}).people || 0} people, in app and by email`;
         case "acknowledged": return `${line.who} acknowledged it`;
-        case "owner_set": return (line.detail || {}).owner
-            ? `${line.who} set the owner`
-            : `${line.who} cleared the owner`;
+        case "owner_set": {
+            const d = line.detail || {};
+            if (!d.owner) return `${line.who} cleared the owner`;
+            return d.with_acknowledgement
+                ? `${line.who} took it on`
+                : `${line.who} set the owner`;
+        }
         case "note_added": return `${line.who} added an internal note`;
         case "resolved": return `${line.who} marked it resolved`;
         case "reopened": return `${line.who} reopened it`;

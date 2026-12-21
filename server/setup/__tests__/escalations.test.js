@@ -122,6 +122,27 @@ function answer(sql, params) {
         return visible(s, params).map(decorate);
     }
 
+    // memberKeysOfMany, for the "raised it from your chat with X" sentence.
+    // Answered properly rather than with an empty list, because an empty
+    // list is exactly the bug that wording is fixing.
+    if (/SELECT conversation_id, member_key, member_type, emp_id, client_user_id FROM conversation_member/.test(s)) {
+        const ids = (Array.isArray(params[0]) ? params[0] : [params[0]]).map(Number);
+        const out = [];
+        for (const id of ids) {
+            for (const key of CONV_MEMBERS[id] || []) {
+                const [kind, who] = key.split(":");
+                out.push({
+                    conversation_id: id,
+                    member_key: key,
+                    member_type: kind === "c" ? "client_user" : "employee",
+                    emp_id: kind === "e" ? who : null,
+                    client_user_id: kind === "c" ? Number(who) : null,
+                });
+            }
+        }
+        return out;
+    }
+
     if (/FROM escalation_event/.test(s)) return [];
     if (/FROM escalation_message em/.test(s)) return [];
     if (/FROM escalation_note/.test(s)) return [];
@@ -490,12 +511,14 @@ test("every query is parameterized: no request value is pasted into SQL", () => 
     const queries = SOURCE.match(/q\(\s*`[^`]*`/g) || [];
     assert.ok(queries.length > 10, "there are queries in this file and this test reads them");
     for (const query of queries) {
-        // ${wall.sql} is the one interpolation, and it is a constant built
-        // in this file from literals. Anything else would be a value.
+        // Interpolations are constants built in this file from literals.
+        // Anything else would be a value, and a value is bound.
+        // ${hideNotes ? ...} picks between two fixed strings and is
+        // checked again, both branches, by the test below.
         const interpolations = query.match(/\$\{[^}]*\}/g) || [];
         for (const one of interpolations) {
             assert.ok(
-                /wall\.sql|extra\.join|extra\.length/.test(one),
+                /wall\.sql|extra\.join|extra\.length|hideNotes \?/.test(one),
                 `a query interpolates a value instead of binding it: ${one}`
             );
         }
@@ -560,4 +583,164 @@ test("the settings contract was honoured: the two escalation keys came out of th
     assert.match(SOURCE, /getSetting\("escalation_alerts_to"\)/);
     assert.match(SOURCE, /getSetting\("escalation_email_copy"\)/);
     assert.ok(settings.includes("escalation_always_notify"));
+});
+
+// ── Where it was raised, in enough pieces to make a true sentence ────────
+//
+// The screen used to say "You raised it in Team meeting" for an escalation
+// raised inside a one to one chat. Wrong on both halves: it was raised in a
+// chat, not in a team, and a team name on its own does not say whose team.
+// These pin the pieces the screen builds the sentence from.
+
+test("the raiser is left out of who else is in the chat, and so is the reader", async () => {
+    await withApp(async (base) => {
+        // Escalation 1 came from room 101, whose members are the Alpha
+        // client (who raised it) and TEST EmpOne. Read by the client: the
+        // only name left is the employee's.
+        const mine = await as(base, "client", "GET", "/1");
+        assert.equal(mine.status, 200);
+        assert.equal(mine.body.escalation.conversation_with, "TEST EmpOne");
+        assert.equal(mine.body.escalation.in_conversation, true);
+        assert.equal(mine.body.escalation.raised_by_me, true);
+    });
+});
+
+test("the reader who is the other half of the chat is not named back to themselves", async () => {
+    await withApp(async (base) => {
+        // Same escalation, read by the employee in that room. The raiser is
+        // the client, and the only other member is the reader, so there is
+        // nobody left to name and the screen says "from your chat".
+        const theirs = await as(base, "emp1", "GET", "/1");
+        assert.equal(theirs.status, 200);
+        assert.equal(theirs.body.escalation.conversation_with, null);
+        assert.equal(theirs.body.escalation.in_conversation, true);
+        assert.equal(theirs.body.escalation.raised_by_me, false);
+    });
+});
+
+test("an admin outside the chat is told who is in it, and that they are not", async () => {
+    await withApp(async (base) => {
+        // Escalation 2 came from room 102: EmpOne, who raised it, and
+        // EmpTwo. The admin is in neither, so EmpTwo is the name left.
+        const r = await as(base, "admin", "GET", "/2");
+        assert.equal(r.status, 200);
+        assert.equal(r.body.escalation.conversation_with, "TEST EmpTwo");
+        assert.equal(r.body.escalation.in_conversation, false);
+    });
+});
+
+test("a page of escalations reads the chat members in one query, not one each", async () => {
+    await withApp(async (base) => {
+        const r = await as(base, "admin", "GET", "/");
+        assert.equal(r.status, 200);
+
+        const asked = sent("FROM conversation_member WHERE conversation_id IN");
+        assert.equal(asked.length, 1, "one query per row, not one per page");
+        // And only the rooms that actually exist on the page. An escalation
+        // raised from the form has no conversation and must not put a null
+        // into that list.
+        const ids = asked[0].params[0];
+        assert.deepEqual([...ids].sort((a, b) => a - b), [101, 102, 201]);
+        assert.ok(ids.every((id) => Number.isInteger(id)),
+            "a row with no chat put something that is not an id into the lookup");
+    });
+});
+
+// ── Acknowledging takes it ───────────────────────────────────────────────
+
+test("acknowledging makes the person who did it the owner", async () => {
+    await withApp(async (base) => {
+        const r = await as(base, "admin", "POST", "/1/acknowledge");
+        assert.equal(r.status, 200);
+
+        const update = sent("UPDATE escalation SET status = 'acknowledged'")[0];
+        assert.ok(update, "the acknowledgement did not update the escalation");
+        assert.match(update.sql, /owner_emp_id = IFNULL\(owner_emp_id, \?\)/,
+            "acknowledging left the owner as nobody");
+        assert.match(update.sql, /owner_set_time = IFNULL\(owner_set_time, NOW\(3\)\)/);
+    });
+});
+
+test("an owner set deliberately is not overwritten by whoever acknowledges", async () => {
+    // IFNULL, not an assignment. Proved from the SQL rather than from a
+    // fake's row, because the fake does not implement IFNULL and the
+    // database is the thing being relied on here.
+    const ack = SOURCE.slice(SOURCE.indexOf('router.post("/:id/acknowledge"'));
+    const update = ack.slice(ack.indexOf("UPDATE escalation"), ack.indexOf("WHERE escalation_id"));
+    assert.ok(!/owner_emp_id = \?/.test(update),
+        "acknowledging assigns the owner outright and would take one off somebody");
+});
+
+test("taking it on is written to the timeline, not done silently", async () => {
+    await withApp(async (base) => {
+        await as(base, "admin", "POST", "/1/acknowledge");
+        const events = sent("INSERT INTO escalation_event");
+        const kinds = events.map((e) => e.params[1]);
+        assert.ok(kinds.includes("acknowledged"), "no acknowledgement event");
+        assert.ok(kinds.includes("owner_set"), "the owner changed with nothing in the timeline");
+
+        const owner = events.find((e) => e.params[1] === "owner_set");
+        const detail = JSON.parse(owner.params[4]);
+        assert.equal(detail.owner, "TEST_ADMIN");
+        assert.equal(detail.with_acknowledgement, true);
+    });
+});
+
+// ── The toast ────────────────────────────────────────────────────────────
+
+test("the socket payload carries the reference and nothing anybody typed", () => {
+    // The toast pops up over whatever is on screen, in whatever room that
+    // screen is in. Same rule as the email: the reference, not the title.
+    const start = SOURCE.indexOf("const payload = {");
+    const payload = SOURCE.slice(start, SOURCE.indexOf("};", start));
+    assert.ok(!/title/.test(payload), "the socket payload carries the title");
+    assert.ok(!/resolution/.test(payload), "the socket payload carries the resolution");
+    assert.match(payload, /reference:/);
+    assert.match(payload, /raised_by_key:/,
+        "without the raiser, a toast pops at the person who just raised it");
+});
+
+// ── A client must not even learn that an internal note exists ───────────
+//
+// The note BODIES were kept from clients from the start, and the test
+// above proves it. The timeline line was not: "Pavithran V V added an
+// internal note" appeared on the client's own card on 21 December, which
+// tells them exactly the thing the frozen F2 screen says they must never
+// be told.
+
+test("a client's timeline carries no sign that an internal note was written", async () => {
+    await withApp(async (base) => {
+        await as(base, "client", "GET", "/1");
+        const read = sent("FROM escalation_event")[0];
+        assert.ok(read, "the timeline was not read at all");
+        assert.match(read.sql, /kind <> 'note_added'/,
+            "a client's timeline query would return the note events");
+    });
+});
+
+test("an employee's timeline still holds the note events", async () => {
+    await withApp(async (base) => {
+        await as(base, "emp1", "GET", "/1");
+        const read = sent("FROM escalation_event")[0];
+        assert.ok(!/note_added/.test(read.sql),
+            "the note events were filtered out of an employee's own timeline");
+    });
+});
+
+test("the filter is on who is asking, never on anything in the request", () => {
+    const at = SOURCE.indexOf("const hideNotes");
+    assert.ok(at > 0, "the filter is gone");
+    const line = SOURCE.slice(at, SOURCE.indexOf("\n", at));
+    assert.match(line, /req\.actor\.kind/);
+    assert.ok(!/req\.(body|query|params)/.test(line),
+        "the timeline filter reads something the caller can set");
+});
+
+test("the one conditional fragment in a query is two fixed strings, not a value", () => {
+    const at = SOURCE.indexOf("${hideNotes ?");
+    assert.ok(at > 0, "the fragment is gone, so this guard is stale");
+    const fragment = SOURCE.slice(at, SOURCE.indexOf("}", at) + 1);
+    // Both arms are quoted literals. No variable, no concatenation.
+    assert.match(fragment, /\$\{hideNotes \? "[^"$]*" : ""\}/,
+        `the conditional SQL fragment is not two plain literals: ${fragment}`);
 });

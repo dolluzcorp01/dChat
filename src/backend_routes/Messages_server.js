@@ -259,24 +259,24 @@ async function writeMentions(messageId, conversationId, asked, text) {
 
 // An admin action that is not the sender's own. Kept forever, append only,
 // and it carries ids and a reason only: never the message.
+//
+// IT GOES THROUGH THE SHARED WRITER NOW. This file used to insert its own
+// row, with its own actor format and a free-text action, and the two
+// showed up on the audit screen as different kinds of thing: the Action
+// filter could not find them and the Who column showed an id beside the
+// other writer's names. One writer, one closed list of actions, one actor
+// format. See utils/audit.js.
+const auditLog = require("./utils/audit");
+
 async function audit(req, { action, entity_id, client_id, team_id, detail }) {
-    await q(
-        `INSERT INTO audit_log
-              (actor_type, actor_id, action, entity_type, entity_id,
-               client_id, team_id, detail, ip, user_agent)
-         VALUES (?, ?, ?, 'message', ?, ?, ?, ?, ?, ?)`,
-        [
-            req.actor.kind === "client" ? "client_user" : "employee",
-            conv.memberKeyOf(req.actor),
-            action,
-            String(entity_id),
-            client_id ?? null,
-            team_id ?? null,
-            detail ? JSON.stringify(detail) : null,
-            req.ip ? String(req.ip).slice(0, 45) : null,
-            req.get ? String(req.get("user-agent") || "").slice(0, 255) || null : null,
-        ]
-    );
+    await auditLog.write(req, {
+        action,
+        entity_type: "message",
+        entity_id,
+        client_id: client_id ?? null,
+        team_id: team_id ?? null,
+        detail,
+    });
 }
 
 // ============================================================================
@@ -818,7 +818,7 @@ byMessage.delete("/:id", sendLimiter, async (req, res) => {
 
         if (!mine) {
             await audit(req, {
-                action: "Message deleted by an admin",
+                action: "message_deleted",
                 entity_id: req.message.message_id,
                 client_id: req.conversation.client_id,
                 team_id: req.conversation.team_id,

@@ -20,10 +20,13 @@ import { useSearchParams } from "react-router-dom";
 import {
     FiAlertTriangle, FiDownload, FiExternalLink, FiEye, FiRefreshCw,
 } from "react-icons/fi";
-import { api, downloadFile } from "../api";
+import { api } from "../api";
+import useExport from "../utils/useExport";
 import Dropdown from "../chat/Dropdown";
+import { getSocket } from "../realtime";
+import DateField from "../utils/DateField";
 import "./CommandCentre.css";
-import { when, whenExact, clock } from "../utils/when";
+import { when, whenExact, clock, day } from "../utils/when";
 
 const VIEWS = [
     { value: "overview", label: "Overview" },
@@ -249,6 +252,8 @@ function Presence() {
     const [state, setState] = useState(null);
     const [trouble, setTrouble] = useState("");
     const [busy, setBusy] = useState(false);
+    // Nothing is downloaded by having this on screen. See utils/useExport.
+    const exporting = useExport();
 
     const load = useCallback(async () => {
         setBusy(true);
@@ -268,29 +273,26 @@ function Presence() {
     return (
         <>
             <div className="dz-cc-filters">
-                <label className="dz-cc-field">
-                    <span className="dz-label">From</span>
-                    <input type="date" className="dz-input" value={from} max={to}
-                        onChange={(e) => setFrom(e.target.value)} />
-                </label>
-                <label className="dz-cc-field">
-                    <span className="dz-label">To</span>
-                    <input type="date" className="dz-input" value={to} min={from} max={today()}
-                        onChange={(e) => setTo(e.target.value)} />
-                </label>
+                <DateField id="dz-cc-presence-from" label="From" value={from} max={to} onChange={setFrom} />
+                <DateField id="dz-cc-presence-to" label="To" value={to} min={from} max={today()} onChange={setTo} />
                 <button type="button" className="dz-cc-ghost" onClick={load} disabled={busy}>
                     {busy ? "Reading..." : "Apply"}
                 </button>
                 <button
                     type="button"
                     className="dz-cc-ghost"
-                    onClick={() => downloadFile(`/api/v1/admin/presence.xlsx?from=${from}&to=${to}`)}
+                    disabled={exporting.busy}
+                    onClick={() => exporting.run(`/api/v1/admin/presence.xlsx?from=${from}&to=${to}`)}
                 >
-                    <FiDownload aria-hidden="true" /> Export to Excel
+                    <FiDownload aria-hidden="true" />
+                    {exporting.busy ? "Building the file..." : "Export to Excel"}
                 </button>
             </div>
 
             {trouble && <p className="dz-cc-trouble" role="alert">{trouble}</p>}
+            {exporting.trouble && (
+                <p className="dz-cc-trouble" role="alert">{exporting.trouble}</p>
+            )}
 
             {state && (
                 <>
@@ -315,7 +317,7 @@ function Presence() {
                                     <tr key={`${r.member_key}-${r.date}`}>
                                         <td>{r.name}</td>
                                         <td>{r.role}</td>
-                                        <td>{r.date}</td>
+                                        <td>{day(r.date)}</td>
                                         <td>{clock(r.first_online)}</td>
                                         <td>
                                             {typeof r.last_seen === "string" && /now$/.test(r.last_seen)
@@ -361,6 +363,7 @@ function Audit() {
     const [to, setTo] = useState(today());
     const [state, setState] = useState(null);
     const [trouble, setTrouble] = useState("");
+    const exporting = useExport();
 
     const load = useCallback(async () => {
         try {
@@ -390,30 +393,27 @@ function Audit() {
                         options={options}
                     />
                 </div>
-                <label className="dz-cc-field">
-                    <span className="dz-label">From</span>
-                    <input type="date" className="dz-input" value={from} max={to}
-                        onChange={(e) => setFrom(e.target.value)} />
-                </label>
-                <label className="dz-cc-field">
-                    <span className="dz-label">To</span>
-                    <input type="date" className="dz-input" value={to} min={from}
-                        onChange={(e) => setTo(e.target.value)} />
-                </label>
+                <DateField id="dz-cc-audit-from" label="From" value={from} max={to} onChange={setFrom} />
+                <DateField id="dz-cc-audit-to" label="To" value={to} min={from} onChange={setTo} />
                 <button
                     type="button"
                     className="dz-cc-ghost"
+                    disabled={exporting.busy}
                     onClick={() => {
                         const search = new URLSearchParams({ from, to });
                         if (action) search.set("action", action);
-                        downloadFile(`/api/v1/admin/audit.xlsx?${search.toString()}`);
+                        exporting.run(`/api/v1/admin/audit.xlsx?${search.toString()}`);
                     }}
                 >
-                    <FiDownload aria-hidden="true" /> Export
+                    <FiDownload aria-hidden="true" />
+                    {exporting.busy ? "Building the file..." : "Export"}
                 </button>
             </div>
 
             {trouble && <p className="dz-cc-trouble" role="alert">{trouble}</p>}
+            {exporting.trouble && (
+                <p className="dz-cc-trouble" role="alert">{exporting.trouble}</p>
+            )}
 
             <div className="dz-cc-tablewrap">
                 <table className="dz-cc-table">
@@ -431,10 +431,9 @@ function Audit() {
                                 <td>{r.action}</td>
                                 <td>{r.target}{r.target_id ? ` ${r.target_id}` : ""}</td>
                                 <td>{r.client_name || ""}</td>
-                                <td className="dz-cc-detail">
-                                    {r.detail ? Object.entries(r.detail)
-                                        .map(([k, v]) => `${k}: ${v}`).join(", ") : ""}
-                                </td>
+                                {/* Already in words, from the server. This
+                                    used to print the stored JSON. */}
+                                <td className="dz-cc-detail">{r.detail || ""}</td>
                                 <td>{r.ip || ""}</td>
                             </tr>
                         ))}
@@ -469,10 +468,30 @@ function Review() {
     const [chats, setChats] = useState(null);
     const [conversationId, setConversationId] = useState("");
     const [reason, setReason] = useState("");
-    const [request, setRequest] = useState(null);
+    const [review, setReview] = useState(null);     // the row being read now
+    const [said, setSaid] = useState("");           // "Asked." under the form
     const [session, setSession] = useState(null);
+    const [tick, setTick] = useState(0);            // one a second, for the countdown
     const [trouble, setTrouble] = useState("");
     const [busy, setBusy] = useState(false);
+    // EVERY REQUEST THIS ADMIN HAS MADE, from the server. Asking for a
+    // review used to leave nothing behind: reload the page and there was
+    // no sign it had ever happened. This list is the record, so it
+    // survives a reload, a sign-out and a different machine.
+    const [mine, setMine] = useState(null);
+
+    const loadMine = useCallback(async () => {
+        try {
+            const got = await api.get("/api/v1/admin/dm-review");
+            setMine(got.reviews || []);
+            return got.reviews || [];
+        } catch (e) {
+            setMine([]);
+            return [];
+        }
+    }, []);
+
+    useEffect(() => { loadMine(); }, [loadMine]);
 
     useEffect(() => {
         let gone = false;
@@ -486,6 +505,10 @@ function Review() {
     // escalation clears whatever chat was picked under the old one.
     useEffect(() => {
         setConversationId("");
+        // Picking a new escalation means starting a new request, so the
+        // "Asked." line from the last one goes. Clearing the box does
+        // not, because that is what asking itself does.
+        if (escalationId) setSaid("");
         if (!escalationId) { setChats(null); return; }
         let gone = false;
         setChats(null);
@@ -516,11 +539,19 @@ function Review() {
         setBusy(true);
         setTrouble("");
         try {
-            setRequest(await api.post("/api/v1/admin/dm-review", {
+            await api.post("/api/v1/admin/dm-review", {
                 conversation_id: Number(conversationId),
                 escalation_id: Number(escalationId),
                 reason: reason.trim(),
-            }));
+            });
+            // THE FORM GOES BACK TO EMPTY. What happens next happens on
+            // the row below: having the same request in two places, one
+            // of them a form, made it look like two requests.
+            setEscalationId("");
+            setConversationId("");
+            setReason("");
+            setSaid("Asked. It is in your list below.");
+            loadMine();
         } catch (e) {
             setTrouble(e.message);
         } finally {
@@ -528,12 +559,15 @@ function Review() {
         }
     }
 
-    async function open() {
-        if (busy || !request) return;
+    async function open(which) {
+        const row = which || review;
+        if (busy || !row || !row.may_open) return;
         setBusy(true);
         setTrouble("");
         try {
-            setSession(await api.post(`/api/v1/admin/dm-review/${request.request_id}/open`, {}));
+            if (which) setReview(which);
+            setSession(await api.post(`/api/v1/admin/dm-review/${row.request_id}/open`, {}));
+            loadMine();
         } catch (e) {
             setTrouble(e.message);
         } finally {
@@ -542,9 +576,9 @@ function Review() {
     }
 
     async function close() {
-        if (!request || !session) return;
+        if (!review || !session) return;
         try {
-            await api.post(`/api/v1/admin/dm-review/${request.request_id}/close`,
+            await api.post(`/api/v1/admin/dm-review/${review.request_id}/close`,
                 { session_id: session.session_id });
         } catch (e) {
             // Closing is a courtesy to the record, not a permission. If it
@@ -552,9 +586,76 @@ function Review() {
             // matters, so the screen closes anyway.
         }
         setSession(null);
-        setRequest(null);
+        setReview(null);
         setReason("");
+        loadMine();
     }
+
+    // ── Watching the list move ───────────────────────────────────────────
+    // The two people answer on their own screens, which may be minutes
+    // later. The list has to move by itself: the socket brings the news, a
+    // slow poll stands behind it so a dropped connection cannot leave an
+    // admin staring at "Waiting" for ever, and a one second tick runs the
+    // countdowns in between.
+    useEffect(() => {
+        const socket = getSocket();
+        if (!socket) return undefined;
+        const again = () => loadMine();
+        const events = [
+            "dm_review:requested", "dm_review:answered",
+            "dm_review:opened", "dm_review:closed",
+        ];
+        events.forEach((name) => socket.on(name, again));
+        return () => events.forEach((name) => socket.off(name, again));
+    }, [loadMine]);
+
+    useEffect(() => {
+        const poll = setInterval(loadMine, 20000);
+        return () => clearInterval(poll);
+    }, [loadMine]);
+
+    // One second is the only honest step for a countdown. It runs only
+    // while something is actually counting down.
+    const counting = (mine || []).some(
+        (r) => r.word === "Waiting" || (r.session && r.session.open_now)
+    );
+    useEffect(() => {
+        if (!counting) return undefined;
+        const timer = setInterval(() => setTick((n) => n + 1), 1000);
+        return () => clearInterval(timer);
+    }, [counting]);
+
+    // Seconds, as they stand this second, and the moment a countdown
+    // reaches zero the server is asked again: the browser's clock decides
+    // what to draw, never what is allowed.
+    const leftOn = (r) => Math.max(0, (Number(r.seconds_left) || 0) - tick);
+    const openLeftOn = (r) => Math.max(
+        0, (Number(r.session && r.session.seconds_open_left) || 0) - tick
+    );
+    useEffect(() => {
+        const crossed = (mine || []).some(
+            (r) => (r.word === "Waiting" && Number(r.seconds_left) > 0 && leftOn(r) === 0)
+                || (r.session && r.session.open_now && openLeftOn(r) === 0)
+        );
+        if (crossed) loadMine();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [tick]);
+
+    // A session that closed itself. The two people's banner goes at the
+    // same moment, from the same event.
+    useEffect(() => {
+        if (!session) return undefined;
+        const socket = getSocket();
+        if (!socket) return undefined;
+        const ended = (payload) => {
+            if (!payload || Number(payload.session_id) === Number(session.session_id)) {
+                setSession(null);
+                setTrouble("That review closed itself. Its time was up.");
+            }
+        };
+        socket.on("dm_review:closed", ended);
+        return () => socket.off("dm_review:closed", ended);
+    }, [session]);
 
     return (
         <div className="dz-cc-grid">
@@ -625,38 +726,96 @@ function Review() {
 
                 {trouble && <p className="dz-cc-trouble" role="alert">{trouble}</p>}
 
-                {!request ? (
-                    <>
-                        <button
-                            type="button"
-                            className="dz-cc-primary"
-                            onClick={ask}
-                            disabled={busy || Boolean(missing)}
-                        >
-                            {busy ? "Asking..." : "Ask to review"}
-                        </button>
-                        {missing && <p className="dz-cc-missing">{missing}</p>}
-                    </>
+                <button
+                    type="button"
+                    className="dz-cc-primary"
+                    onClick={ask}
+                    disabled={busy || Boolean(missing)}
+                >
+                    {busy ? "Asking..." : "Ask to review"}
+                </button>
+                {said && <p className="dz-cc-figure">{said}</p>}
+                {missing && !said && <p className="dz-cc-missing">{missing}</p>}
+            </section>
+
+            <section className="dz-cc-panel dz-cc-panel--wide">
+                <h2 className="dz-cc-panel-title">Your review requests</h2>
+                <p className="dz-cc-note">
+                    Everything you have asked to read in the last 30 days, and what
+                    became of it. Only your own: another admin's request belongs to
+                    the reason they gave, not to yours.
+                </p>
+
+                {mine === null ? (
+                    <p className="dz-cc-none">Loading.</p>
+                ) : !mine.length ? (
+                    <p className="dz-cc-none">You have not asked to read any chat.</p>
                 ) : (
-                    <>
-                        <p className="dz-cc-figure">
-                            {request.status === "approved"
-                                ? "Approved. You can open it read only."
-                                : `Asked. The two people have ${request.waitHours} hours to answer. For an urgent escalation you can open it anyway after that.`}
-                        </p>
-                        <button type="button" className="dz-cc-primary" onClick={open} disabled={busy}>
-                            <FiEye aria-hidden="true" /> {busy ? "Opening..." : "Open read only"}
-                        </button>
-                    </>
+                    <ul className="dz-rv-list">
+                        {mine.map((r) => (
+                            <li key={r.request_id} className={`dz-rv-row is-${r.word.toLowerCase().split(" ")[0]}`}>
+                                <div className="dz-rv-row-main">
+                                    <strong>{r.reference}</strong>
+                                    <span className="dz-rv-row-who">
+                                        {r.people.map((p) => p.name).join(" and ")}
+                                    </span>
+                                    <span className="dz-rv-row-when">Asked {when(r.asked_time)}</span>
+                                    {r.window && (
+                                        <span className="dz-rv-row-when">{r.window.words}</span>
+                                    )}
+                                </div>
+
+                                <div className="dz-rv-row-state">
+                                    <span className={`dz-rv-pill is-${r.word.toLowerCase().split(" ")[0]}`}>{r.word}</span>
+                                    <span className="dz-rv-row-note">
+                                        {r.word === "Waiting"
+                                            ? `Waiting for ${r.waiting_on.join(" and ")}`
+                                                + (r.urgency === "urgent"
+                                                    ? (r.may_override || leftOn(r) === 0
+                                                        ? ". Nobody answered in time, so you can open it anyway."
+                                                        : `, ${Math.floor(leftOn(r) / 60)}m ${leftOn(r) % 60}s until you could open it anyway`)
+                                                    : "")
+                                            : r.word === "Declined"
+                                                ? `${r.declined_by.join(" and ")} said no`
+                                                : r.word === "Open"
+                                                    ? `Being read now, closes in ${Math.ceil(openLeftOn(r) / 60)} min`
+                                                    : r.word === "Expired"
+                                                        ? "Its time ran out and it closed itself"
+                                                        : r.word === "Closed"
+                                                            ? `Read and closed, ${r.session.messages_shown} messages`
+                                                            : "Both of them allowed it"}
+                                    </span>
+                                </div>
+
+                                {r.may_open && !(r.session && r.session.open_now) && (
+                                    <button
+                                        type="button"
+                                        className="dz-cc-primary dz-rv-row-open"
+                                        onClick={() => open(r)}
+                                        disabled={busy}
+                                    >
+                                        <FiEye aria-hidden="true" /> Open read only
+                                    </button>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
                 )}
             </section>
 
-            <section className="dz-cc-panel">
+            <section className="dz-cc-panel dz-cc-panel--wide">
                 <h2 className="dz-cc-panel-title">Private chat</h2>
                 {!session ? (
                     <p className="dz-cc-none">Nothing is open.</p>
                 ) : (
                     <>
+                        {/* THE SLICE, said before the messages. A review is
+                            for one escalation, so it shows the days around
+                            that escalation and not the whole history of
+                            two people's chat. */}
+                        {session.window && (
+                            <p className="dz-cc-window">{session.window.words}</p>
+                        )}
                         <p className="dz-cc-readonly">{session.notice}</p>
                         <p className="dz-cc-note">Between {session.between.join(" and ")}.</p>
                         <ul className="dz-cc-review">
