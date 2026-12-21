@@ -692,13 +692,21 @@ test("a message a person reads fits in what MySQL will show them", () => {
 
 // ── The handover files have to survive Workbench ─────────────────────────
 
-test("nothing in sql/local can be mistaken for a step in the build", () => {
+test("nothing in sql/local can be mistaken for a step in the build", (t) => {
     // The handover files are a numbered chain somebody runs in order.
     // A cleanup script that wandered into that chain would be run on
     // production by somebody following instructions, so it is kept out
     // of it by name and says what it is in its first lines.
+    //
+    // THE FOLDER IS NOT IN GIT, on purpose: it holds local scratch SQL
+    // and nothing in it belongs in a public repo. So a fresh clone has
+    // no folder to check, and says so rather than passing quietly: a
+    // green tick on a check that never ran is how a rule rots.
     const dir = path.join(ROOT, "sql", "local");
-    if (!fs.existsSync(dir)) return;
+    if (!fs.existsSync(dir)) {
+        t.skip("no sql/local on this machine, which is the normal state of a fresh clone");
+        return;
+    }
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
         assert.ok(
             !/^\d{3}_/.test(file),
