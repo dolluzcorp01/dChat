@@ -108,32 +108,64 @@ export default function SignIn() {
         return () => clearTimeout(t);
     }, [resendIn]);
 
-    // ── THE SIGN IN BUTTON IS NEVER DISABLED BY WHAT IS IN THE FIELDS ────
+    // ── THE BUTTON IS GREY UNTIL THE FORM IS READY ───────────────────────
     //
-    // It used to be, and the hook above was supposed to keep React's idea of
-    // the fields level with what the browser had filled in. In real Chrome,
-    // with a real saved password, it still lost the race often enough to
-    // matter: the field held an email, the button was grey, and the only way
-    // out was to retype something that already looked right. A disabled
-    // button is the worst possible place for that bug, because there is
-    // nothing to press to find out what is wrong.
+    // The house pattern, the same as dSlip: nothing to press until there is
+    // something to send, and a quiet grey line under the button saying what
+    // is still missing. A red box belongs to a real failure - a wrong
+    // password, a locked account, a server that would not answer - and
+    // never to a form somebody has not filled in yet.
     //
-    // So the button is enabled whenever the form is not already working, and
-    // the values are read OFF THE INPUTS at the moment it is pressed, which
-    // is the one moment the DOM is certainly right. The state is still there
-    // and still synced; it is no longer the thing that decides. Validation
-    // happens on the press and says what is missing, in the same words the
-    // hint used to.
-    //
-    // CLAUDE.md asks that a disabled button say what is missing. This button
-    // answers that by not being disabled.
-    // What is in a field RIGHT NOW: the DOM first, because an autofill writes
-    // there and may not have reached React yet, and the state as the fallback
-    // for a field that is not currently rendered.
+    // THE AUTOFILL PROBLEM, which is the reason this was briefly given up
+    // on: a browser filling a saved password writes into the DOM without
+    // firing onChange, so React believes the fields are empty and the
+    // button stays grey over a field that visibly holds an email.
+    // useAutofillSync catches that three ways (a short settle, the
+    // :-webkit-autofill animation, and the first pointerdown). The late
+    // sweep below is the fourth: while the button is grey, the fields are
+    // re-read a few times a second, so a fill that arrives after everything
+    // else has given up still turns the button orange with nothing clicked.
     const liveValue = (ref, fallback) => {
         const el = ref && ref.current;
         return typeof (el && el.value) === "string" ? el.value : fallback;
     };
+
+    const looksLikeEmail = (value) => /.+@.+\..+/.test(String(value || "").trim());
+
+    // What is still missing, in the words that go under the button. Empty
+    // means ready.
+    const missing = step === "code"
+        ? (code.length === 0
+            ? "Type the six digit code from your email"
+            : code.length < 6
+                ? `${6 - code.length} more digit${6 - code.length === 1 ? "" : "s"}`
+                : "")
+        : !email.trim()
+            ? (tab === "code" ? "Enter your email" : "Enter your work email")
+            : !looksLikeEmail(email)
+                ? "That does not look like an email address"
+                : (tab === "password" && !password)
+                    ? "Enter your password"
+                    : "";
+
+    const ready = !missing;
+
+    // The late sweep. Only while something is missing, only while this tab
+    // is in front, and it stops the moment the form is ready, so it costs
+    // nothing once somebody is typing.
+    useEffect(() => {
+        if (ready || busy) return undefined;
+        const sweep = () => {
+            const e1 = liveValue(emailRef, email);
+            if (e1 !== email) setEmail(e1);
+            const p1 = liveValue(passwordRef, password);
+            if (p1 !== password) setPassword(p1);
+            const c1 = String(liveValue(codeRef, code)).replace(/\D/g, "").slice(0, 6);
+            if (c1 !== code) setCode(c1);
+        };
+        const timer = setInterval(sweep, 300);
+        return () => clearInterval(timer);
+    }, [ready, busy, email, password, code]);
 
     async function submitPassword(e) {
         e.preventDefault();
@@ -147,18 +179,16 @@ export default function SignIn() {
         if (typedEmail !== email) setEmail(typedEmail);
         if (typedPassword !== password) setPassword(typedPassword);
 
-        if (!typedEmail) {
-            setError("Enter your work email.");
-            if (emailRef.current) emailRef.current.focus();
-            return;
-        }
-        if (!/.+@.+\..+/.test(typedEmail)) {
-            setError("That does not look like an email address.");
+        // A guard, not a message. The button is grey until all three are
+        // right, so getting here means Enter was pressed in a browser that
+        // submits past a disabled button. The grey line under the button
+        // already says what is missing; a red box would be shouting about
+        // a form nobody has finished filling in.
+        if (!typedEmail || !looksLikeEmail(typedEmail)) {
             if (emailRef.current) emailRef.current.focus();
             return;
         }
         if (!typedPassword) {
-            setError("Enter your password.");
             if (passwordRef.current) passwordRef.current.focus();
             return;
         }
@@ -223,13 +253,7 @@ export default function SignIn() {
         const typedEmail = liveValue(emailRef, email).trim();
         if (typedEmail !== email) setEmail(typedEmail);
 
-        if (!typedEmail) {
-            setError("Enter your email.");
-            if (emailRef.current) emailRef.current.focus();
-            return;
-        }
-        if (!/.+@.+\..+/.test(typedEmail)) {
-            setError("That does not look like an email address.");
+        if (!typedEmail || !looksLikeEmail(typedEmail)) {
             if (emailRef.current) emailRef.current.focus();
             return;
         }
@@ -264,7 +288,6 @@ export default function SignIn() {
         if (typedCode !== code) setCode(typedCode);
 
         if (!/^\d{6}$/.test(typedCode)) {
-            setError("Enter the six digit code from your email.");
             if (codeRef.current) codeRef.current.focus();
             return;
         }
@@ -480,11 +503,19 @@ export default function SignIn() {
 
                             {error && <p className="dz-signin-error" role="alert">{error}</p>}
 
-                            <button type="submit" className="dz-button" disabled={busy}>
+                            <button
+                                type="submit"
+                                className="dz-button"
+                                disabled={busy || !ready}
+                                title={ready ? undefined : missing}
+                            >
                                 {busy
                                     ? (tab === "code" ? "Sending..." : "Checking...")
                                     : (tab === "code" ? "Email me a code" : "Sign in")}
                             </button>
+                            {!ready && !busy && (
+                                <p className="dz-signin-missing" role="status">{missing}</p>
+                            )}
 
                             <p className="dz-signin-note">
                                 New here? Use the invite link from your email. It expires in 72
@@ -534,9 +565,17 @@ export default function SignIn() {
 
                             {error && <p className="dz-signin-error" role="alert">{error}</p>}
 
-                            <button type="submit" className="dz-button" disabled={busy}>
+                            <button
+                                type="submit"
+                                className="dz-button"
+                                disabled={busy || !ready}
+                                title={ready ? undefined : missing}
+                            >
                                 {busy ? "Checking..." : "Sign in"}
                             </button>
+                            {!ready && !busy && (
+                                <p className="dz-signin-missing" role="status">{missing}</p>
+                            )}
 
                             <div className="dz-signin-resend">
                                 {resendIn > 0 ? (

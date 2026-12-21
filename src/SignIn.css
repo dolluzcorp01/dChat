@@ -378,7 +378,27 @@
     background: var(--dz-red-bg);
     border-radius: var(--dz-radius);
     padding: var(--dz-space-3);
-    margin: 0 0 var(--dz-space-4);
+    margin: var(--dz-space-5) 0 0;
+}
+
+/* A red box sits directly above the button, so the button's own top
+   margin would stack with the box's and open a hole. One gap, the same
+   20px as everywhere else on the card. */
+.dz-signin-error + .dz-button,
+.dz-signin .dz-signin-error + .dz-button {
+    margin-top: var(--dz-space-4);
+}
+
+/* WHAT IS MISSING, under a button that cannot be pressed yet. Quiet and
+   grey: it is an instruction, not a complaint. CLAUDE.md asks that every
+   disabled button say what it is waiting for, and this is how every
+   sign-in card says it. */
+.dz-signin-missing {
+    margin: var(--dz-space-2) 0 0;
+    font-size: var(--dz-text-xs);
+    line-height: 1.5;
+    color: var(--dz-muted);
+    text-align: center;
 }
 
 .dz-signin-note {

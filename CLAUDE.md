@@ -49,3 +49,13 @@ Read this file at the start of every session. These rules win over anything olde
 - Small commits on branch feature/dchat. No push to production, no deploy, until Shoban says so.
 - After any change, report in this format: "I changed X on page Y (User side or Admin side). Log in as Z. Test it like this: 1, 2, 3."
 - Never claim something works because tests pass. Open the screen and check the real behaviour.
+- Change only what I asked. If a fix needs a shared file (styles, buttons, forms, login), say so before changing it and name every screen that uses it.
+- Every report ends with "Also changed": each file and screen touched that I did not ask for, or "nothing else".
+- After any change to shared code, re-check sign-in (staff and client) in the browser: empty form = button grey, autofill works, no error on load.
+
+## Quality rules
+- There is a Playwright smoke test in the repo, `npm run test:smoke`. It drives the real app in a browser with two accounts, staff and client, whose logins come from a seed or fixture file and are never real passwords. It checks the basics: sign-in (empty form = button disabled, no error on load, autofill enables it, wrong password shows an error, sign-out ends the session), send/edit/delete a message with both sides seeing it live, hover a message and move to the toolbar to add and remove a reaction, upload/preview/download/delete a file, the unread badge on the Chats rail and in the tab title clearing when read, raise/acknowledge/resolve an escalation with its badges and toast, every disabled button saying what is missing, and a pointer cursor on everything clickable.
+- Run `npm run test:smoke` before every report. A report with a failing smoke test is not done.
+- Every new feature adds its own smoke step in the same round it is built.
+- Keep rounds small: at most 3 fixes per round unless I say otherwise.
+- Before reporting, use the changed screens like a basic user, not a developer: can I create, edit, delete, undo, cancel? Does anything look or behave differently from the F1 and F2 designs?

@@ -14,6 +14,7 @@
 import React, { useRef, useState } from "react";
 import { FiEye, FiEyeOff } from "react-icons/fi";
 import { api } from "./api";
+import useAutofillSync from "./utils/useAutofillSync";
 
 export default function SetPassword({ setupToken, firstName, minLength = 10, onDone }) {
     const [password, setPassword] = useState("");
@@ -25,12 +26,20 @@ export default function SetPassword({ setupToken, firstName, minLength = 10, onD
     const passwordRef = useRef(null);
     const confirmRef = useRef(null);
 
+    // A password manager offering a new password writes into both boxes
+    // without firing onChange. Without this the button would sit grey over
+    // two filled fields. Same hook as the sign-in card.
+    useAutofillSync([
+        { ref: passwordRef, value: password, set: setPassword },
+        { ref: confirmRef, value: confirm, set: setConfirm },
+    ]);
+
     const short = password.length > 0 && password.length < minLength;
     const mismatch = confirm.length > 0 && confirm !== password;
 
-    // What is missing, in the button's own words. A disabled button that does
-    // not say why is a dead end, so the button stays live and the reason sits
-    // under it until there is nothing missing.
+    // What is missing, under a button that is grey until nothing is. A
+    // disabled button that does not say why is a dead end; this is the
+    // why, in the same place and the same grey as every other card.
     const missing = !password
         ? `Enter a password of at least ${minLength} characters`
         : short
@@ -45,13 +54,13 @@ export default function SetPassword({ setupToken, firstName, minLength = 10, onD
         e.preventDefault();
         if (busy) return;
 
+        // Guards, not messages: the button is grey until both are right,
+        // and the grey line under it already says which one is not.
         if (password.length < minLength) {
-            setError(`Use at least ${minLength} characters. A short phrase you will remember is better than a short word.`);
             if (passwordRef.current) passwordRef.current.focus();
             return;
         }
         if (confirm !== password) {
-            setError("The two passwords do not match.");
             if (confirmRef.current) confirmRef.current.focus();
             return;
         }
@@ -116,12 +125,17 @@ export default function SetPassword({ setupToken, firstName, minLength = 10, onD
 
             {error && <p className="dz-signin-error" role="alert">{error}</p>}
 
-            <button type="submit" className="dz-button" disabled={busy}>
+            <button
+                type="submit"
+                className="dz-button"
+                disabled={busy || Boolean(missing)}
+                title={missing || undefined}
+            >
                 {busy ? "Saving..." : "Save and open dChat"}
             </button>
 
-            {missing && !error && (
-                <p className="dz-signin-note" role="status">{missing}</p>
+            {missing && !busy && (
+                <p className="dz-signin-missing" role="status">{missing}</p>
             )}
         </form>
     );

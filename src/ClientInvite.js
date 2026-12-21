@@ -21,6 +21,7 @@ import { FiArrowLeft } from "react-icons/fi";
 import { api } from "./api";
 import { useSession } from "./session";
 import SetPassword from "./SetPassword";
+import useAutofillSync from "./utils/useAutofillSync";
 import "./SignIn.css";
 
 const RESEND_SECONDS = 30;
@@ -48,6 +49,24 @@ export default function ClientInvite({ token }) {
     const [resendIn, setResendIn] = useState(0);
 
     const codeRef = useRef(null);
+
+    // A phone or a password manager can drop the six digits in without an
+    // onChange, so the button would sit grey over a filled box.
+    useAutofillSync([
+        {
+            ref: codeRef,
+            value: code,
+            set: (v) => setCode(String(v).replace(/\D/g, "").slice(0, 6)),
+        },
+    ]);
+
+    // What the Continue button is waiting for. Grey until the six digits
+    // are there, with the reason underneath, same as every other card.
+    const codeMissing = !code
+        ? "Type the six digit code from your email"
+        : code.length < 6
+            ? `${6 - code.length} more digit${6 - code.length === 1 ? "" : "s"}`
+            : "";
 
     useEffect(() => {
         let gone = false;
@@ -105,8 +124,9 @@ export default function ClientInvite({ token }) {
         e.preventDefault();
         if (busy) return;
 
+        // A guard, not a message: the button is grey until the six digits
+        // are there and the grey line under it already says so.
         if (!/^\d{6}$/.test(code)) {
-            setError("Enter the six digit code from your email.");
             if (codeRef.current) codeRef.current.focus();
             return;
         }
@@ -241,9 +261,18 @@ export default function ClientInvite({ token }) {
 
                             {error && <p className="dz-signin-error" role="alert">{error}</p>}
 
-                            <button type="submit" className="dz-button" disabled={busy}>
+                            <button
+                                type="submit"
+                                className="dz-button"
+                                disabled={busy || Boolean(codeMissing)}
+                                title={codeMissing || undefined}
+                            >
                                 {busy ? "Checking..." : "Continue"}
                             </button>
+
+                            {codeMissing && !busy && (
+                                <p className="dz-signin-missing" role="status">{codeMissing}</p>
+                            )}
 
                             <div className="dz-signin-resend">
                                 {resendIn > 0 ? (

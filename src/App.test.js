@@ -120,35 +120,39 @@ describe("sign-in", () => {
         expect(noRailLink("Chats")).toBe(true);
     });
 
-    // THE BUTTON IS NOT DISABLED BY WHAT IS IN THE FIELDS, and that is the
-    // fix rather than a regression. Gating it on React state lost a race
-    // with Chrome's autofill in the real browser, and a grey button is the
-    // worst place for that bug: there is nothing to press to find out what
-    // is wrong. It is pressable, it reads the fields when pressed, and it
-    // says what is missing.
-    test("pressing Sign in with nothing filled in says what is missing and sends nothing", async () => {
+    // THE BUTTON IS GREY UNTIL THE FORM CAN WORK, which is the house rule
+    // for every disabled button in dChat, and the grey line under it says
+    // what is missing so a grey button is never a dead end. The autofill
+    // race that once argued for a live button is handled where it belongs,
+    // in useAutofillSync plus a late sweep; see SignIn.test.js, which
+    // proves a DOM-only fill turns the button orange with nothing clicked.
+    // No red box on arrival: red is for a real failed attempt.
+    test("Sign in stays grey until the form can work, and says what is missing", async () => {
         signedOut();
-        render(<App />);
+        const { container } = render(<App />);
         await screen.findByRole("heading", { name: "Sign in" });
 
         const button = screen.getByRole("button", { name: "Sign in" });
-        expect(button).toBeEnabled();
-
-        await userEvent.click(button);
-        expect(await screen.findByText("Enter your work email.")).toBeInTheDocument();
+        expect(button).toBeDisabled();
+        expect(container.querySelector(".dz-signin-error")).toBeNull();
+        expect(screen.getByText("Enter your work email")).toBeInTheDocument();
         expect(global.fetch).not.toHaveBeenCalledWith(
             expect.stringContaining("/login/password"),
             expect.anything()
         );
 
         await userEvent.type(screen.getByLabelText("Work email"), "not-an-email");
-        await userEvent.click(button);
-        expect(await screen.findByText("That does not look like an email address.")).toBeInTheDocument();
+        expect(await screen.findByText("That does not look like an email address")).toBeInTheDocument();
+        expect(button).toBeDisabled();
 
         await userEvent.clear(screen.getByLabelText("Work email"));
         await userEvent.type(screen.getByLabelText("Work email"), "neeha@dolluzcorp.com");
-        await userEvent.click(button);
-        expect(await screen.findByText("Enter your password.")).toBeInTheDocument();
+        expect(await screen.findByText("Enter your password")).toBeInTheDocument();
+        expect(button).toBeDisabled();
+
+        await userEvent.type(screen.getByLabelText("Password"), "a long passphrase");
+        expect(button).toBeEnabled();
+        expect(container.querySelector(".dz-signin-error")).toBeNull();
     });
 
     // THE CODE TAB IS THE CLIENT DOOR. It is live, and what it must never
