@@ -663,13 +663,26 @@ test("018 names the file that creates the table it was missing", () => {
     assert.match(seventeen, /CREATE TABLE IF NOT EXISTS `escalation`/);
 });
 
+// Every SQL file we ship, wherever it lives. sql/local holds the one
+// cleanup script, which is not part of the build but still gets run by a
+// person against a real database, so the same rules hold for it.
+function everySqlFile() {
+    const out = [];
+    for (const folder of ["handover", "local"]) {
+        const dir = path.join(ROOT, "sql", folder);
+        if (!fs.existsSync(dir)) continue;
+        for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+            out.push([`${folder}/${file}`, fs.readFileSync(path.join(dir, file), "utf8")]);
+        }
+    }
+    return out;
+}
+
 test("a message a person reads fits in what MySQL will show them", () => {
     // MESSAGE_TEXT is truncated at 128 characters, silently apart from a
     // warning nobody reads. The fixed part of each message must leave room
     // for the table names appended to it.
-    const dir = path.join(ROOT, "sql", "handover");
-    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
-        const sql = fs.readFileSync(path.join(dir, file), "utf8");
+    for (const [file, sql] of everySqlFile()) {
         for (const quoted of sql.match(/MESSAGE_TEXT = CONCAT\('([^']*)'/g) || []) {
             const text = quoted.match(/CONCAT\('([^']*)'/)[1];
             assert.ok(text.length <= 90, `${file}: the stop message leaves no room for the table names`);
@@ -679,13 +692,29 @@ test("a message a person reads fits in what MySQL will show them", () => {
 
 // ── The handover files have to survive Workbench ─────────────────────────
 
+test("nothing in sql/local can be mistaken for a step in the build", () => {
+    // The handover files are a numbered chain somebody runs in order.
+    // A cleanup script that wandered into that chain would be run on
+    // production by somebody following instructions, so it is kept out
+    // of it by name and says what it is in its first lines.
+    const dir = path.join(ROOT, "sql", "local");
+    if (!fs.existsSync(dir)) return;
+    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
+        assert.ok(
+            !/^\d{3}_/.test(file),
+            `sql/local/${file} is numbered like a handover file`
+        );
+        const head = fs.readFileSync(path.join(dir, file), "utf8").slice(0, 400);
+        assert.match(head, /LOCAL ONLY/);
+        assert.match(head, /NEVER RUN THIS ON PRODUCTION/);
+    }
+});
+
 test("every CREATE PROCEDURE and CREATE TRIGGER sits inside a DELIMITER block", () => {
     // Workbench and the mysql command line both split a script on ";".
     // A routine body is full of them, so without DELIMITER the first
     // semicolon inside BEGIN ends the statement and the rest is nonsense.
-    const dir = path.join(ROOT, "sql", "handover");
-    for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".sql"))) {
-        const sql = fs.readFileSync(path.join(dir, file), "utf8");
+    for (const [file, sql] of everySqlFile()) {
         const lines = sql.split(/\r?\n/);
         let delim = ";";
         const open = [];

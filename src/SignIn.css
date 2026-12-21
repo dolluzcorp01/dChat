@@ -280,8 +280,18 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--dz-space-3);
+    flex-wrap: wrap;
+    gap: var(--dz-space-2) var(--dz-space-3);
     margin: var(--dz-space-4) 0 0;
+}
+
+/* Neither half of this row may be cut in two. On a laptop the checkbox
+   was losing "in" to the next line and the sentence beside it was
+   breaking after every other word. Each half keeps itself on one line;
+   when the two cannot share one, they take a line each. */
+.dz-signin-row > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
 }
 
 .dz-check {

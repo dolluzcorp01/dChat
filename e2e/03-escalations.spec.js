@@ -126,13 +126,21 @@ test.describe("escalations", () => {
 
             const item = page.locator(".dz-esc-item", { hasText: what }).first();
             await expect(item).toBeVisible({ timeout: 25000 });
-            const head = item.locator(".dz-esc-row").first();
-            if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
-            await page.waitForTimeout(SETTLE);
 
             // Anything somebody can create, they can take back, while it
-            // is still theirs to take back.
-            await item.getByRole("button", { name: /Withdraw it/i }).click();
+            // is still theirs to take back. The control lives in the
+            // detail panel, which is fetched after the row opens, so the
+            // row is opened and the panel waited for rather than clicked
+            // at blind. A row closed by a list reload is simply reopened.
+            const head = item.locator(".dz-esc-row").first();
+            const withdraw = item.getByRole("button", { name: /Withdraw it/i });
+            for (let tries = 0; tries < 10; tries += 1) {
+                if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
+                if (await withdraw.count()) break;
+                await page.waitForTimeout(SETTLE);
+            }
+            await expect(withdraw).toBeVisible({ timeout: 25000 });
+            await withdraw.click();
             await expect(page.locator(".dz-esc-item", { hasText: what })).toHaveCount(0, { timeout: 25000 });
         } finally {
             await ctx.close();

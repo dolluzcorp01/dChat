@@ -6,7 +6,7 @@
 
 import fs from "fs";
 import path from "path";
-import { when, whenExact, clock, clockShort, day, weekdayShort, dayShort, dayLong } from "./when";
+import { when, whenExact, clock, clockShort, day, weekdayShort, dayShort, dayLong, transcriptWhen } from "./when";
 
 const AT = "2026-12-19 17:12:12";
 
@@ -30,11 +30,30 @@ describe("one way to write a date", () => {
         expect(clock("2026-12-19 00:05:00")).not.toContain("0:05");
     });
 
-    test("the sidebar clock is the short one, with no suffix", () => {
+    // F1 page 2 draws the chat list as 11:02, 11:15, 10:05 and 09:50.
+    // The padded hour is the design's, not an oversight: see the comment
+    // on clockShort.
+    test("the sidebar clock is the short padded one from F1, with no suffix", () => {
         expect(clockShort("2026-12-19 11:02:00")).toBe("11:02");
-        expect(clockShort("2026-12-19 09:50:00")).toBe("9:50");
-        expect(clockShort("2026-12-19 16:10:00")).toBe("4:10");
-        expect(clockShort("2026-12-19 00:05:00")).toBe("12:05");
+        expect(clockShort("2026-12-19 09:50:00")).toBe("09:50");
+        expect(clockShort("2026-12-19 16:10:00")).toBe("16:10");
+        expect(clockShort("2026-12-19 00:05:00")).toBe("00:05");
+        expect(clockShort("2026-12-19 09:50:00")).not.toMatch(/[AP]M/);
+    });
+
+    test("the review transcript names the day, as F2 page 3 does", () => {
+        const now = new Date(2026, 11, 21, 15, 0, 0);   // Monday 21 Dec
+        // Today needs no day on it: the reader is looking at today.
+        expect(transcriptWhen("2026-12-21 16:10:00", now)).toBe("4:10 PM");
+        // Inside the week, the weekday, exactly as F2 writes it.
+        expect(transcriptWhen("2026-12-18 16:10:00", now)).toBe("Fri 4:10 PM");
+        expect(transcriptWhen("2026-12-16 09:05:00", now)).toBe("Wed 9:05 AM");
+        expect(transcriptWhen("2026-12-15 09:05:00", now)).toBe("Tue 9:05 AM");
+        // Seven days back is this same weekday, so "Mon" would be a trap.
+        // That is where the date takes over.
+        expect(transcriptWhen("2026-12-14 16:10:00", now)).toBe("14 Dec 4:10 PM");
+        expect(transcriptWhen("2026-12-01 16:10:00", now)).toBe("1 Dec 4:10 PM");
+        expect(transcriptWhen("", now)).toBe("");
     });
 
     test("a MySQL stamp with a space in it is read, not refused", () => {
@@ -110,6 +129,9 @@ test("the same minute reads the same in every browser", () => {
 test("a weekday and a short day are written the same in every browser", () => {
     expect(weekdayShort("2026-12-21 13:17:00")).toBe("Mon");
     expect(dayShort("2026-12-14 13:17:00")).toBe("14 Dec");
+    // The presence report's Date column hands over a plain date with no
+    // time in it. Read as UTC it would land on the day before.
+    expect(dayShort("2026-12-16")).toBe("16 Dec");
 });
 
 test("a day divider is the long form, day before month", () => {

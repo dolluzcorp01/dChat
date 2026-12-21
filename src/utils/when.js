@@ -72,16 +72,16 @@ export function clock(value) {
     return d ? timeOf(d, false) : "";
 }
 
-// "4:10", the short form the F1 chat list draws on a row from today.
-// There is no AM or PM on it: the row is about today, the reader knows
-// roughly what time it is, and the sidebar is the one place in the app
-// where room is tight.
+// "09:50", the short form the F1 chat list draws on a row from today.
+// Read F1 page 2 before changing this. There is no AM or PM on it and
+// the hour is padded: the rows sit in a narrow column one under another,
+// and a padded hour keeps the colons in a line. It is the one clock in
+// the app that is not the 12-hour one, and the design is why.
 export function clockShort(value) {
     const d = parse(value);
     if (!d) return "";
-    const h24 = d.getHours();
-    const h = h24 % 12 === 0 ? 12 : h24 % 12;
-    return `${h}:${String(d.getMinutes()).padStart(2, "0")}`;
+    return `${String(d.getHours()).padStart(2, "0")}`
+        + `:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
 // "21/12/2026", for a column that holds a day and no time. The presence
@@ -107,10 +107,32 @@ export function weekdayShort(value) {
     return d ? d.toLocaleDateString(LOCALE, { weekday: "short" }) : "";
 }
 
-// "14 Dec", for a row older than a week, where the year is still obvious.
+// "14 Dec", for a row older than a week, where the year is still obvious,
+// and for the Date column of the presence report in F2 page 4.
 export function dayShort(value) {
-    const d = parse(value);
+    // As in day() above: a date with no time in it is read as UTC, so it
+    // is taken apart by hand rather than shifted into the day before.
+    const plain = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || "").slice(0, 10));
+    const d = plain
+        ? new Date(Number(plain[1]), Number(plain[2]) - 1, Number(plain[3]))
+        : parse(value);
     return d ? d.toLocaleDateString(LOCALE, { day: "numeric", month: "short" }) : "";
+}
+
+// "4:10 PM" today, "Mon 4:10 PM" inside the last week, "14 Dec 4:10 PM"
+// before that. F2 page 3 names the day rather than the date on a
+// read-only review, because a review is read as a short story about one
+// week. A bare weekday a month back would say nothing, so beyond the
+// week it becomes a date.
+export function transcriptWhen(value, now = new Date()) {
+    const d = parse(value);
+    if (!d) return "";
+    const time = timeOf(d, false);
+    const midnight = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const days = Math.round((midnight(now) - midnight(d)) / 86400000);
+    if (days === 0) return time;
+    if (days > 0 && days < 7) return `${weekdayShort(d)} ${time}`;
+    return `${dayShort(d)} ${time}`;
 }
 
 // "Monday, 14 December", for the divider between two days of messages.

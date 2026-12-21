@@ -7,6 +7,7 @@
 // is the right way round.
 
 const { expect } = require("@playwright/test");
+const { team } = require("./accounts");
 
 const CODE_WAIT = 20000;
 
@@ -144,6 +145,27 @@ async function openRoom(page, name) {
     await expect(rooms.first()).toBeVisible({ timeout: LOAD_WAIT });
 
     const wanted = name ? page.locator("button.dz-room", { hasText: name }).first() : rooms.first();
+
+    // THE FENCE, CHECKED ON THE SCREEN. The suite leaves messages, files
+    // and escalations that nobody can delete afterwards. A fixture
+    // pointed at a real client would write all of that into somebody's
+    // real workspace, so the room's own team tag is read before a single
+    // word is typed. Staff see the tag because they are in several
+    // teams; a client in one team has no tag to show, and their account
+    // cannot reach another team anyway.
+    if (team) {
+        const tag = wanted.locator(".dz-room-tag").first();
+        if (await tag.count()) {
+            const says = (await tag.textContent() || "").trim();
+            if (says !== team) {
+                throw new Error(
+                    `The smoke suite may only work in "${team}", and this room belongs to "${says}". `
+                    + "Fix e2e/accounts.json before running it again. Nothing was typed."
+                );
+            }
+        }
+    }
+
     await wanted.click();
 
     const composer = page.getByLabel("Write a message");

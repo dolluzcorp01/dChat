@@ -64,6 +64,7 @@ export default function ConversationList({
     onOpen,
     onNew,
     loading,
+    serverBusy,
     nameFor,
     viewerKey,
     previewsHidden,
@@ -189,9 +190,11 @@ export default function ConversationList({
                     onClick={onNew}
                     disabled={workspaces.length === 0}
                     title={
-                        workspaces.length === 0
-                            ? "You are not in a team yet, so there is nobody to chat with"
-                            : "Start a chat"
+                        serverBusy
+                            ? "The server is busy. This will come back on its own."
+                            : workspaces.length === 0
+                                ? "You are not in a team yet, so there is nobody to chat with"
+                                : "Start a chat"
                     }
                 >
                     New chat
@@ -295,14 +298,25 @@ export default function ConversationList({
                 <p className="dz-list-empty">Loading your chats.</p>
             )}
 
-            {!loading && workspaces.length === 0 && (
+            {/* AN ERROR IS NOT AN EMPTY TEAM. The two look the same from
+                here, an empty list, and only one of them is the server
+                speaking. When the load failed, say so and keep trying,
+                because the alternative told people with five teams that
+                they had none. */}
+            {!loading && serverBusy && conversations.length === 0 && (
+                <p className="dz-list-empty" role="status">
+                    The server is busy, trying again...
+                </p>
+            )}
+
+            {!loading && !serverBusy && workspaces.length === 0 && (
                 <p className="dz-list-empty">
                     You are not in a team yet. A Dolluz admin adds people to a team,
                     and your chats appear here once they have.
                 </p>
             )}
 
-            {!loading && workspaces.length > 0 && conversations.length === 0 && (
+            {!loading && !serverBusy && workspaces.length > 0 && conversations.length === 0 && (
                 <p className="dz-list-empty">
                     No chats yet. Press New chat to start one.
                 </p>

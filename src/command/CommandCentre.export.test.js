@@ -99,11 +99,14 @@ test("pressing Export downloads once, from the address the filters say", async (
         .toBe("/api/v1/admin/presence.xlsx?from=2026-12-01&to=2026-12-21");
 });
 
-test("the date column reads the way the rest of the app reads dates", async () => {
+// F2 page 4 writes this column as "16 Dec". The report already says
+// which range it covers at the top, so the year on every row was noise.
+test("the date column reads the way F2 draws it", async () => {
     show();
     await screen.findByText("TEST Person");
-    expect(screen.getByText("21/12/2026")).toBeInTheDocument();
+    expect(screen.getByText("21 Dec")).toBeInTheDocument();
     expect(screen.queryByText("2026-12-21")).toBeNull();
+    expect(screen.queryByText("21/12/2026")).toBeNull();
 });
 
 test("the audit log shows plain words, not the JSON underneath", async () => {

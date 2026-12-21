@@ -26,7 +26,7 @@ import Dropdown from "../chat/Dropdown";
 import { getSocket } from "../realtime";
 import DateField from "../utils/DateField";
 import "./CommandCentre.css";
-import { when, whenExact, clock, day } from "../utils/when";
+import { when, whenExact, clock, dayShort, transcriptWhen } from "../utils/when";
 
 const VIEWS = [
     { value: "overview", label: "Overview" },
@@ -317,7 +317,7 @@ function Presence() {
                                     <tr key={`${r.member_key}-${r.date}`}>
                                         <td>{r.name}</td>
                                         <td>{r.role}</td>
-                                        <td>{day(r.date)}</td>
+                                        <td>{dayShort(r.date)}</td>
                                         <td>{clock(r.first_online)}</td>
                                         <td>
                                             {typeof r.last_seen === "string" && /now$/.test(r.last_seen)
@@ -823,7 +823,7 @@ function Review() {
                                 <li key={m.message_id}>
                                     <span className="dz-cc-review-who">
                                         {m.who}
-                                        <time>{when(m.created_time)}</time>
+                                        <time>{transcriptWhen(m.created_time)}</time>
                                     </span>
                                     <span
                                         className="dz-cc-review-body"

@@ -43,6 +43,12 @@ const client = personOf("client");
 // somebody opening dChat does anyway.
 const sharedRoom = String((file && file.conversation) || "").trim();
 
+// THE FENCE. The suite sends messages, uploads files and raises
+// escalations that nobody can delete afterwards, so it is not allowed to
+// do that in a real client's workspace. This is the name of the team it
+// may work in, and openRoom refuses any room whose tag is not this.
+const team = String((file && file.team) || "").trim();
+
 const MISSING = "No e2e/accounts.json. Copy e2e/accounts.example.json to e2e/accounts.json and fill in a test staff and a test client login. Nothing in that file is committed.";
 
-module.exports = { staff, client, sharedRoom, MISSING, FILE };
+module.exports = { staff, client, sharedRoom, team, MISSING, FILE };

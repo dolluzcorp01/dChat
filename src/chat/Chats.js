@@ -98,6 +98,11 @@ export default function Chats() {
     const [workspaces, setWorkspaces] = useState([]);
     const [conversations, setConversations] = useState([]);
     const [loadingList, setLoadingList] = useState(true);
+    // The last load of the list failed, so nothing on screen is the
+    // server's word. How many in a row decides how long to wait.
+    const [listFailed, setListFailed] = useState(false);
+    const [listTry, setListTry] = useState(0);
+    const failures = useRef(0);
     const [presence, setPresence] = useState({});
     // member_key -> when they were last connected. Sent for a one to one
     // chat and for nothing else; see the route.
@@ -165,7 +170,20 @@ export default function Chats() {
             setConversations(rooms.conversations || []);
             setPresence((was) => ({ ...was, ...(rooms.presence || {}) }));
             setPreviewsHidden(Boolean(rooms.previews_hidden));
+            // It worked, so the screen may speak for the server again.
+            failures.current = 0;
+            setListFailed(false);
         } catch (e) {
+            // A LOAD THAT FAILED IS NOT AN ANSWER. Without this the screen
+            // kept an empty team list, finished loading, and told somebody
+            // with five teams that they are in none, which is what the rate
+            // limiter looked like from the outside. The list now says the
+            // server is busy and tries again on its own.
+            failures.current += 1;
+            setListFailed(true);
+            // A second failure must start a second wait, and the flag
+            // above has not changed, so this is what wakes the timer.
+            setListTry((n) => n + 1);
             setNotice(e.message);
         } finally {
             setLoadingList(false);
@@ -173,6 +191,16 @@ export default function Chats() {
     }, []);
 
     useEffect(() => { loadList(); }, [loadList]);
+
+    // Back off rather than hammer: two seconds, then four, then eight, up
+    // to half a minute. The rate limiter is the most likely reason to be
+    // here, and a tight retry loop is how a busy server is kept busy.
+    useEffect(() => {
+        if (!listFailed) return undefined;
+        const wait = Math.min(2000 * 2 ** (failures.current - 1), 30000);
+        const timer = setTimeout(() => { loadList(); }, wait);
+        return () => clearTimeout(timer);
+    }, [listFailed, listTry, loadList]);
 
     // ── The open conversation ────────────────────────────────────────────
     const loadRoom = useCallback(async (id, around) => {
@@ -965,6 +993,7 @@ export default function Chats() {
                 viewerKey={viewerKey}
                 openId={openId}
                 loading={loadingList}
+                serverBusy={listFailed}
                 nameFor={nameFor}
                 onOpen={(room) => navigate(`/chats/${room.conversation_id}`)}
                 onNew={() => setStarting(true)}
