@@ -47,16 +47,16 @@ Read this file at the start of every session. These rules win over anything olde
 - Left rail shows icon + label on every page (Chats, Escalations, Files, People, Mailbox, Apps, Command centre).
 - Think like a basic user: anything a user can create, they can edit, remove or cancel. Disabled buttons say what is missing. Every clickable thing has a pointer cursor and hover.
 
-## How a round is asked for and answered
-- **"NO FILL"** at the top of a message means: no filler. Build and answer
-  exactly what is listed, with nothing invented around it. No placeholder
-  text, no sample rows, no made-up names, numbers or screens, no extra
-  features nobody asked for. If something is missing, say so and stop,
-  rather than filling the gap with something plausible.
-- **"HAS FILL"** means the opposite is allowed for that round: placeholder
-  content and sample data are fine, because the shape is being looked at
-  rather than the content.
-- Most messages are NO FILL. Treat a message with neither word as NO FILL.
+## "NO FILL" and "HAS FILL" are notes to me, not instructions to you
+Every prompt written for me starts with one of these two words. They tell me
+whether I have to edit the prompt before I paste it:
+
+- **NO FILL** - nothing in it for me to replace. Paste as it is.
+- **HAS FILL** - it contains `[FILL: ...]` parts I replace with my own values
+  first.
+
+They say nothing about how to do the work, and by the time you read one I have
+already done what it asks of me. Ignore the word and read the rest.
 
 ## Working rules
 - Plan first, code second. Send the plan and wait for "OK" before coding.
