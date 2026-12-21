@@ -38,7 +38,8 @@
     "test:server": "node --test \"server/auth/__tests__/*.test.js\" \"server/realtime/__tests__/*.test.js\" \"server/setup/__tests__/*.test.js\" \"server/chat/__tests__/*.test.js\" \"server/files/__tests__/*.test.js\"",
     "test:grants": "node --test server/auth/__tests__/grants.dbtest.js",
     "test:isolation": "node --test server/setup/__tests__/isolation.dbtest.js",
-    "eject": "react-scripts eject"
+    "eject": "react-scripts eject",
+    "test:smoke": "playwright test"
   },
   "eslintConfig": {
     "extends": [
@@ -64,6 +65,7 @@
     }
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "nodemon": "^3.1.14"
   }
 }

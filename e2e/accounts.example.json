@@ -1,0 +1,22 @@
+{
+  "_readme": [
+    "THIS FILE IS COMMITTED AND MUST STAY EMPTY. Never type a real address or a real password into it.",
+    "Copy it to e2e/accounts.json and fill that copy in. accounts.json is in .gitignore and is never committed.",
+    "Use accounts made for testing, not anybody's real sign-in. The smoke suite signs in, sends messages, uploads a file and raises escalations with them, so point them at a throwaway client with a team of its own.",
+    "Both accounts have to share at least one conversation, which is what the two-sided checks need.",
+    "Leave a value empty and every check that needs it is skipped rather than failed.",
+    "team: the name of the team the suite is allowed to work in. The suite refuses to run if the shared room is not in it, so a wrong fixture cannot write into a real client's workspace."
+  ],
+  "staff": {
+    "email": "",
+    "password": "",
+    "name": ""
+  },
+  "client": {
+    "email": "",
+    "password": "",
+    "name": ""
+  },
+  "team": "",
+  "conversation": ""
+}

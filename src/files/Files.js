@@ -40,7 +40,7 @@ import Dropdown from "../chat/Dropdown";
 import FileTile from "./FileTile";
 import { typeLabel } from "./fileType";
 import "./Files.css";
-import { whenExact } from "../utils/when";
+import { whenExact, clock, dayShort } from "../utils/when";
 
 // Called "type" in the address, not "kind": a query parameter named kind
 // is banned across this repository, because that is the word for what a
@@ -59,17 +59,16 @@ function whenLabel(stamp) {
 
     const today = new Date();
     const sameDay = (a, b) => a.toDateString() === b.toDateString();
-    if (sameDay(then, today)) {
-        return then.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-    }
+    // The shared formatter. Left to the browser, this row said "4:10 pm"
+    // in one and "4:10 PM" in another, against a tooltip that said
+    // neither.
+    if (sameDay(then, today)) return clock(then);
     const yesterday = new Date(today);
     yesterday.setDate(today.getDate() - 1);
     if (sameDay(then, yesterday)) return "Yesterday";
 
     const sameYear = then.getFullYear() === today.getFullYear();
-    return then.toLocaleDateString([], sameYear
-        ? { day: "numeric", month: "short" }
-        : { day: "numeric", month: "short", year: "numeric" });
+    return sameYear ? dayShort(then) : `${dayShort(then)} ${then.getFullYear()}`;
 }
 
 const fullWhen = (stamp) => {

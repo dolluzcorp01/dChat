@@ -120,3 +120,14 @@ docs/PLAN.md
 # written here instead of being sent, so sign-in can be tested without a
 # mail provider. They contain live sign-in codes. Never commit one.
 .mail-dev/
+
+# --- smoke test ------------------------------------------------------------
+# The logins the Playwright smoke test signs in with. Real credentials never
+# go in the repo: e2e/accounts.example.json is the committed shape, with
+# empty values, and each person fills in their own copy.
+e2e/accounts.json
+/test-results
+/playwright-report
+/blob-report
+.playwright/
+e2e/.auth/

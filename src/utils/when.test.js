@@ -6,20 +6,40 @@
 
 import fs from "fs";
 import path from "path";
-import { when, whenExact, clock } from "./when";
+import { when, whenExact, clock, clockShort, day, weekdayShort, dayShort, dayLong } from "./when";
 
 const AT = "2026-12-19 17:12:12";
 
 describe("one way to write a date", () => {
-    test("day before month, and a 24 hour clock", () => {
-        expect(when(AT)).toBe("19/12/2026, 17:12");
-        expect(whenExact(AT)).toBe("19/12/2026, 17:12:12");
-        expect(clock(AT)).toBe("17:12");
+    test("day before month, and the 12 hour clock the frozen screens draw", () => {
+        expect(when(AT)).toBe("19/12/2026, 5:12 PM");
+        expect(whenExact(AT)).toBe("19/12/2026, 5:12:12 PM");
+        expect(clock(AT)).toBe("5:12 PM");
+    });
+
+    test("no leading zero on the hour, and the suffix in capitals", () => {
+        expect(clock("2026-12-19 09:42:00")).toBe("9:42 AM");
+        expect(clock("2026-12-19 16:10:00")).toBe("4:10 PM");
+        expect(clock("2026-12-19 09:42:00")).not.toMatch(/\b0\d:/);
+        expect(clock("2026-12-19 16:10:00")).not.toMatch(/pm|p\.m\./);
+    });
+
+    test("midnight is 12 AM and noon is 12 PM, never 0", () => {
+        expect(clock("2026-12-19 00:05:00")).toBe("12:05 AM");
+        expect(clock("2026-12-19 12:00:00")).toBe("12:00 PM");
+        expect(clock("2026-12-19 00:05:00")).not.toContain("0:05");
+    });
+
+    test("the sidebar clock is the short one, with no suffix", () => {
+        expect(clockShort("2026-12-19 11:02:00")).toBe("11:02");
+        expect(clockShort("2026-12-19 09:50:00")).toBe("9:50");
+        expect(clockShort("2026-12-19 16:10:00")).toBe("4:10");
+        expect(clockShort("2026-12-19 00:05:00")).toBe("12:05");
     });
 
     test("a MySQL stamp with a space in it is read, not refused", () => {
         // Safari refuses "2026-12-19 17:12:12" outright.
-        expect(when("2026-12-19 00:05:00")).toBe("19/12/2026, 00:05");
+        expect(when("2026-12-19 00:05:00")).toBe("19/12/2026, 12:05 AM");
     });
 
     test("nothing in, nothing out, and never the word Invalid", () => {
@@ -31,7 +51,7 @@ describe("one way to write a date", () => {
     });
 
     test("a Date object works as well as a string", () => {
-        expect(when(new Date(2026, 11, 19, 17, 12))).toBe("19/12/2026, 17:12");
+        expect(when(new Date(2026, 11, 19, 17, 12))).toBe("19/12/2026, 5:12 PM");
     });
 
     test("no screen formats a date on its own any more", () => {
@@ -49,4 +69,49 @@ describe("one way to write a date", () => {
                 .toEqual({ file, bare: false });
         }
     });
+});
+
+// ── The shared date format ───────────────────────────────────────────────
+// 21/12/2026, everywhere, on screen and in a spreadsheet. A column that
+// says 2026-12-21 in a suite where every other date reads 21/12/2026 is
+// the sort of thing a person stops trusting the whole page over.
+
+describe("day", () => {
+    test("a date-only value is rearranged, never parsed", () => {
+        // Parsing "2026-12-21" gives midnight UTC, which is the day before
+        // in half the world. Rearranging the string cannot drift.
+        expect(day("2026-12-21")).toBe("21/12/2026");
+        expect(day("2026-01-05")).toBe("05/01/2026");
+    });
+
+    test("a full timestamp still gives the day it happened here", () => {
+        expect(day("2026-12-21T06:30:00.000Z")).toBe("21/12/2026");
+    });
+
+    test("nothing in gives nothing out, not the word null", () => {
+        expect(day(null)).toBe("");
+        expect(day("")).toBe("");
+        expect(day(undefined)).toBe("");
+    });
+});
+
+// ── The chat screens use these too, after two browsers wrote the same
+//    minute as "01:17 pm" and "01:17 PM" ────────────────────────────────
+
+test("the same minute reads the same in every browser", () => {
+    // The bug: "01:17 pm" in one browser, "01:17 PM" in another. The
+    // suffix is written by this file now, so there is nothing left for a
+    // browser to disagree about.
+    expect(clock("2026-12-21 13:17:00")).toBe("1:17 PM");
+    expect(clock("2026-12-21 01:17:00")).toBe("1:17 AM");
+    expect(clock("2026-12-21 13:17:00")).toMatch(/ (AM|PM)$/);
+});
+
+test("a weekday and a short day are written the same in every browser", () => {
+    expect(weekdayShort("2026-12-21 13:17:00")).toBe("Mon");
+    expect(dayShort("2026-12-14 13:17:00")).toBe("14 Dec");
+});
+
+test("a day divider is the long form, day before month", () => {
+    expect(dayLong("2026-12-14 13:17:00")).toBe("Monday 14 December");
 });
