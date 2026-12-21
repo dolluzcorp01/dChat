@@ -131,3 +131,6 @@ e2e/accounts.json
 /blob-report
 .playwright/
 e2e/.auth/
+
+# Working notes, not source. Paths and local details.
+PLAN.md

@@ -37,6 +37,9 @@ Read this file at the start of every session. These rules win over anything olde
 - Files and voice notes: private storage, short-lived signed URLs after a permission check. Type allowlist + magic-byte check + EXIF strip. Virus scan sits behind a setting that stays OFF until the server RAM upgrade.
 - Parameterized SQL only. Helmet, strict CSP, rate limits on login, OTP, send and upload.
 - This repo is PUBLIC for now: never commit .env, keys, real emails, real names or real client data. Commit only .env.example with empty values.
+- **No password, token or key in any committed file. Ever.** That includes test fixtures and example files: an example file is committed, so it holds empty values and says so in its first line. Before committing a file whose job is to hold credentials, open it and read it; the name is not proof it is empty.
+- **The frozen design PDFs live outside the repo and are never copied into it.** Read them where they are.
+- **Tests never touch real data.** The smoke suite works in a test client with a team of its own, created for that purpose, and refuses to run anywhere else. Never point it at a real client, a real team or a real person's account. Anything a test leaves behind that it cannot remove is reported, not left quietly.
 
 ## Text and style
 - Never use em dash or en dash anywhere: UI text, code comments, emails, docs, commit messages, README. Use a plain hyphen "-".
@@ -44,9 +47,24 @@ Read this file at the start of every session. These rules win over anything olde
 - Left rail shows icon + label on every page (Chats, Escalations, Files, People, Mailbox, Apps, Command centre).
 - Think like a basic user: anything a user can create, they can edit, remove or cancel. Disabled buttons say what is missing. Every clickable thing has a pointer cursor and hover.
 
+## How a round is asked for and answered
+- **"NO FILL"** at the top of a message means: no filler. Build and answer
+  exactly what is listed, with nothing invented around it. No placeholder
+  text, no sample rows, no made-up names, numbers or screens, no extra
+  features nobody asked for. If something is missing, say so and stop,
+  rather than filling the gap with something plausible.
+- **"HAS FILL"** means the opposite is allowed for that round: placeholder
+  content and sample data are fine, because the shape is being looked at
+  rather than the content.
+- Most messages are NO FILL. Treat a message with neither word as NO FILL.
+
 ## Working rules
 - Plan first, code second. Send the plan and wait for "OK" before coding.
 - Small commits on branch feature/dchat. No push to production, no deploy, until Shoban says so.
+- **Never push. Never open a pull request. Never merge.** Local work stays local. Commit only when asked.
+- **Commit each round once it has been tested and passed**, as its own commit with a message that says what changed and why. Do not commit a round before I have tested it.
+- "RUN SQL" must list EVERY handover file not yet confirmed run, in order, and nothing else. Never run SQL yourself: the files are for Shoban to run by hand.
+- My laptop is slow. Reuse a few browser tabs for testing instead of opening new ones.
 - After any change, report in this format: "I changed X on page Y (User side or Admin side). Log in as Z. Test it like this: 1, 2, 3."
 - Never claim something works because tests pass. Open the screen and check the real behaviour.
 - Change only what I asked. If a fix needs a shared file (styles, buttons, forms, login), say so before changing it and name every screen that uses it.
