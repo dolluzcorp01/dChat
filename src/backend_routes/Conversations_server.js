@@ -340,6 +340,31 @@ router.get("/", async (req, res) => {
             }
         }
 
+        // ── Which rooms have a live escalation ───────────────────────
+        // One query for the page. The ids are the ones listConversations
+        // already pulled through the wall, so this counts nothing nobody
+        // may see. Open AND acknowledged both count: an escalation somebody
+        // has picked up is still the reason to look at that chat first, and
+        // a marker that disappears the moment an admin acknowledges would
+        // tell the client it had gone away.
+        const liveEscalations = new Map();
+        try {
+            const found = await q(
+                `SELECT conversation_id, COUNT(*) AS n
+                   FROM escalation
+                  WHERE conversation_id IN (?)
+                    AND deleted_time IS NULL
+                    AND status IN ('open', 'acknowledged')
+                  GROUP BY conversation_id`,
+                [rows.map((r) => Number(r.conversation_id))]
+            );
+            for (const e of found) liveEscalations.set(Number(e.conversation_id), Number(e.n));
+        } catch (e) {
+            // A list without markers is a list. A list that does not load
+            // is not.
+            console.error("escalation markers could not be counted:", e.code || e.message);
+        }
+
         const conversations = rows.map((row) => {
             const id = Number(row.conversation_id);
             const members = (memberMap.get(id) || []).map((m) => ({
@@ -368,6 +393,9 @@ router.get("/", async (req, res) => {
                 // they are waiting on a reply.
                 last_sender: who,
                 preview,
+                // A count, not a flag, so the row can say "2" when two
+                // things in the same chat are waiting on somebody.
+                open_escalations: liveEscalations.get(id) || 0,
             };
         });
 
@@ -549,6 +577,28 @@ router.post("/", writeLimiter, async (req, res) => {
     } catch (e) {
         console.error("conversation create failed:", e.message);
         res.status(503).json({ message: "Could not create that conversation. Try again shortly." });
+    }
+});
+
+// ── GET /unread ──────────────────────────────────────────────────────────
+// The badge on the Chats icon in the rail, and the count in the tab title.
+//
+// It is ABOVE /:id on purpose. Express matches in order, so a route added
+// below would never be reached: "unread" would be read as a conversation id.
+//
+// The front end asks again on every message event rather than adding one
+// to a number it is holding, for the same reason the escalation badge does:
+// a tab that counted its own events drifts the first time one is missed in
+// a reconnect, and a quietly wrong number on a rail is worse than none.
+router.get("/unread", async (req, res) => {
+    try {
+        const counts = await conv.countUnread(req.actor, req.teams);
+        res.json(counts);
+    } catch (e) {
+        console.error("unread count failed:", e.message);
+        // A rail with no badge, and nothing said on screen: "could not
+        // count your chats" is noise on a page nobody asked it on.
+        res.status(503).json({ message: "Could not count your unread chats." });
     }
 });
 

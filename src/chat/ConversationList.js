@@ -18,22 +18,25 @@
 //  This draws what it is given and has no switch of its own, which is what
 //  makes the setting worth having.
 //
-//  THE CHIPS FILTER, THEY DO NOT FETCH. All, Unread and Groups are applied
-//  here over the list already loaded, so they are instant and cannot show
-//  anything the server did not already decide this person may see.
-//  Escalated is disabled and says why: escalations are a later step, and a
-//  chip that silently matched nothing would read as "you have none".
+//  THE CHIPS FILTER, THEY DO NOT FETCH. All, Unread, Groups and Escalated
+//  are applied here over the list already loaded, so they are instant and
+//  cannot show anything the server did not already decide this person may
+//  see. Escalated was disabled while escalations did not exist; they do
+//  now, so it works, and it counts the same rows it filters to.
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from "react";
-import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff, FiPaperclip } from "react-icons/fi";
+import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff, FiPaperclip, FiAlertTriangle } from "react-icons/fi";
 
 import Avatar from "./Avatar";
 import Dropdown from "./Dropdown";
 import FileTile from "../files/FileTile";
+import { clockShort, dayShort, weekdayShort } from "../utils/when";
 
 // 11:02 today, Mon this week, 14 Dec before that. The F1 sidebar shows all
-// three, and a full date on every row is noise.
+// three, and a full date on every row is noise. The short clock has no AM
+// or PM on it, which is how F1 page 2 draws it: a row from today needs no
+// telling which half of the day it is.
 function whenLabel(value) {
     if (!value) return "";
     const at = new Date(value);
@@ -41,11 +44,13 @@ function whenLabel(value) {
 
     const now = new Date();
     const sameDay = at.toDateString() === now.toDateString();
-    if (sameDay) return at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    // The shared formatter, not the browser's idea of a clock: two
+    // browsers were writing the same minute as "01:17 pm" and "01:17 PM".
+    if (sameDay) return clockShort(at);
 
     const days = Math.floor((now - at) / 86400000);
-    if (days < 7) return at.toLocaleDateString([], { weekday: "short" });
-    return at.toLocaleDateString([], { day: "numeric", month: "short" });
+    if (days < 7) return weekdayShort(at);
+    return dayShort(at);
 }
 
 const isMuted = (room) =>
@@ -144,6 +149,9 @@ export default function ConversationList({
     }, [query, onSearchMessages, onSearchFiles]);
 
     const unreadTotal = conversations.reduce((n, r) => n + (Number(r.unread) || 0), 0);
+    // Chats with something live on them, not escalations. Two escalations in
+    // one chat is one row to go and look at.
+    const escalatedTotal = conversations.filter((r) => Number(r.open_escalations) > 0).length;
 
     const shown = useMemo(() => {
         const needle = query.trim().toLowerCase();
@@ -151,6 +159,7 @@ export default function ConversationList({
             if (team !== "all" && Number(room.team_id) !== Number(team)) return false;
             if (chip === "unread" && !(Number(room.unread) > 0)) return false;
             if (chip === "groups" && room.kind === "dm") return false;
+            if (chip === "escalated" && !(Number(room.open_escalations) > 0)) return false;
             if (!needle) return true;
 
             const haystack = [
@@ -161,6 +170,14 @@ export default function ConversationList({
             return haystack.includes(needle);
         });
     }, [conversations, query, chip, team, nameFor, teamTags]);
+
+    // The last escalation on the list gets resolved while Escalated is the
+    // chosen chip. Leaving it chosen leaves somebody looking at an empty
+    // list with no obvious way back, so the chip hands the list back to All
+    // rather than going grey underneath them.
+    useEffect(() => {
+        if (chip === "escalated" && escalatedTotal === 0) setChip("all");
+    }, [chip, escalatedTotal]);
 
     return (
         <aside className="dz-list" aria-label="Chats">
@@ -233,13 +250,22 @@ export default function ConversationList({
                 >
                     Groups
                 </button>
+                {/* Off, not hidden, when there are none: a chip that
+                    disappears moves the two beside it, and the message on
+                    hover is the useful part. */}
                 <button
                     type="button"
-                    className="dz-chip"
-                    disabled
-                    title="Escalations arrive in a later step, so there is nothing to filter by yet"
+                    className={`dz-chip${chip === "escalated" ? " is-on" : ""}`}
+                    disabled={escalatedTotal === 0}
+                    aria-pressed={chip === "escalated"}
+                    onClick={() => setChip("escalated")}
+                    title={
+                        escalatedTotal === 0
+                            ? "No chat has an open escalation right now"
+                            : "Only the chats with an open escalation"
+                    }
                 >
-                    Escalated
+                    Escalated{escalatedTotal > 0 ? ` ${escalatedTotal}` : ""}
                 </button>
             </div>
 
@@ -424,6 +450,22 @@ export default function ConversationList({
                                         <span className="dz-room-name">{name}</span>
                                         {tag && <span className="dz-room-tag">{tag}</span>}
                                         {room.archived && <span className="dz-room-tag">Archived</span>}
+                                        {Number(room.open_escalations) > 0 && (
+                                            <span
+                                                className="dz-room-escalated"
+                                                title={
+                                                    Number(room.open_escalations) === 1
+                                                        ? "An escalation on this chat is still open"
+                                                        : `${room.open_escalations} escalations on this chat are still open`
+                                                }
+                                            >
+                                                <FiAlertTriangle aria-hidden="true" />
+                                                Escalated
+                                                {Number(room.open_escalations) > 1
+                                                    ? ` ${room.open_escalations}`
+                                                    : ""}
+                                            </span>
+                                        )}
                                         {room.is_starred && (
                                             <span className="dz-room-flag" title="Starred"><FiStar aria-hidden="true" /></span>
                                         )}

@@ -253,6 +253,55 @@ async function listConversations(actor, teams) {
     );
 }
 
+// ── HOW MANY CHATS ARE WAITING ───────────────────────────────────────────
+// The number on the Chats icon in the rail, and the number in the browser
+// tab title. Two figures: how many rooms hold something unread, which is
+// what the badge shows, and how many messages that is in total.
+//
+// IT COUNTS WHAT THE SIDEBAR COUNTS, deliberately: the same rooms, the same
+// "newer than my read pointer and not mine" rule. A rail that disagreed
+// with the rows underneath it would be worse than no rail badge at all,
+// which is the bug this was written for.
+//
+// One query, no rows returned: the counting happens in the database rather
+// than by fetching every conversation and adding up in Node, because this
+// runs on every new message in every open tab.
+async function countUnread(actor, teams) {
+    const empty = { chats: 0, messages: 0 };
+    if (!Array.isArray(teams) || teams.length === 0) return empty;
+    const key = memberKeyOf(actor);
+    if (!key) return empty;
+
+    const rows = await q(
+        `SELECT COUNT(*) AS chats, IFNULL(SUM(n.unread), 0) AS messages
+           FROM (
+                SELECT (SELECT COUNT(*)
+                          FROM message m
+                         WHERE m.conversation_id = c.conversation_id
+                           AND m.deleted_time IS NULL
+                           AND m.sender_key <> ?
+                           AND m.message_id > IFNULL(cm.last_read_message_id, 0)) AS unread
+                  FROM conversation c
+                  LEFT JOIN conversation_member cm
+                         ON cm.conversation_id = c.conversation_id
+                        AND cm.member_key = ?
+                        AND cm.removed_time IS NULL
+                 WHERE c.deleted_time IS NULL
+                   AND c.team_id IN (?)
+                   AND (cm.conv_member_id IS NOT NULL
+                        OR (c.kind = 'channel' AND c.is_private = 0))
+           ) AS n
+          WHERE n.unread > 0`,
+        [key, key, teams]
+    );
+
+    const row = rows[0] || {};
+    return {
+        chats: Number(row.chats) || 0,
+        messages: Number(row.messages) || 0,
+    };
+}
+
 // The live members of a conversation, as keys. Used to work out who an event
 // goes to and to count a group against its limit.
 // The live members of many conversations at once, for the sidebar: a DM is
@@ -328,6 +377,7 @@ module.exports = {
     can,
     loadConversation,
     listConversations,
+    countUnread,
     memberKeysOf,
     memberKeysOfMany,
     isTeamMember,

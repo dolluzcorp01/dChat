@@ -26,6 +26,12 @@ import {
     FiLogOut,
 } from "react-icons/fi";
 import { useSession } from "./session";
+import useEscalationAlerts from "./escalations/useEscalationAlerts";
+import useUnread from "./chat/useUnread";
+import { setTabCount } from "./utils/tabTitle";
+import EscalationToasts from "./escalations/EscalationToasts";
+import useReviews from "./review/useReviews";
+import { ReviewToasts } from "./review/ReviewNotices";
 import "./AppShell.css";
 
 // The destinations, in the order CLAUDE.md lists them. `key` matches a field
@@ -46,8 +52,11 @@ const DESTINATIONS = [
 // app has to work at.
 const PHONE_TABS = 4;
 
-function RailLink({ item, variant }) {
+// The count rides on the icon, not after the label, so it sits in the same
+// place in the rail and in the phone tab bar, where there is no label.
+function RailLink({ item, variant, badge, badgeWord = "open" }) {
     const Icon = item.icon;
+    const n = Number(badge) || 0;
     return (
         <NavLink
             to={item.to}
@@ -57,8 +66,16 @@ function RailLink({ item, variant }) {
         >
             <span className="dz-rail-icon" aria-hidden="true">
                 <Icon />
+                {n > 0 && (
+                    <span className="dz-rail-badge">{n > 99 ? "99+" : n}</span>
+                )}
             </span>
             <span className="dz-rail-label">{item.label}</span>
+            {n > 0 && (
+                <span className="dz-visually-hidden">
+                    {`, ${n} ${badgeWord}`}
+                </span>
+            )}
         </NavLink>
     );
 }
@@ -215,6 +232,46 @@ export default function AppShell() {
         [can]
     );
 
+    // The open count, the toast and the tab title, all one hook. Only for
+    // somebody who can see the Escalations page at all: a badge on a rail
+    // item that is not drawn would be a number about nothing.
+    const viewerKey = viewer
+        ? (viewer.kind === "client" ? `c:${viewer.client_user_id}` : `e:${viewer.emp_id}`)
+        : null;
+    const alerts = useEscalationAlerts({
+        enabled: Boolean(can && can.escalations),
+        viewerKey,
+    });
+    // Chats holding something unread. Everybody who has the Chats page
+    // gets this, client and employee alike. The icon carries the number of
+    // ROOMS waiting, because that is the thing somebody acts on; the tab
+    // title carries the messages, which is what an unread count means to
+    // a person looking at a row of browser tabs.
+    const unread = useUnread({ enabled: Boolean(can && can.chats) });
+
+    useEffect(() => {
+        setTabCount("chats", unread.messages);
+        return () => setTabCount("chats", 0);
+    }, [unread.messages]);
+
+    const badgeFor = (key) => {
+        if (key === "escalations") return alerts.open;
+        if (key === "chats") return unread.chats;
+        return 0;
+    };
+
+    // "3 open" reads right for escalations and wrong for chats, where the
+    // number is rooms with something nobody has read yet.
+    const badgeWordFor = (key) => (key === "chats" ? "unread" : "open");
+
+    // Somebody asking to read this person's one to one chat. Everybody
+    // gets this, client and employee alike: it is about their own
+    // messages, not about a page they have access to. "Later" hides the
+    // toast for this tab only; the question stays at the top of the chat
+    // until it is answered.
+    const reviews = useReviews({ enabled: Boolean(viewer) });
+    const [reviewsHidden, setReviewsHidden] = useState([]);
+
     const phonePrimary = visible.slice(0, PHONE_TABS);
     const phoneOverflow = visible.slice(PHONE_TABS);
 
@@ -234,7 +291,13 @@ export default function AppShell() {
 
                 <div className="dz-rail-links">
                     {visible.map((item) => (
-                        <RailLink key={item.key} item={item} variant="rail" />
+                        <RailLink
+                            key={item.key}
+                            item={item}
+                            variant="rail"
+                            badge={badgeFor(item.key)}
+                            badgeWord={badgeWordFor(item.key)}
+                        />
                     ))}
                 </div>
 
@@ -266,7 +329,13 @@ export default function AppShell() {
                  otherwise have no way to reach the last three. ---- */}
             <nav className="dz-tabbar" aria-label="Main">
                 {phonePrimary.map((item) => (
-                    <RailLink key={item.key} item={item} variant="tab" />
+                    <RailLink
+                        key={item.key}
+                        item={item}
+                        variant="tab"
+                        badge={badgeFor(item.key)}
+                        badgeWord={badgeWordFor(item.key)}
+                    />
                 ))}
                 <AccountMenu
                     viewer={viewer}
@@ -274,6 +343,16 @@ export default function AppShell() {
                     onSignOut={signOut}
                 />
             </nav>
+
+            <EscalationToasts toasts={alerts.toasts} onDismiss={alerts.dismiss}>
+                <ReviewToasts
+                    waiting={reviews.waiting}
+                    onAnswer={reviews.answer}
+                    busy={reviews.busy}
+                    dismissed={reviewsHidden}
+                    onDismiss={(id) => setReviewsHidden((was) => [...was, id])}
+                />
+            </EscalationToasts>
         </div>
     );
 }

@@ -28,14 +28,25 @@
 //  optimistic one: it moves when somebody actually opens the conversation.
 // ============================================================================
 
-import React, { useEffect, useMemo, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     FiAlertTriangle, FiCornerUpLeft, FiEdit2, FiTrash2, FiSmile, FiMoreHorizontal,
 } from "react-icons/fi";
 
 import Attachment from "./Attachment";
+import { clock, dayLong } from "../utils/when";
 
 const QUICK = ["✅", "\u{1F44D}", "\u{1F64F}", "\u{1F440}"];
+
+// How long the toolbar waits before it hides after the pointer leaves.
+// Short enough that it is gone by the time you have looked away, long
+// enough to cross two pixels of air and to come back from an overshoot.
+const TOOLS_LINGER_MS = 300;
+// A press this long on a touch screen means "I want to do something to
+// this message", the same as everywhere else on a phone.
+const LONG_PRESS_MS = 450;
+// How far a finger may wander during that press and still count as held.
+const PRESS_SLOP = 10;
 
 const sameDay = (a, b) =>
     a && b && new Date(a).toDateString() === new Date(b).toDateString();
@@ -46,11 +57,14 @@ function dayLabel(when) {
     const yesterday = new Date(Date.now() - 86400000);
     if (date.toDateString() === today.toDateString()) return "Today";
     if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
-    return date.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+    return dayLong(when);
 }
 
-const clockOf = (when) =>
-    new Date(when).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+// EVERY TIME IN dChat COMES FROM ONE PLACE. toLocaleTimeString with no
+// locale follows the browser, so the same message read "01:17 pm" in one
+// and "01:17 PM" in another, and neither matched the exports. The shared
+// formatter is en-GB and 24 hour, like the rest of the suite.
+const clockOf = (when) => clock(when);
 
 export default function MessageList({
     messages,
@@ -104,16 +118,105 @@ export default function MessageList({
     }
 
     const nameOf = useMemo(
-        () => (key) => {
-            const person = people.get(key);
+        () => (message) => {
+            // dChat itself wrote it. "ESC-003 resolved: ..." signed "Former
+            // member" is what the chat showed before this line existed, and
+            // it reads like the message came from somebody who has left
+            // rather than from the app.
+            if (message.sender.kind === "system" || message.kind === "system") return "dChat";
+
+            const person = people.get(message.sender.key);
             if (person) return person.name;
-            if (key === viewerKey) return "You";
+            if (message.sender.key === viewerKey) return "You";
             // Somebody who has left the team is no longer in the member list.
             // Their messages stay, so they need a name rather than a blank.
             return "Former member";
         },
         [people, viewerKey]
     );
+
+    // ── THE HOVER TOOLBAR ────────────────────────────────────────────────
+    // It used to be pure CSS: hidden, shown on :hover. The bar sits ABOVE
+    // the bubble with two pixels of air between them, and those two pixels
+    // were enough to lose the hover on the way to it, so the bar you were
+    // reaching for vanished as you reached. Reacting to a message was a
+    // knack rather than a click.
+    //
+    // Three nets now. A bridge in the CSS covers the gap so the pointer
+    // never crosses dead ground. A delay of about a third of a second
+    // before it hides covers a pointer that leaves and comes straight
+    // back, and a hand that overshoots. And it stays open while anything
+    // inside it has focus, so it cannot disappear out from under the
+    // keyboard.
+    const [openTools, setOpenTools] = useState(null);
+    const hideTimer = useRef(null);
+    const pressTimer = useRef(null);
+
+    const showTools = useCallback((id) => {
+        if (hideTimer.current) {
+            clearTimeout(hideTimer.current);
+            hideTimer.current = null;
+        }
+        setOpenTools(id);
+    }, []);
+
+    const hideToolsSoon = useCallback(() => {
+        if (hideTimer.current) clearTimeout(hideTimer.current);
+        hideTimer.current = setTimeout(() => {
+            hideTimer.current = null;
+            setOpenTools(null);
+        }, TOOLS_LINGER_MS);
+    }, []);
+
+    // On a phone there is no hover at all. A long press is the gesture
+    // everybody already uses to react to a message, so it does the same
+    // here: hold a bubble and the bar appears, with the one-press emoji
+    // the touch layout otherwise hides.
+    const pressFrom = useRef(null);
+
+    const startPress = useCallback((id, e) => {
+        if (e && e.pointerType === "mouse") return;
+        pressFrom.current = e ? { x: e.clientX, y: e.clientY } : null;
+        if (pressTimer.current) clearTimeout(pressTimer.current);
+        pressTimer.current = setTimeout(() => {
+            pressTimer.current = null;
+            showTools(id);
+        }, LONG_PRESS_MS);
+    }, [showTools]);
+
+    const cancelPress = useCallback(() => {
+        if (pressTimer.current) {
+            clearTimeout(pressTimer.current);
+            pressTimer.current = null;
+        }
+        pressFrom.current = null;
+    }, []);
+
+    // A finger is never still. Only a real move cancels the press, so a
+    // held thumb that wobbles two pixels still opens the bar, while a
+    // scroll of the list does not.
+    const movePress = useCallback((e) => {
+        const from = pressFrom.current;
+        if (!from || !pressTimer.current) return;
+        const far = Math.abs(e.clientX - from.x) > PRESS_SLOP || Math.abs(e.clientY - from.y) > PRESS_SLOP;
+        if (far) cancelPress();
+    }, [cancelPress]);
+
+    // Nothing left running after the list goes away.
+    useEffect(() => () => {
+        if (hideTimer.current) clearTimeout(hideTimer.current);
+        if (pressTimer.current) clearTimeout(pressTimer.current);
+    }, []);
+
+    // Escape puts the bar away, which is what Escape does everywhere else
+    // in this app, and it is the only way out for somebody on a phone who
+    // opened it by accident.
+    const onToolsKeyDown = useCallback((e) => {
+        if (e.key === "Escape") {
+            if (hideTimer.current) clearTimeout(hideTimer.current);
+            setOpenTools(null);
+        }
+    }, []);
 
     // The unread divider goes above the first message the reader has not
     // seen, and only when there is something above it: a divider at the very
@@ -155,6 +258,8 @@ export default function MessageList({
                     previous &&
                     !newDay &&
                     previous.sender.key === message.sender.key &&
+                    previous.sender.kind !== "system" &&
+                    message.sender.kind !== "system" &&
                     !previous.deleted &&
                     !message.deleted &&
                     new Date(message.created_time) - new Date(previous.created_time) < 5 * 60 * 1000;
@@ -185,9 +290,33 @@ export default function MessageList({
                                 (grouped ? " is-grouped" : "") +
                                 (mine ? " is-mine" : "") +
                                 (message.mentions_me ? " has-mention" : "") +
-                                (highlightId === message.message_id ? " is-found" : "")
+                                (highlightId === message.message_id ? " is-found" : "") +
+                                (message.sender.kind === "system" || message.kind === "system"
+                                    ? " is-system" : "")
+                                + (openTools === message.message_id ? " is-tools-open" : "")
                             }
                             id={`message-${message.message_id}`}
+                            /* Focusable, so the toolbar can be reached with
+                               a keyboard: Tab to a message, Tab again into
+                               reply, react, edit or delete. Without this
+                               the whole bar was mouse-only, because a
+                               button inside a hidden bar cannot be
+                               focused into existence. */
+                            tabIndex={message.deleted ? undefined : 0}
+                            onMouseEnter={() => showTools(message.message_id)}
+                            onMouseLeave={hideToolsSoon}
+                            onFocus={() => showTools(message.message_id)}
+                            onBlur={(e) => {
+                                // Only when focus has actually left this
+                                // message. Moving from the bubble into its
+                                // own toolbar is not leaving.
+                                if (!e.currentTarget.contains(e.relatedTarget)) hideToolsSoon();
+                            }}
+                            onPointerDown={(e) => startPress(message.message_id, e)}
+                            onPointerUp={cancelPress}
+                            onPointerCancel={cancelPress}
+                            onPointerMove={movePress}
+                            onKeyDown={onToolsKeyDown}
                         >
                             {/* YOUR OWN MESSAGES CARRY NO NAME. The frozen
                                 screen puts the name and the time above
@@ -198,7 +327,7 @@ export default function MessageList({
                                 a line nobody reads. */}
                             {!grouped && !mine && (
                                 <div className="dz-message-head">
-                                    <span className="dz-message-who">{nameOf(message.sender.key)}</span>
+                                    <span className="dz-message-who">{nameOf(message)}</span>
                                     <span className="dz-message-dash" aria-hidden="true">-</span>
                                     <time className="dz-message-when" dateTime={message.created_time}>
                                         {clockOf(message.created_time)}

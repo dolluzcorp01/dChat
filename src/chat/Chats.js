@@ -44,8 +44,12 @@ import MessageList from "./MessageList";
 import Composer from "./Composer";
 import EscalateDialog from "../escalations/EscalateDialog";
 import { planAttach } from "./uploadQueue";
+import { unreadChanged } from "./useUnread";
+import { clock, dayShort } from "../utils/when";
 import NewConversation from "./NewConversation";
 import "./Chats.css";
+import useReviews from "../review/useReviews";
+import { ReviewBanner } from "../review/ReviewNotices";
 
 // A nonce per composed message. crypto.randomUUID is in every browser dChat
 // supports; the fallback is there so a test environment without it still
@@ -63,14 +67,14 @@ function lastSeenLabel(value) {
     const at = new Date(value);
     if (Number.isNaN(at.getTime())) return "a while ago";
 
-    const clock = at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const at24 = clock(at);
     const today = new Date();
-    if (at.toDateString() === today.toDateString()) return clock;
+    if (at.toDateString() === today.toDateString()) return at24;
 
     const yesterday = new Date(Date.now() - 86400000);
-    if (at.toDateString() === yesterday.toDateString()) return `yesterday at ${clock}`;
+    if (at.toDateString() === yesterday.toDateString()) return `yesterday at ${at24}`;
 
-    return `${at.toLocaleDateString([], { day: "numeric", month: "short" })} at ${clock}`;
+    return `${dayShort(at)} at ${at24}`;
 }
 
 export default function Chats() {
@@ -78,6 +82,11 @@ export default function Chats() {
     const navigate = useNavigate();
     const { conversationId } = useParams();
     const openId = conversationId ? Number(conversationId) : null;
+
+    // Anything asked about THIS chat: a request to read it, or a reading
+    // that is happening now. The shell runs the same hook for its toast;
+    // both ask the server again on every event, so they cannot disagree.
+    const reviews = useReviews({ enabled: Boolean(viewer) });
 
     // ?m=<id> is how a search result opens a conversation: at the hit
     // rather than at the bottom. It is a position, not a permission: the
@@ -266,9 +275,15 @@ export default function Chats() {
         api.post(`/api/v1/conversations/${open.conversation_id}/messages/read`, {
             last_message_id: newest,
         })
-            .then(() => setConversations((was) =>
-                was.map((c) => (c.conversation_id === open.conversation_id ? { ...c, unread: 0 } : c))
-            ))
+            .then(() => {
+                setConversations((was) =>
+                    was.map((c) => (c.conversation_id === open.conversation_id ? { ...c, unread: 0 } : c))
+                );
+                // The badge on the Chats icon lives in the shell, which
+                // hears no socket event when THIS tab is the one that did
+                // the reading. One word to it, and it asks the server.
+                unreadChanged();
+            })
             .catch(() => { /* a failed read marker is not worth interrupting anybody */ });
     }, [open, messages]);
 
@@ -348,6 +363,11 @@ export default function Chats() {
         socket.on("message:deleted", onChanged);
         socket.on("conversation:new", onConversation);
         socket.on("conversation:updated", onConversation);
+        // An escalation raised or closed changes the marker on a row and
+        // the count on the Escalated chip. The list is re-read rather than
+        // patched, for the same reason every other event here re-reads it.
+        socket.on("escalation:new", onConversation);
+        socket.on("escalation:updated", onConversation);
         socket.on("presence:changed", onPresence);
         socket.on("typing:changed", onTyping);
         socket.on("conversation:read", onRead);
@@ -358,6 +378,8 @@ export default function Chats() {
             socket.off("message:deleted", onChanged);
             socket.off("conversation:new", onConversation);
             socket.off("conversation:updated", onConversation);
+            socket.off("escalation:new", onConversation);
+            socket.off("escalation:updated", onConversation);
             socket.off("presence:changed", onPresence);
             socket.off("typing:changed", onTyping);
             socket.off("conversation:read", onRead);
@@ -1111,6 +1133,18 @@ export default function Chats() {
                             </div>
                         </header>
 
+                        {/* Somebody has asked to read this chat, or is
+                            reading it right now. It sits above the
+                            messages and stays there until it is answered:
+                            this is a decision about their own messages,
+                            not a notification. */}
+                        <ReviewBanner
+                            reviews={reviews.forConversation(open.conversation_id)}
+                            onAnswer={reviews.answer}
+                            busy={reviews.busy}
+                            trouble={reviews.trouble}
+                        />
+
                         <MessageList
                             messages={messages}
                             people={peopleOfOpen}
@@ -1184,8 +1218,7 @@ export default function Chats() {
                             </span>
                             <span className="dz-message-dash" aria-hidden="true">-</span>
                             <time dateTime={thread.parent.created_time}>
-                                {new Date(thread.parent.created_time)
-                                    .toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                                {clock(thread.parent.created_time)}
                             </time>
                         </div>
 

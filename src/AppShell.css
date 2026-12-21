@@ -122,6 +122,29 @@
     font-size: 21px;
     line-height: 1;
     display: flex;
+    position: relative;
+}
+
+/* The open escalation count. Orange, because it is the one number on this
+   rail that means somebody is waiting; sits on the corner of the icon so it
+   lands in the same place in the rail and in the phone tab bar, where the
+   label is not drawn. */
+.dz-rail-badge {
+    position: absolute;
+    top: -6px;
+    left: 12px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    box-sizing: border-box;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-orange);
+    color: #FFFFFF;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    letter-spacing: 0;
 }
 
 .dz-rail-label {

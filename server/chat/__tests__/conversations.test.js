@@ -94,6 +94,34 @@ const CONV_MEMBERS = [
     { conv_member_id: 8, conversation_id: 2002, member_key: "c:201", member_type: "client_user", emp_id: null, client_user_id: 201, role: "member", auto_added: 0, is_starred: 0, muted_until: null, sort_order: 0, notify_pref: "all", last_read_message_id: null, removed_time: null },
 ];
 
+// Messages, for the unread count on the Chats rail icon. Two from
+// somebody else in the Alpha public channel, one of the viewer's own
+// which must never count as unread to them, one in the Alpha DM, and two
+// in Beta that an Alpha reader must never be counted.
+//
+// No message text anywhere: a body_text column would put words in a test
+// file, and the count does not read one.
+const MESSAGES = [
+    { message_id: 1, conversation_id: 1001, sender_key: "e:TEST_EMP1", deleted_time: null },
+    { message_id: 2, conversation_id: 1001, sender_key: "e:TEST_EMP1", deleted_time: null },
+    { message_id: 3, conversation_id: 1001, sender_key: "e:TEST_ADMIN", deleted_time: null },
+    { message_id: 4, conversation_id: 1003, sender_key: "e:TEST_EMP1", deleted_time: null },
+    { message_id: 5, conversation_id: 1003, sender_key: "e:TEST_EMP1", deleted_time: "2026-12-20 09:00:00" },
+    { message_id: 6, conversation_id: 2001, sender_key: "e:TEST_EMP2", deleted_time: null },
+    { message_id: 7, conversation_id: 2002, sender_key: "e:TEST_EMP2", deleted_time: null },
+];
+
+// Live escalations, for the marker on a row and the Escalated chip. One in
+// the Alpha client's own DM, one resolved in the Alpha public channel, and
+// one in Beta that nobody from Alpha may ever count.
+const ESCALATIONS = [
+    { escalation_id: 1, conversation_id: 1003, status: "open", deleted_time: null },
+    { escalation_id: 2, conversation_id: 1003, status: "acknowledged", deleted_time: null },
+    { escalation_id: 3, conversation_id: 1001, status: "resolved", deleted_time: null },
+    { escalation_id: 4, conversation_id: 1001, status: "open", deleted_time: "2026-12-19 10:00:00" },
+    { escalation_id: 5, conversation_id: 2001, status: "open", deleted_time: null },
+];
+
 // The settings this world has. Only the ones a test steers are here;
 // everything else falls back to the defaults in utils/settings.js, which is
 // what a real database with no row for a key does too.
@@ -203,6 +231,37 @@ function answer(sql, params) {
         return [{ ...c, team_name: t.name, client_id: t.client_id, ...(cm || {}),
                   conv_member_id: cm ? cm.conv_member_id : null,
                   conversation_id: c.conversation_id, team_id: c.team_id }];
+    }
+
+    // ── utils/conversations.countUnread ──────────────────────────────────
+    //  The derived table behind the badge on the Chats icon. Worked out
+    //  here the same way the database works it out: for every room this
+    //  person may see, how many live messages somebody ELSE sent after
+    //  their read pointer.
+    if (/SELECT COUNT\(\*\) AS chats/.test(s)) {
+        const key = params[0];
+        const teams = list(params[2]);
+        let chats = 0;
+        let messages = 0;
+        for (const c of CONVERSATIONS) {
+            if (c.deleted_time) continue;
+            if (!teams.includes(Number(c.team_id))) continue;
+            const cm = CONV_MEMBERS.find(
+                (m) => Number(m.conversation_id) === Number(c.conversation_id) &&
+                       m.member_key === key && !m.removed_time
+            );
+            const visible = cm || (c.kind === "channel" && !c.is_private);
+            if (!visible) continue;
+            const since = cm && cm.last_read_message_id ? Number(cm.last_read_message_id) : 0;
+            const n = MESSAGES.filter(
+                (m) => Number(m.conversation_id) === Number(c.conversation_id) &&
+                       !m.deleted_time &&
+                       m.sender_key !== key &&
+                       Number(m.message_id) > since
+            ).length;
+            if (n > 0) { chats += 1; messages += n; }
+        }
+        return [{ chats, messages }];
     }
 
     // ── utils/conversations.listConversations ────────────────────────────
@@ -324,6 +383,19 @@ function answer(sql, params) {
         return key in SETTINGS ? [{ setting_value: String(SETTINGS[key]) }] : [];
     }
     if (/FROM login_session_revoke/.test(s)) return [];
+
+    // The escalation marker count on the chat list.
+    if (/FROM escalation/.test(s) && /GROUP BY conversation_id/.test(s)) {
+        const ids = list(params[0]);
+        const by = new Map();
+        for (const e of ESCALATIONS) {
+            if (e.deleted_time) continue;
+            if (!["open", "acknowledged"].includes(e.status)) continue;
+            if (!ids.includes(Number(e.conversation_id))) continue;
+            by.set(e.conversation_id, (by.get(e.conversation_id) || 0) + 1);
+        }
+        return [...by].map(([conversation_id, n]) => ({ conversation_id, n }));
+    }
 
     throw new Error(`the fake database was asked something it does not know: ${s.slice(0, 180)}`);
 }
@@ -957,4 +1029,129 @@ test("a deleted message says so rather than naming what was attached", () => {
         [{ mime_type: "application/pdf", original_name: "Priya Sharma discharge summary.pdf" }]
     );
     assert.deepEqual(line, { kind: "deleted", text: "Message deleted" });
+});
+
+// ── The escalated marker on a chat row ──────────────────────────────────
+//
+// The Escalated chip beside Unread and Groups was greyed out and said
+// escalations were a later step. They are not a later step any more. These
+// pin the number the chip and the marker are both drawn from, and pin it
+// to the same wall as everything else on the list.
+
+test("a chat with a live escalation says so, and the count is of the live ones", async () => {
+    const r = await withServer(async (base) => as(base, "TEST_EMP1")("GET", "/conversations"));
+    assert.equal(r.status, 200);
+    const by = new Map(r.body.conversations.map((c) => [c.conversation_id, c.open_escalations]));
+
+    // 1003 has one open and one acknowledged. Acknowledged counts: an
+    // escalation somebody has picked up is still the reason to open that
+    // chat first.
+    assert.equal(by.get(1003), 2);
+    // 1001 has a resolved one and a withdrawn one. Neither is live.
+    assert.equal(by.get(1001), 0);
+});
+
+test("the marker is counted only for the rooms the wall already allowed", async () => {
+    const r = await withServer(async (base) => as(base, "TEST_EMP1")("GET", "/conversations"));
+    assert.equal(r.status, 200);
+    // Beta's escalation is on conversation 2001, which EmpOne cannot see at
+    // all. It must not appear here under any id.
+    assert.ok(!r.body.conversations.some((c) => c.conversation_id === 2001));
+    const total = r.body.conversations.reduce((n, c) => n + Number(c.open_escalations || 0), 0);
+    assert.equal(total, 2, "a count leaked in from a conversation outside the wall");
+});
+
+test("the marker query is handed the wall's own ids, never anything from the request", () => {
+    // There is no client caller over HTTP in this suite, so this is read
+    // from the source: the ids in that IN list come from `rows`, which is
+    // what listConversations already filtered, and from nowhere else. A
+    // conversation id taken off the request would be a hole in the wall
+    // with a count coming back through it.
+    const source = require("node:fs").readFileSync(
+        path.join(__dirname, "..", "..", "..", "src", "backend_routes", "Conversations_server.js"),
+        "utf8"
+    );
+    const at = source.indexOf("FROM escalation");
+    assert.ok(at > 0, "the marker query is gone");
+    const call = source.slice(at, source.indexOf("liveEscalations.set", at));
+    assert.match(call, /\[rows\.map\(\(r\) => Number\(r\.conversation_id\)\)\]/);
+    assert.ok(!/req\./.test(call), "the marker query reads something off the request");
+});
+
+test("every row carries the field, so the chip can count without guessing", async () => {
+    const r = await withServer(async (base) => as(base, "TEST_EMP1")("GET", "/conversations"));
+    for (const c of r.body.conversations) {
+        assert.equal(typeof c.open_escalations, "number",
+            `conversation ${c.conversation_id} has no open_escalations`);
+    }
+});
+
+// ── The badge on the Chats icon ──────────────────────────────────────────
+//  It is a number on a rail, which makes it look harmless, and it is the
+//  same wall as everything else: a count that included another client's
+//  room would tell an Alpha reader that something is happening at Beta.
+
+test("the unread count holds this person's rooms only", async () => {
+    await withServer(async (base) => {
+        const call = as(base, "TEST_ADMIN");
+        const { status, body } = await call("GET", "/conversations/unread");
+
+        assert.equal(status, 200);
+        // The Alpha public channel, where somebody else sent two, and the
+        // Beta public channel, which this admin is not a member of but may
+        // read because it is public and they are in that team. Their own
+        // message in the Alpha channel is not counted against them.
+        //
+        // A PUBLIC CHANNEL NOBODY JOINED COUNTS, and that is deliberate:
+        // it is exactly what the sidebar row shows, and a rail that
+        // disagreed with the rows under it would be the same bug one level
+        // up.
+        assert.equal(body.chats, 2);
+        assert.equal(body.messages, 3);
+    });
+});
+
+test("a reader's own messages are never unread to them", async () => {
+    await withServer(async (base) => {
+        const call = as(base, "TEST_EMP1");
+        const { body } = await call("GET", "/conversations/unread");
+
+        // Everything TEST_EMP1 can see in team 11 was sent by TEST_EMP1,
+        // apart from one from the admin in the public channel.
+        assert.equal(body.chats, 1);
+        assert.equal(body.messages, 1);
+    });
+});
+
+test("a client is never counted another team's unread", async () => {
+    const alpha = await conv.countUnread(ALPHA_CLIENT, [11]);
+    const beta = await conv.countUnread(BETA_CLIENT, [21]);
+
+    // Alpha's client has the public channel (three messages, none theirs)
+    // and their own DM (one live, one deleted).
+    assert.equal(alpha.chats, 2);
+    assert.equal(alpha.messages, 4);
+
+    // Beta's own, and not one message of Alpha's in it.
+    assert.equal(beta.chats, 2);
+    assert.equal(beta.messages, 2);
+});
+
+test("nobody gets a count without being signed in", async () => {
+    await withServer(async (base) => {
+        const r = await fetch(`${base}/conversations/unread`);
+        assert.equal(r.status, 401);
+    });
+});
+
+test("/unread is not read as a conversation id", async () => {
+    // Express matches in order. If GET /unread were declared below GET
+    // /:id, this would come back as "conversation not found" instead of a
+    // count, and the badge would be permanently empty.
+    await withServer(async (base) => {
+        const { status, body } = await as(base, "TEST_ADMIN")("GET", "/conversations/unread");
+        assert.equal(status, 200);
+        assert.equal(typeof body.chats, "number");
+        assert.equal(body.conversation, undefined);
+    });
 });

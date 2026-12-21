@@ -251,6 +251,40 @@
     white-space: nowrap;
 }
 
+/* A line dChat wrote itself, not a person: "ESC-003 resolved: ...". Quiet
+   and plain, so it does not read as a message somebody sent. */
+.dz-message.is-system .dz-message-who {
+    color: var(--dz-faint);
+}
+
+.dz-message.is-system .dz-message-body {
+    font-style: italic;
+    color: var(--dz-muted);
+}
+
+/* The escalated marker. The one orange thing in a grey row, because it is
+   the one thing on the row that means somebody is waiting. Reads as a word
+   and not only as a colour, so it survives a screenshot in greyscale and a
+   reader who cannot tell orange from grey. */
+.dz-room-escalated {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.dz-room-escalated svg {
+    width: 11px;
+    height: 11px;
+}
+
 .dz-room-flag {
     display: inline-flex;
     flex: 0 0 auto;
@@ -695,7 +729,8 @@
 }
 
 .dz-message:hover .dz-message-tools,
-.dz-message:focus-within .dz-message-tools {
+.dz-message:focus-within .dz-message-tools,
+.dz-message.is-tools-open .dz-message-tools {
     display: flex;
 }
 
@@ -2241,6 +2276,39 @@
     margin-bottom: 2px;
 }
 
+/* THE BRIDGE. Those two pixels of air were dead ground: the pointer
+   crossing them was over neither the bubble nor the bar, the hover ended
+   and the bar vanished mid-reach. This strip hangs under the bar, over
+   the gap and a little way onto the bubble, so there is nothing to fall
+   through. It draws nothing and catches only the pointer. */
+.dz-message-tools::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    /* Two pixels of gap, four of overlap. Enough to catch a pointer
+       crossing, small enough that it cannot sit over anything in the
+       first line of the message that somebody might want to click. */
+    height: 6px;
+}
+
+/* Room above the first message for its own toolbar. Without it the bar
+   on the top message is drawn off the top of the scroller and half of it
+   cannot be clicked. */
+.dz-messages {
+    padding-top: var(--dz-space-6);
+}
+
+/* A message can be focused with a keyboard now, so it has to show where
+   the focus is. The ring goes round the whole message rather than the
+   bubble, because the thing being focused is the message and everything
+   you can do to it. */
+.dz-message:focus-visible {
+    outline: 2px solid var(--dz-orange);
+    outline-offset: 2px;
+}
+
 /* Room for it to sit in. Without this the bar lands on the message above,
    which is the same bug one row up. */
 .dz-message:not(.is-grouped) {
@@ -2277,6 +2345,20 @@
 
     .dz-message-tools .dz-quick {
         display: none;
+    }
+
+    /* Held with a thumb. This is the one time the one-press emoji are
+       worth the room on a phone: the person is holding the message
+       BECAUSE they want to do something to it. */
+    .dz-message.is-tools-open .dz-message-tools {
+        border-color: var(--dz-line);
+        background: var(--dz-surface);
+        box-shadow: var(--dz-shadow-1);
+        padding: 2px;
+    }
+
+    .dz-message.is-tools-open .dz-message-tools .dz-quick {
+        display: flex;
     }
 }
 
