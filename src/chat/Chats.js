@@ -42,7 +42,6 @@ import Avatar from "./Avatar";
 import ConversationList from "./ConversationList";
 import MessageList from "./MessageList";
 import Composer from "./Composer";
-import EscalateDialog from "../escalations/EscalateDialog";
 import { planAttach } from "./uploadQueue";
 import { unreadChanged } from "./useUnread";
 import { clock, dayShort } from "../utils/when";
@@ -141,11 +140,6 @@ export default function Chats() {
     const [allowedTypes, setAllowedTypes] = useState([]);
     const [starting, setStarting] = useState(false);
 
-    // Raising an escalation. null means the dialog is closed; otherwise it
-    // holds { message }, where a null message means "this chat" rather than
-    // a particular thing somebody said. Held here rather than in the
-    // composer because the same dialog is opened from a message too.
-    const [escalating, setEscalating] = useState(null);
     const [notice, setNotice] = useState("");
 
     const viewerKey = viewer.kind === "client"
@@ -384,11 +378,12 @@ export default function Chats() {
         socket.on("message:deleted", onChanged);
         socket.on("conversation:new", onConversation);
         socket.on("conversation:updated", onConversation);
-        // An escalation raised or closed changes the marker on a row and
-        // the count on the Escalated chip. The list is re-read rather than
-        // patched, for the same reason every other event here re-reads it.
-        socket.on("escalation:new", onConversation);
-        socket.on("escalation:updated", onConversation);
+        // ESCALATION EVENTS NO LONGER TOUCH THIS LIST. They used to
+        // re-read it, because raising one put a marker on a chat row and
+        // a count on the Escalated chip. Both are gone: an escalation
+        // does not belong to a chat any more. The rail badge and the
+        // toasts still listen, in useEscalationAlerts, which is where
+        // that belongs.
         socket.on("presence:changed", onPresence);
         socket.on("typing:changed", onTyping);
         socket.on("conversation:read", onRead);
@@ -399,8 +394,6 @@ export default function Chats() {
             socket.off("message:deleted", onChanged);
             socket.off("conversation:new", onConversation);
             socket.off("conversation:updated", onConversation);
-            socket.off("escalation:new", onConversation);
-            socket.off("escalation:updated", onConversation);
             socket.off("presence:changed", onPresence);
             socket.off("typing:changed", onTyping);
             socket.off("conversation:read", onRead);
@@ -1167,7 +1160,6 @@ export default function Chats() {
                             onEdit={(m) => setEditing(m)}
                             onDelete={canDelete}
                             onReact={react}
-                            onEscalate={(m) => setEscalating({ message: m })}
                             onLoadOlder={loadOlder}
                             hasOlder={Boolean(older)}
                             loading={loadingRoom}
@@ -1194,7 +1186,6 @@ export default function Chats() {
                             onAttach={(picked) => attach(picked, "main")}
                             onDropUpload={dropUpload}
                             allowedTypes={allowedTypes}
-                            onEscalate={() => setEscalating({ message: null })}
                         />
                     </>
                 )}
@@ -1261,7 +1252,6 @@ export default function Chats() {
                         onEdit={(m) => setEditing(m)}
                         onDelete={canDelete}
                         onReact={react}
-                        onEscalate={(m) => setEscalating({ message: m })}
                         onLoadOlder={() => {}}
                         hasOlder={false}
                         loading={false}
@@ -1283,21 +1273,6 @@ export default function Chats() {
                         allowedTypes={allowedTypes}
                     />
                 </section>
-            )}
-
-            {escalating && open && (
-                <EscalateDialog
-                    conversation={open}
-                    message={escalating.message}
-                    onClose={() => setEscalating(null)}
-                    onRaised={(made) => {
-                        setEscalating(null);
-                        // Straight to it. Somebody who has just escalated
-                        // something wants to see that it landed, and the
-                        // Escalations screen is where every update appears.
-                        navigate(`/escalations?open=${made.escalation_id}`);
-                    }}
-                />
             )}
 
             {starting && (

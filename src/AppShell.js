@@ -36,11 +36,19 @@ import "./AppShell.css";
 // The destinations, in the order CLAUDE.md lists them. `key` matches a field
 // on the capabilities object, so adding one means adding it in both places
 // and nowhere else.
+// ORDER, as Shoban set it on 22 December: Chats, Tickets, Files, People,
+// Escalations, then the rest. Tickets does not exist yet and arrives in
+// R7, which is why there is a gap between Chats and Files rather than a
+// placeholder: a rail entry that goes nowhere is worse than one that is
+// not there. Escalations moved DOWN, from second to fifth, because an
+// escalation is now raised on its own page rather than from a chat, so it
+// is somewhere you go on purpose rather than something you reach for.
 const DESTINATIONS = [
     { key: "chats", label: "Chats", to: "/chats", icon: FiMessageSquare },
-    { key: "escalations", label: "Escalations", to: "/escalations", icon: FiAlertTriangle },
+    // R7 puts Tickets here.
     { key: "files", label: "Files", to: "/files", icon: FiFile },
     { key: "people", label: "People", to: "/people", icon: FiUser },
+    { key: "escalations", label: "Escalations", to: "/escalations", icon: FiAlertTriangle },
     { key: "mailbox", label: "Mailbox", to: "/mailbox", icon: FiMail },
     // Apps is the one entry that is not a page on a wide screen: it opens a
     // panel in place, as the frozen F1 screen draws it. `to` is kept because

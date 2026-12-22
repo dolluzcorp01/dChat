@@ -1032,59 +1032,42 @@ test("a deleted message says so rather than naming what was attached", () => {
     assert.deepEqual(line, { kind: "deleted", text: "Message deleted" });
 });
 
-// ── The escalated marker on a chat row ──────────────────────────────────
+// ── The escalated marker on a chat row: GONE ───────────────────────────
 //
-// The Escalated chip beside Unread and Groups was greyed out and said
-// escalations were a later step. They are not a later step any more. These
-// pin the number the chip and the marker are both drawn from, and pin it
-// to the same wall as everything else on the list.
+// Four tests used to pin the per room escalation count: that it counted
+// open and acknowledged, that it never counted a room outside the wall,
+// that its ids came from the wall and never from the request, and that
+// every row carried the field so the chip could add it up.
+//
+// R2 removed the count with the Escalated chip and the marker it fed. An
+// escalation is raised on its own page now and does not belong to a chat,
+// so there is no per room number to be right or wrong about.
+//
+// What replaces them is one test that the field is really gone. A count
+// still being computed and sent for nobody would be a query per page load
+// and a field the next person builds something on.
 
-test("a chat with a live escalation says so, and the count is of the live ones", async () => {
+test("no conversation row carries a per room escalation count any more", async () => {
     const r = await withServer(async (base) => as(base, "TEST_EMP1")("GET", "/conversations"));
     assert.equal(r.status, 200);
-    const by = new Map(r.body.conversations.map((c) => [c.conversation_id, c.open_escalations]));
-
-    // 1003 has one open and one acknowledged. Acknowledged counts: an
-    // escalation somebody has picked up is still the reason to open that
-    // chat first.
-    assert.equal(by.get(1003), 2);
-    // 1001 has a resolved one and a withdrawn one. Neither is live.
-    assert.equal(by.get(1001), 0);
+    assert.ok(r.body.conversations.length > 0, "no rows came back to check");
+    for (const c of r.body.conversations) {
+        assert.ok(!("open_escalations" in c),
+            `conversation ${c.conversation_id} still carries open_escalations`);
+    }
 });
 
-test("the marker is counted only for the rooms the wall already allowed", async () => {
-    const r = await withServer(async (base) => as(base, "TEST_EMP1")("GET", "/conversations"));
-    assert.equal(r.status, 200);
-    // Beta's escalation is on conversation 2001, which EmpOne cannot see at
-    // all. It must not appear here under any id.
-    assert.ok(!r.body.conversations.some((c) => c.conversation_id === 2001));
-    const total = r.body.conversations.reduce((n, c) => n + Number(c.open_escalations || 0), 0);
-    assert.equal(total, 2, "a count leaked in from a conversation outside the wall");
-});
-
-test("the marker query is handed the wall's own ids, never anything from the request", () => {
-    // There is no client caller over HTTP in this suite, so this is read
-    // from the source: the ids in that IN list come from `rows`, which is
-    // what listConversations already filtered, and from nowhere else. A
-    // conversation id taken off the request would be a hole in the wall
-    // with a count coming back through it.
+test("the list route no longer queries the escalation table at all", () => {
+    // Not just unsent: not asked for. The query was one SELECT per page
+    // load, and a page load is the single most frequent thing this app
+    // does.
     const source = require("node:fs").readFileSync(
         path.join(__dirname, "..", "..", "..", "src", "backend_routes", "Conversations_server.js"),
         "utf8"
     );
-    const at = source.indexOf("FROM escalation");
-    assert.ok(at > 0, "the marker query is gone");
-    const call = source.slice(at, source.indexOf("liveEscalations.set", at));
-    assert.match(call, /\[rows\.map\(\(r\) => Number\(r\.conversation_id\)\)\]/);
-    assert.ok(!/req\./.test(call), "the marker query reads something off the request");
-});
-
-test("every row carries the field, so the chip can count without guessing", async () => {
-    const r = await withServer(async (base) => as(base, "TEST_EMP1")("GET", "/conversations"));
-    for (const c of r.body.conversations) {
-        assert.equal(typeof c.open_escalations, "number",
-            `conversation ${c.conversation_id} has no open_escalations`);
-    }
+    assert.ok(!/FROM escalation\b/.test(source),
+        "Conversations_server.js still reads the escalation table");
+    assert.ok(!/liveEscalations/.test(source));
 });
 
 // ── The badge on the Chats icon ──────────────────────────────────────────

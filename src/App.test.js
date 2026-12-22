@@ -43,6 +43,14 @@ jest.mock("./realtime", () => ({
 const railLink = (name) => screen.findAllByRole("link", { name }).then((all) => all[0]);
 const noRailLink = (name) => screen.queryAllByRole("link", { name }).length === 0;
 
+// APPS IS NOT A LINK AND HAS NOT BEEN SINCE ROUND A. It opens a panel
+// beside the rail instead of going to a page, so it is a button, and a
+// button is the right element for a thing that opens something rather
+// than going somewhere. This test looked for a link and had been failing
+// since round A shipped; the test was wrong, not the rail.
+const railButton = (name) => screen.findAllByRole("button", { name }).then((all) => all[0]);
+const noRailButton = (name) => screen.queryAllByRole("button", { name }).length === 0;
+
 // ── A stand-in server ────────────────────────────────────────────────────
 
 const reply = (status, body) =>
@@ -295,9 +303,12 @@ describe("the rail follows the server", () => {
         routes["/login/me"] = [200, SIGNED_IN];
         render(<App />);
 
-        for (const label of ["Chats", "Escalations", "Files", "People", "Mailbox", "Apps"]) {
+        for (const label of ["Chats", "Files", "People", "Escalations", "Mailbox"]) {
             expect(await railLink(label)).toBeInTheDocument();
         }
+        // Apps opens a panel rather than going to a page, so it is a
+        // button. See the note on railButton above.
+        expect(await railButton("Apps")).toBeInTheDocument();
         // commandCentre is false in this answer, so it is not drawn.
         expect(noRailLink("Command centre")).toBe(true);
     });
@@ -320,7 +331,9 @@ describe("the rail follows the server", () => {
         render(<App />);
 
         await railLink("Chats");
+        // Neither shape of it: not a link and not the panel button.
         expect(noRailLink("Apps")).toBe(true);
+        expect(noRailButton("Apps")).toBe(true);
     });
 });
 

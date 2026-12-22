@@ -206,8 +206,9 @@ export default function Escalations() {
                         <div className="dz-esc-card">
                             <h2 className="dz-esc-card-title">Raise an escalation</h2>
                             <p className="dz-esc-card-note">
-                                Tip: you can also press Escalate on any message in a chat,
-                                which carries the message with it.
+                                This is the one place an escalation is raised. Anybody can
+                                raise one, client or Dolluz, and Dolluz leadership is told
+                                about every single one.
                             </p>
                             <button
                                 type="button"

@@ -41,7 +41,8 @@
     "eject": "react-scripts eject",
     "test:smoke": "playwright test",
     "shots": "node e2e/shots.js",
-    "shots:r1": "node e2e/shots-r1.js"
+    "shots:r1": "node e2e/shots-r1.js",
+    "shots:r2": "node e2e/shots-r2.js"
   },
   "eslintConfig": {
     "extends": [

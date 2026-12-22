@@ -340,30 +340,12 @@ router.get("/", async (req, res) => {
             }
         }
 
-        // ── Which rooms have a live escalation ───────────────────────
-        // One query for the page. The ids are the ones listConversations
-        // already pulled through the wall, so this counts nothing nobody
-        // may see. Open AND acknowledged both count: an escalation somebody
-        // has picked up is still the reason to look at that chat first, and
-        // a marker that disappears the moment an admin acknowledges would
-        // tell the client it had gone away.
-        const liveEscalations = new Map();
-        try {
-            const found = await q(
-                `SELECT conversation_id, COUNT(*) AS n
-                   FROM escalation
-                  WHERE conversation_id IN (?)
-                    AND deleted_time IS NULL
-                    AND status IN ('open', 'acknowledged')
-                  GROUP BY conversation_id`,
-                [rows.map((r) => Number(r.conversation_id))]
-            );
-            for (const e of found) liveEscalations.set(Number(e.conversation_id), Number(e.n));
-        } catch (e) {
-            // A list without markers is a list. A list that does not load
-            // is not.
-            console.error("escalation markers could not be counted:", e.code || e.message);
-        }
+        // WHICH ROOMS HAVE A LIVE ESCALATION used to be counted here, one
+        // query for the page, and sent on every row as open_escalations.
+        // R2 removed it with the marker and the Escalated chip it fed. An
+        // escalation is raised on its own page now and does not belong to
+        // a chat, so there is nothing per room to count. The query is gone
+        // rather than left running for a field nobody reads.
 
         const conversations = rows.map((row) => {
             const id = Number(row.conversation_id);
@@ -393,9 +375,6 @@ router.get("/", async (req, res) => {
                 // they are waiting on a reply.
                 last_sender: who,
                 preview,
-                // A count, not a flag, so the row can say "2" when two
-                // things in the same chat are waiting on somebody.
-                open_escalations: liveEscalations.get(id) || 0,
             };
         });
 

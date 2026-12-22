@@ -19,7 +19,8 @@ settleBeforeFile(test);
 // fresh page load for each would boot the whole app four times over and
 // spend seventeen requests a time, which the 300 a minute the server
 // allows does not need spending on a styling check.
-const PAGES = ["Chats", "Escalations", "Files", "People"];
+// In rail order, which R2 changed to Chats, Files, People, Escalations.
+const PAGES = ["Chats", "Files", "People", "Escalations"];
 
 test.describe("the basics, everywhere", () => {
     test.skip(!staff.ready, MISSING);

@@ -494,26 +494,25 @@ router.post("/", handle(async (req, res) => {
 
     const urgency = req.body?.urgency === "urgent" ? "urgent" : "normal";
 
-    let teamId = null;
-    let conversationId = null;
-    let messageId = null;
+    // AN ESCALATION NO LONGER COMES FROM A CHAT. Until R2 this route took
+    // a message_id or a conversation_id, because Escalate sat on every
+    // message and beside Send. Both buttons are gone: an escalation is
+    // raised on the Escalations page and nowhere else.
+    //
+    // The two columns are still on the table and the detail screen still
+    // draws them, because the rows raised the old way are kept exactly as
+    // they are. New rows simply never fill them in.
+    //
+    // A message_id or conversation_id in the body is IGNORED, not refused.
+    // A stale tab left open across the change should not meet an error it
+    // cannot do anything about; it should raise the escalation against the
+    // team, which is the part that was always true.
+    const conversationId = null;
+    const messageId = null;
 
-    if (req.body?.message_id) {
-        const found = await msg.loadMessage(req.body.message_id, req.actor, req.teams);
-        if (!found) return bad(res, "That message was not found.");
-        messageId = Number(found.message.message_id);
-        conversationId = Number(found.conversation.conversation_id);
-        teamId = Number(found.conversation.team_id);
-    } else if (req.body?.conversation_id) {
-        const room = await conv.loadConversation(req.body.conversation_id, req.actor, req.teams);
-        if (!room || !conv.mayRead(room)) return bad(res, "That chat was not found.");
-        conversationId = Number(room.conversation_id);
-        teamId = Number(room.team_id);
-    } else {
-        teamId = Number(req.body?.team_id);
-        if (!req.teams.includes(teamId)) {
-            return bad(res, "Pick which team this is about.");
-        }
+    const teamId = Number(req.body?.team_id);
+    if (!Number.isInteger(teamId) || !req.teams.includes(teamId)) {
+        return bad(res, "Pick which team this is about.");
     }
 
     const me = req.actor;
@@ -533,15 +532,7 @@ router.post("/", handle(async (req, res) => {
     );
 
     const id = Number(made.insertId);
-    await note(id, "raised", me, { from_message: Boolean(messageId) });
-
-    if (messageId) {
-        await q(
-            `INSERT IGNORE INTO escalation_message (escalation_id, message_id, added_by_key)
-             VALUES (?, ?, ?)`,
-            [id, messageId, conv.memberKeyOf(me)]
-        );
-    }
+    await note(id, "raised", me, { from_message: false });
 
     const row = await load(req, id);
     const told = await tellThem(row, {

@@ -20,15 +20,14 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-    FiAlertTriangle, FiDownload, FiExternalLink, FiEye, FiRefreshCw,
+    FiAlertTriangle, FiDownload, FiExternalLink, FiRefreshCw,
 } from "react-icons/fi";
 import { api } from "../api";
 import useExport from "../utils/useExport";
 import Dropdown from "../chat/Dropdown";
-import { getSocket } from "../realtime";
 import DateField from "../utils/DateField";
 import "./CommandCentre.css";
-import { when, whenExact, clock, dayShort } from "../utils/when";
+import { whenExact, clock, dayShort } from "../utils/when";
 
 const VIEWS = [
     { value: "overview", label: "Overview" },
@@ -427,9 +426,13 @@ function Audit() {
                         {state && state.rows.map((r) => (
                             <tr key={r.audit_id}>
                                 <td>{whenExact(r.when)}</td>
-                                <td>{r.who}</td>
+                                {/* Named so the stylesheet can let these
+                                    two wrap on a small window. Who holds
+                                    email addresses and is the widest
+                                    column on the table. */}
+                                <td className="dz-cc-who">{r.who}</td>
                                 <td>{r.action}</td>
-                                <td>{r.target}{r.target_id ? ` ${r.target_id}` : ""}</td>
+                                <td className="dz-cc-target">{r.target}{r.target_id ? ` ${r.target_id}` : ""}</td>
                                 <td>{r.client_name || ""}</td>
                                 {/* Already in words, from the server. This
                                     used to print the stored JSON. */}

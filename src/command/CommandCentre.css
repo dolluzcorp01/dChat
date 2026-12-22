@@ -2,6 +2,20 @@
    same --dz-green and --dz-amber the chat avatars use, so a dot here and a
    dot in a conversation mean the same thing and look the same. */
 
+/* THIS SCREEN IS WIDER THAN THE OTHERS, AND ONLY THIS SCREEN.
+   .dz-page in Placeholder.css caps every screen at 1100px, which is right
+   for a page of prose and wrong for a seven column table. The audit log
+   wanted 1171px inside a 1050px panel, so it overflowed by 121px at every
+   window size, and the column that fell off the right was IP: not clipped
+   text, a whole column nobody could see without finding the scrollbar.
+
+   Raised HERE rather than in .dz-page, which is shared by Chats, Files,
+   People, Escalations, the Apps page and the placeholders. One screen
+   needed more room; one screen gets it. */
+.dz-cc {
+    max-width: 1460px;
+}
+
 .dz-cc-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -400,6 +414,28 @@
     min-width: 240px;
     max-width: 420px;
     color: var(--dz-muted);
+}
+
+/* A SMALL WINDOW STILL HAS TO FIT. 1460px of room is not 1460px of window:
+   at 1366 and 125% zoom the page sees about 1009px, and seven nowrap
+   columns do not go into it however wide the cap is. So below 1200px the
+   two widest columns are allowed to wrap and the detail column gives up
+   some of its floor. Who holds email addresses, which is what makes it
+   the widest; anywhere lets one break rather than push the table out.
+
+   The wrapper still scrolls if it has to. That is the honest fallback,
+   not the plan: it is there for a window narrower than anything on the
+   three sizes we check. */
+@media (max-width: 1200px) {
+    .dz-cc-table td.dz-cc-who,
+    .dz-cc-table td.dz-cc-target {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+
+    .dz-cc-table td.dz-cc-detail {
+        min-width: 170px;
+    }
 }
 
 /* The private chat review panel used to be here, with its transcript,

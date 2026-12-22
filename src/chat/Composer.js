@@ -60,7 +60,6 @@ export default function Composer({
     onAttach,
     onDropUpload,
     allowedTypes,
-    onEscalate,
 }) {
     const [text, setText] = useState("");
     const [pasteNote, setPasteNote] = useState("");
@@ -407,23 +406,11 @@ export default function Composer({
                 />
 
                 <div className="dz-composer-actions">
-                    {/* Escalate, where F1 draws it: beside Send.
-
-                        NOT IN A THREAD, and F1 agrees: the thread box is
-                        "Reply in thread" and nothing else. An escalation is
-                        raised from the conversation, not from a corner of
-                        it. Pressing a message's own Escalate carries that
-                        message with it; this one carries the chat. */}
-                    {!compact && onEscalate && (
-                        <button
-                            type="button"
-                            className="dz-button dz-button--outline"
-                            onClick={() => onEscalate(null)}
-                            title="Raise this chat to Dolluz leadership"
-                        >
-                            Escalate
-                        </button>
-                    )}
+                    {/* ESCALATE SAT HERE, beside Send, and R2 removed it.
+                        An escalation is raised on the Escalations page and
+                        nowhere else, so the composer is Send and the
+                        attachment clip. The Send dropdown of R9 takes the
+                        space it left. */}
 
                     <button
                         type="button"
