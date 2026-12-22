@@ -1,6 +1,6 @@
 // ============================================================================
-//  THE COMMAND CENTRE: who may open it, what a Sub Admin's scope really
-//  does, and the three promises the private chat review makes.
+//  THE COMMAND CENTRE: who may open it, and what a Sub Admin's scope
+//  really does.
 //
 //  THE DATABASE IS A FAKE AND THE DIRECTORY IS A FAKE. What is real is the
 //  route file: the refusals, the order they happen in, and the SQL it
@@ -9,9 +9,8 @@
 //
 //  The important cases in here are the ones that are hard to get right
 //  twice: a client gets a 404 and not a 403, a Sub Admin is not a super
-//  admin however wide their scope, and a private chat cannot be read
-//  without an OPEN escalation and a reason, in that order, with a session
-//  row and an audit row written before a single message is returned.
+//  admin however wide their scope, and no route anywhere hands anybody a
+//  message out of a conversation they are not in.
 // ============================================================================
 
 const test = require("node:test");
@@ -307,9 +306,6 @@ const EVERY_ROUTE = [
     ["GET", "/audit"],
     ["GET", "/audit.xlsx"],
     ["POST", "/exports/chat"],
-    ["POST", "/dm-review"],
-    ["POST", "/dm-review/7/open"],
-    ["POST", "/dm-review/7/close"],
 ];
 
 test("a client gets 404 on every command centre route, never 403", async () => {
@@ -429,107 +425,88 @@ test("a chat export without a reason is refused before anything is read", async 
     });
 });
 
-// ── The private chat review ──────────────────────────────────────────────
+// ── The private chat review is gone ─────────────────────────────
+//
+// About forty tests used to live here and further down, proving that
+// reading somebody else's one to one chat was hard to do by accident:
+// both people had to allow it, one decline stopped it, only an urgent
+// escalation could go ahead on silence, and every opening was recorded.
+//
+// Phase 5 removed the feature, so what is worth testing changed shape.
+// Not "it is hard", but "there is no such thing". These four are what is
+// left, and they are the ones that would fail if any of it crept back.
+//
+// The fake pool further up still knows how to answer a dm_review query.
+// Those branches are dead and are left alone on purpose: they cost
+// nothing, nothing reaches them, and the tests below say why.
 
-test("a Sub Admin cannot review a private chat, however wide their scope", async () => {
+const GONE_ROUTES = [
+    ["POST", "/dm-review"],
+    ["GET", "/dm-review"],
+    ["GET", "/dm-review/7"],
+    ["POST", "/dm-review/7/open"],
+    ["POST", "/dm-review/7/close"],
+    ["GET", "/dm-review/escalations"],
+    ["GET", "/dm-review/escalations/8/chats"],
+];
+
+test("every private chat review address is gone, even for a super admin", async () => {
     await withApp(async (base) => {
-        const r = await as(base, "sub1", "POST", "/dm-review", {
-            conversation_id: 301, escalation_id: 1, reason: "checking the agreed date",
-        });
-        assert.equal(r.status, 404, "this is super admin only");
+        for (const [method, pathname] of GONE_ROUTES) {
+            // A GET carries no body; a POST carries the one a real
+            // request would have, so the 404 is the route being absent
+            // and not the body being refused.
+            const r = method === "GET"
+                ? await as(base, "admin", method, pathname)
+                : await as(base, "admin", method, pathname, {
+                    conversation_id: 301, escalation_id: 1, reason: "check what was agreed",
+                });
+            assert.equal(r.status, 404, `${method} ${pathname} answered ${r.status}`);
+        }
     });
 });
 
-test("no reason means no request, and nothing is read", async () => {
+test("asking for one of them writes nothing at all", async () => {
+    // Checked after EVERY call, not once at the end: as() starts a fresh
+    // write log per request, so a single assertion after the loop would
+    // only ever look at the last one.
     await withApp(async (base) => {
-        const r = await as(base, "admin", "POST", "/dm-review", {
-            conversation_id: 301, escalation_id: 1, reason: "",
-        });
-        assert.equal(r.status, 400);
-        assert.match(r.body.message, /reason/i);
-        assert.equal(wrote("INSERT INTO dm_review_request").length, 0);
-        assert.equal(QUERIES.filter((x) => x.sql.includes("FROM conversation c JOIN team t")).length, 0,
-            "the reason is checked before the conversation is even looked up");
+        for (const [method, pathname] of GONE_ROUTES) {
+            if (method === "GET") await as(base, "admin", method, pathname);
+            else await as(base, "admin", method, pathname, {
+                conversation_id: 301, escalation_id: 1, reason: "check what was agreed",
+            });
+            assert.equal(wrote("dm_review").length, 0, `${method} ${pathname} wrote a review row`);
+            assert.equal(wrote("INSERT INTO audit_log").length, 0, `${method} ${pathname} wrote an audit row`);
+        }
     });
 });
 
-test("a channel is not reviewable: there is no privacy to override", async () => {
-    await withApp(async (base) => {
-        const r = await as(base, "admin", "POST", "/dm-review", {
-            conversation_id: 302, escalation_id: 1, reason: "checking the agreed date",
-        });
-        assert.equal(r.status, 400);
-        assert.match(r.body.message, /one to one/i);
-        assert.equal(wrote("INSERT INTO dm_review_request").length, 0);
-    });
+test("the routes file names no review table and no review setting", () => {
+    // The code was deleted, not commented out and not left behind a flag.
+    // A query naming one of these tables could only be a leftover, and a
+    // leftover that reads messages is the one leftover that matters.
+    for (const name of ["dm_review_request", "dm_review_session", "dm_review_answer"]) {
+        assert.ok(!SOURCE.includes(name), `Admin_server.js still names ${name}`);
+    }
+    for (const key of ["private_chat_review_mode", "private_chat_review_wait_minutes",
+                       "private_chat_review_open_minutes", "private_chat_review_days_before",
+                       "private_chat_urgent_hours"]) {
+        assert.ok(!SOURCE.includes(key), `Admin_server.js still reads ${key}`);
+    }
+    // And the files that held the other half are not there to require.
+    assert.ok(!fs.existsSync(path.join(ROOT, "src", "backend_routes", "Review_server.js")));
+    assert.ok(!fs.existsSync(path.join(ROOT, "server", "review")));
 });
 
-test("a resolved escalation does not open a private chat", async () => {
-    await withApp(async (base) => {
-        const r = await as(base, "admin", "POST", "/dm-review", {
-            conversation_id: 301, escalation_id: 2, reason: "checking the agreed date",
-        });
-        assert.equal(r.status, 400);
-        assert.match(r.body.message, /resolved/i);
-        assert.equal(wrote("INSERT INTO dm_review_request").length, 0);
-    });
+test("the one way an admin reads a chat is the wall everybody else is behind", () => {
+    // The chat export is kept, and this is why it is safe to keep: it
+    // loads the conversation through the exporter's own membership and
+    // refuses when they may not read it. There is no second path.
+    assert.match(SOURCE, /conv\.loadConversation\(req\.body\?\.conversation_id, req\.actor, req\.teams\)/);
+    assert.match(SOURCE, /conv\.mayRead\(room\)/);
 });
 
-test("an escalation in another team does not open this chat", async () => {
-    await withApp(async (base) => {
-        const r = await as(base, "admin", "POST", "/dm-review", {
-            conversation_id: 301, escalation_id: 3, reason: "checking the agreed date",
-        });
-        assert.equal(r.status, 400);
-        assert.match(r.body.message, /different team/i);
-    });
-});
-
-test("a good request is stored with its reason, and the audit row carries it", async () => {
-    await withApp(async (base) => {
-        const r = await as(base, "admin", "POST", "/dm-review", {
-            conversation_id: 301, escalation_id: 1, reason: "check what was agreed on the report date",
-        });
-        assert.equal(r.status, 201);
-        const stored = wrote("INSERT INTO dm_review_request")[0];
-        assert.ok(stored.params.includes("check what was agreed on the report date"));
-        const logged = wrote("INSERT INTO audit_log")[0];
-        assert.ok(logged, "the request is logged as well as stored");
-        assert.match(String(logged.params.join(" ")), /dm_review_requested/);
-    });
-});
-
-test("a pending request cannot be opened on a normal escalation, however long it waits", async () => {
-    await withApp(async (base) => {
-        await as(base, "admin", "POST", "/dm-review", {
-            conversation_id: 301, escalation_id: 1, reason: "check what was agreed",
-        });
-        const r = await as(base, "admin", "POST", "/dm-review/7/open", {});
-        assert.equal(r.status, 409);
-        assert.match(r.body.message, /answer/i);
-        assert.equal(wrote("INSERT INTO dm_review_session").length, 0,
-            "nothing was opened, so nothing is recorded as opened");
-    });
-});
-
-test("somebody else's request is not a door: the reason has to be yours", async () => {
-    await withApp(async (base) => {
-        await as(base, "admin", "POST", "/dm-review", {
-            conversation_id: 301, escalation_id: 1, reason: "check what was agreed",
-        });
-        // A second super admin would be refused; here the same check is
-        // driven with a different employee id on the same request.
-        CALLER = { actor: { ...PEOPLE.TEST_ADMIN, emp_id: "TEST_OTHER" }, teams: [11] };
-        WRITES = [];
-        const r = await fetch(`${base}/dm-review/7/open`, {
-            method: "POST", headers: { "content-type": "application/json" }, body: "{}",
-        });
-        const said = await r.json();
-        assert.equal(r.status, 400);
-        assert.match(said.message, /somebody else/i);
-        assert.equal(wrote("INSERT INTO dm_review_session").length, 0);
-    });
-});
 
 // ── Properties of the files and the schema ───────────────────────────────
 
@@ -539,7 +516,9 @@ test("the audit log never carries message text, a file name or a title", () => {
     assert.ok(!/body_text|body_html|original_name/.test(AUDIT_SOURCE));
     // And no caller passes one in.
     const calls = SOURCE.match(/audit\.write\(req, \{[\s\S]*?\}\);/g) || [];
-    assert.ok(calls.length >= 4, "there are audit calls in this file and this test reads them");
+    // Three today: the presence export, the audit export and the chat
+    // export. It was four while the review wrote one of its own.
+    assert.ok(calls.length >= 3, "there are audit calls in this file and this test reads them");
     for (const call of calls) {
         for (const forbidden of ["body", "title", "original_name", "message_text"]) {
             assert.ok(
@@ -613,11 +592,40 @@ test("the schema is safe to run twice", () => {
     }
 });
 
-test("a review session and a chat export cannot be rewritten or deleted", () => {
-    assert.match(SCHEMA, /trg_dm_review_session_no_delete/);
-    assert.match(SCHEMA, /trg_dm_review_session_no_rewrite/);
+test("a chat export cannot be rewritten or deleted", () => {
+    // 018 built review triggers too. They went with their tables in 021,
+    // and 018 is not edited: a handover file that has been run is history.
     assert.match(SCHEMA, /trg_chat_export_no_update/);
     assert.match(SCHEMA, /trg_chat_export_no_delete/);
+});
+
+test("021 takes the review away and leaves the audit log alone", () => {
+    const drop = fs.readFileSync(
+        path.join(ROOT, "sql", "handover", "021_dchat_drop_review.sql"), "utf8");
+
+    // The three tables, children before parent, or MySQL refuses.
+    for (const t of ["dm_review_answer", "dm_review_session", "dm_review_request"]) {
+        assert.ok(drop.includes("DROP TABLE IF EXISTS `" + t + "`"), `021 does not drop ${t}`);
+    }
+    assert.ok(drop.indexOf("DROP TABLE IF EXISTS `dm_review_answer`")
+            < drop.indexOf("DROP TABLE IF EXISTS `dm_review_request`"),
+        "the child table has to go before the parent");
+
+    // All five settings, named one by one rather than matched with LIKE.
+    for (const key of ["private_chat_review_mode", "private_chat_review_wait_minutes",
+                       "private_chat_review_open_minutes", "private_chat_review_days_before",
+                       "private_chat_urgent_hours"]) {
+        assert.ok(drop.includes(`'${key}'`), `021 does not delete ${key}`);
+    }
+
+    // THE THING THIS FILE MUST NOT DO. Those audit rows are the record of
+    // somebody reading somebody else's messages, and they are kept.
+    assert.ok(!/DELETE\s+FROM\s+`?audit_log`?/i.test(drop), "021 deletes audit rows");
+    assert.ok(!/DROP TABLE[^;]*audit_log/i.test(drop), "021 drops the audit log");
+
+    // And it leaves the export alone, which was never a way past anybody.
+    assert.ok(!drop.includes("DROP TABLE IF EXISTS `chat_export`"));
+    assert.ok(!drop.includes("DROP TRIGGER IF EXISTS `trg_chat_export"));
 });
 
 test("the command centre does not rebuild dAdmin's setup screens", () => {
@@ -677,6 +685,42 @@ function everySqlFile() {
     }
     return out;
 }
+
+test("every DELETE and UPDATE turns safe update mode off and puts it back", () => {
+    // Workbench runs with SQL_SAFE_UPDATES on and refuses any DELETE or
+    // UPDATE whose WHERE does not use a key, with error 1175. Handover 021
+    // hit it on 22 December and stopped halfway through, which is the worst
+    // place for a file like that to stop. So every file that writes handles
+    // the guard itself rather than asking the person running it to.
+    //
+    // RESTORED TO WHAT IT WAS, never to a plain 1. Somebody who had the
+    // guard off on purpose must still have it off afterwards.
+    for (const [file, sql] of everySqlFile()) {
+        // ON DUPLICATE KEY UPDATE is part of an INSERT, not an UPDATE
+        // statement, and safe update mode has nothing to say about it.
+        const bare = sql.replace(/ON DUPLICATE KEY UPDATE/gi, "ON DUPLICATE KEY ___");
+        const writes = (bare.match(/^\s*(DELETE\s+FROM|UPDATE)\s/gim) || []).length;
+        if (!writes) continue;
+
+        assert.match(sql, /SET\s+@\w+\s*=\s*@@SQL_SAFE_UPDATES/i,
+            `${file} writes but never saves @@SQL_SAFE_UPDATES`);
+        assert.match(sql, /SET\s+SQL_SAFE_UPDATES\s*=\s*0/i,
+            `${file} writes but never turns safe update mode off`);
+        assert.match(sql, /SET\s+SQL_SAFE_UPDATES\s*=\s*@\w+/i,
+            `${file} turns safe update mode off and never puts it back`);
+
+        // Off as many times as it is put back, so no path leaves it off.
+        const off = (sql.match(/SET\s+SQL_SAFE_UPDATES\s*=\s*0/gi) || []).length;
+        const back = (sql.match(/SET\s+SQL_SAFE_UPDATES\s*=\s*@\w+/gi) || []).length;
+        assert.equal(off, back,
+            `${file} turns the guard off ${off} times and restores it ${back}`);
+
+        // And never with a literal, which would switch it ON for somebody
+        // who deliberately had it off.
+        assert.ok(!/SET\s+SQL_SAFE_UPDATES\s*=\s*1\s*;/i.test(sql),
+            `${file} sets SQL_SAFE_UPDATES = 1 instead of restoring what it found`);
+    }
+});
 
 test("a message a person reads fits in what MySQL will show them", () => {
     // MESSAGE_TEXT is truncated at 128 characters, silently apart from a
@@ -779,288 +823,6 @@ test("no stop message carries an unescaped apostrophe", () => {
     }
 });
 
-// ============================================================================
-//  ASK FIRST: the two people in the chat decide, not the admin.
-//
-//  These are the promises the screen makes them. Both have to allow it.
-//  One decline stops it. Nobody but an urgent escalation can go ahead
-//  without an answer, and only after the wait, and it is called an
-//  override in the record for ever. None of them is ever shown the reason.
-// ============================================================================
-
-async function askFor(base, { escalation = 1 } = {}) {
-    return as(base, "admin", "POST", "/dm-review", {
-        conversation_id: 301, escalation_id: escalation,
-        reason: "check what was agreed on the report date",
-    });
-}
-
-test("asking tells both people and the admin, and never the reason", async () => {
-    ANSWERS = [];
-    await withApp(async (base) => {
-        const r = await askFor(base);
-        assert.equal(r.status, 201);
-
-        const said = TOLD.filter((t) => t.event === "dm_review:requested");
-        assert.ok(said.length >= 2, "the two people and the admin are all told");
-
-        const toThem = said.find((t) => t.keys.includes("c:101"));
-        assert.ok(toThem, "the client in the chat was not told");
-        assert.ok(toThem.keys.includes("e:TEST_EMP1"), "the employee in the chat was not told");
-
-        for (const t of said) {
-            const text = JSON.stringify(t.payload);
-            assert.ok(!/report date/.test(text), `the reason was sent over the socket: ${text}`);
-            assert.ok(!/reason/.test(text), `a reason field was sent over the socket: ${text}`);
-        }
-    });
-});
-
-test("one answer is not enough: it stays waiting, and says on whom", async () => {
-    ANSWERS = [{ request_id: 7, member_key: "c:101", answer: "allow" }];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review/7");
-        assert.equal(r.status, 200);
-        assert.equal(r.body.review.state, "waiting");
-        assert.equal(r.body.review.may_open, false);
-        assert.equal(r.body.review.waiting_on.length, 1);
-        assert.match(r.body.review.blocked_because, /Waiting for/);
-
-        const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
-        assert.equal(open.status, 409);
-        assert.equal(wrote("INSERT INTO dm_review_session").length, 0);
-    });
-});
-
-test("both allow, and only then may it be opened", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
-    ];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review/7");
-        assert.equal(r.body.review.state, "allowed");
-        assert.equal(r.body.review.may_open, true);
-        assert.equal(r.body.review.blocked_because, "");
-
-        const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
-        assert.equal(open.status, 200);
-        assert.equal(open.body.readOnly, true);
-        assert.equal(wrote("INSERT INTO dm_review_session").length, 1);
-        // It closes itself: the row carries when.
-        assert.match(wrote("INSERT INTO dm_review_session")[0].sql, /expires_time/);
-        assert.match(wrote("INSERT INTO dm_review_session")[0].sql, /DATE_ADD\(NOW\(3\), INTERVAL \? MINUTE\)/);
-        // And both people are told it is being read.
-        assert.ok(TOLD.some((t) => t.event === "dm_review:opened" && t.keys.includes("c:101")));
-    });
-});
-
-test("one decline stops it, and the screen says who and what to do instead", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "decline" },
-    ];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review/7");
-        assert.equal(r.body.review.state, "declined");
-        assert.equal(r.body.review.may_open, false);
-        assert.equal(r.body.review.may_override, false);
-        assert.match(r.body.review.blocked_because, /declined/);
-
-        const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
-        assert.equal(open.status, 409);
-        assert.equal(wrote("INSERT INTO dm_review_session").length, 0,
-            "a declined chat was opened anyway");
-    });
-});
-
-test("a normal escalation has no override, however long nobody answers", async () => {
-    ANSWERS = [];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review/7");
-        assert.equal(r.body.review.may_override, false);
-        assert.match(r.body.review.blocked_because, /urgent/);
-    });
-});
-
-test("the wait comes from Settings, so it can be two minutes locally", () => {
-    assert.match(SOURCE, /getSetting\("private_chat_review_wait_minutes"\)/);
-    assert.match(SOURCE, /getSetting\("private_chat_review_open_minutes"\)/);
-    const DEFAULTS = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "utils", "settings.js"), "utf8");
-    assert.match(DEFAULTS, /private_chat_review_wait_minutes/);
-    assert.match(DEFAULTS, /private_chat_review_open_minutes/);
-});
-
-test("the override is its own word in the record, not an approval", () => {
-    assert.match(SOURCE, /dm_review_overridden/);
-    assert.match(SOURCE, /status = "opened_unanswered"/);
-    assert.match(AUDIT_SOURCE, /dm_review_overridden/);
-});
-
-test("every step of a review is an action the audit log can name", () => {
-    for (const action of [
-        "dm_review_requested", "dm_review_answered", "dm_review_opened",
-        "dm_review_closed", "dm_review_overridden",
-    ]) {
-        assert.match(AUDIT_SOURCE, new RegExp(action), `${action} has no words`);
-    }
-});
-
-// ── The other side: the two people's own routes ──────────────────────────
-
-test("the people's routes are scoped to the chat they are in, in SQL", () => {
-    const REVIEW = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
-    // Every read is fenced by membership of the conversation, bound as a
-    // parameter, not filtered in JavaScript afterwards.
-    assert.match(REVIEW, /FROM conversation_member cm/);
-    assert.match(REVIEW, /cm\.member_key = \?/);
-    assert.match(REVIEW, /removed_time IS NULL/);
-    // The reason is never selected, so it cannot be sent by accident.
-    assert.ok(!/r\.reason/.test(REVIEW), "the people's routes read the admin's reason");
-    // And it is not an admin router: a client has to be able to answer.
-    assert.ok(!/requireSuperAdmin/.test(REVIEW));
-});
-
-test("an answer cannot change a reading that has already happened", () => {
-    const REVIEW = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
-    assert.match(REVIEW, /FROM dm_review_session WHERE request_id = \?/);
-    assert.match(REVIEW, /already been opened/);
-});
-
-test("a review that nobody closed closes itself, and the record says the clock did it", () => {
-    const SWEEP = fs.readFileSync(
-        path.join(ROOT, "server", "review", "expiry.js"), "utf8");
-    assert.match(SWEEP, /ended_reason = 'expired'/);
-    assert.match(SWEEP, /by: "timer"/);
-    assert.match(SWEEP, /dm_review_closed/);
-    assert.match(SWEEP, /expires_time <= NOW\(3\)/);
-    // The server actually runs it.
-    const SERVER = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
-    assert.match(SERVER, /review\/expiry/);
-});
-
-// ============================================================================
-//  ASKING LEAVES A RECORD THE ADMIN CAN SEE.
-//
-//  Sir asked to read a chat and the screen went blank: no request, no
-//  state, nobody's answer, no way back to the Open button, and nothing at
-//  all after a reload. These pin the list that fixes it, and the rule
-//  underneath it: a request that could not be told to anybody is not left
-//  lying in the table pretending it was asked.
-// ============================================================================
-
-test("your own requests come back after a reload, with what became of each", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
-    ];
-    SESSIONS = [];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review");
-        assert.equal(r.status, 200);
-        assert.equal(r.body.reviews.length, 1);
-
-        const row = r.body.reviews[0];
-        assert.equal(row.request_id, 7);
-        assert.equal(row.word, "Allowed");
-        assert.equal(row.may_open, true);
-        assert.ok(row.asked_time, "the list does not say when it was asked");
-        assert.equal(row.people.length, 2);
-        // The admin's own reason, on the admin's own list.
-        assert.match(row.reason, /report date/);
-    });
-});
-
-test("the list is only your own requests, never another admin's", async () => {
-    ANSWERS = [];
-    SESSIONS = [];
-    await withApp(async (base) => {
-        await askFor(base);
-        // The same request, read by a different super admin.
-        CALLER = { actor: { ...PEOPLE.TEST_ADMIN, emp_id: "TEST_OTHER" }, teams: [11, 21] };
-        const r = await fetch(`${base}/dm-review`);
-        const said = await r.json();
-        assert.equal(r.status, 200);
-        assert.equal(said.reviews.length, 0, "another admin's request was listed");
-    });
-});
-
-test("a chat being read now says Open, and says when it closes itself", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
-    ];
-    SESSIONS = [{
-        request_id: 7, session_id: 31, opened_by: "TEST_ADMIN",
-        opened_time: new Date(), ended_time: null, ended_reason: null,
-        expires_time: new Date(Date.now() + 600000), messages_shown: 12, closes_in: 600,
-    }];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review");
-        const row = r.body.reviews[0];
-        assert.equal(row.word, "Open");
-        assert.equal(row.session.open_now, true);
-        assert.ok(row.session.seconds_open_left > 0);
-    });
-});
-
-test("one that ran out of time says Expired, not Closed", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
-    ];
-    SESSIONS = [{
-        request_id: 7, session_id: 32, opened_by: "TEST_ADMIN",
-        opened_time: new Date(Date.now() - 3600000),
-        ended_time: new Date(Date.now() - 1800000), ended_reason: "expired",
-        expires_time: new Date(Date.now() - 1800000), messages_shown: 5, closes_in: -1800,
-    }];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review");
-        assert.equal(r.body.reviews[0].word, "Expired");
-        assert.equal(r.body.reviews[0].session.open_now, false);
-    });
-});
-
-test("one the admin closed says Closed, with how much was read", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
-    ];
-    SESSIONS = [{
-        request_id: 7, session_id: 33, opened_by: "TEST_ADMIN",
-        opened_time: new Date(Date.now() - 600000),
-        ended_time: new Date(), ended_reason: "closed",
-        expires_time: new Date(Date.now() + 600000), messages_shown: 9, closes_in: 600,
-    }];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "GET", "/dm-review");
-        assert.equal(r.body.reviews[0].word, "Closed");
-        assert.equal(r.body.reviews[0].session.messages_shown, 9);
-    });
-});
-
-test("a request that could not be told to anybody is not left behind", () => {
-    // The real case: the consent table did not exist yet, the insert
-    // succeeded and everything after it failed. The admin saw an error and
-    // the two people were never told, but the row sat in the table looking
-    // like a request that had been made.
-    const block = SOURCE.slice(SOURCE.indexOf("INSERT INTO dm_review_request"));
-    assert.match(block.slice(0, 1800), /DELETE FROM dm_review_request WHERE request_id = \?/);
-    assert.match(block.slice(0, 1800), /catch \(e\)/);
-});
-
 // ── Addresses, roles, and India time ─────────────────────────────────────
 
 test("one machine is one address, however the connection arrived", () => {
@@ -1079,126 +841,4 @@ test("the presence report shows the dChat role, not the word Employee", () => {
     assert.ok(!/role: "Employee"/.test(SOURCE), "the role is still hardcoded");
     assert.match(SOURCE, /Sub Admin/);
     assert.match(SOURCE, /rolerFor/);
-});
-
-// ============================================================================
-//  A REVIEW READS THE ESCALATION, NOT THE WHOLE CHAT.
-//
-//  Sir opened a review for an escalation raised on the 21st and was shown
-//  messages from the 18th belonging to a different escalation. Nobody
-//  asked for those. The window now runs from a few days before the
-//  escalation was raised to when it was resolved, and the dates are shown
-//  on screen and written into the audit row.
-// ============================================================================
-
-test("only the days around the escalation are read, and the dates are recorded", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
-    ];
-    SESSIONS = [];
-    await withApp(async (base) => {
-        await askFor(base);
-        const r = await as(base, "admin", "POST", "/dm-review/7/open", {});
-        assert.equal(r.status, 200);
-
-        // The read is fenced in SQL, with the dates bound as parameters.
-        const read = QUERIES.find((x) => /FROM message m/.test(x.sql));
-        assert.ok(read, "no message read to look at");
-        assert.match(read.sql, /m\.created_time >= \? AND m\.created_time <= \?/);
-        assert.equal(read.params.length, 3, "the window is not bound as parameters");
-        const [, from, to] = read.params;
-        assert.ok(from instanceof Date && to instanceof Date);
-        assert.ok(from < to, "the window runs backwards");
-
-        // Seven days by default, and the window ends no later than now.
-        const days = Math.round((to - from) / 86400000);
-        assert.ok(days >= 7 && days <= 8, `the window is ${days} days wide`);
-
-        // And the screen is told, in the format every screen uses.
-        assert.match(r.body.window.words, /^Showing \d{2}\/\d{2}\/\d{4} to \d{2}\/\d{2}\/\d{4}$/);
-
-        // The audit row says what was shown.
-        const logged = wrote("INSERT INTO audit_log")
-            .map((w) => String(w.params.join(" ")))
-            .find((x) => x.includes("dm_review_opened"));
-        assert.ok(logged, "the opening was not logged");
-        assert.match(logged, /"days_before":7/);
-        assert.match(logged, /"from":"\d{2}\/\d{2}\/\d{4}"/);
-        assert.match(logged, /"to":"\d{2}\/\d{2}\/\d{4}"/);
-    });
-});
-
-test("how far back is a setting, and it cannot be pushed outside 1 to 30 days", () => {
-    assert.match(SOURCE, /getSetting\("private_chat_review_days_before"\)/);
-    assert.match(SOURCE, /Math\.min\(30, Math\.max\(1, Math\.round\(n\)\)\)/);
-    const DEFAULTS = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "utils", "settings.js"), "utf8");
-    assert.match(DEFAULTS, /private_chat_review_days_before: "7"/);
-});
-
-test("a message dChat wrote itself is signed dChat in the review, not system", () => {
-    assert.match(SOURCE, /senderName/);
-    assert.match(SOURCE, /startsWith\("system"\) \? "dChat"/);
-});
-
-// ── An escalation that is over ───────────────────────────────────────────
-
-test("a resolved escalation cannot be read, whoever allowed what", async () => {
-    ANSWERS = [
-        { request_id: 7, member_key: "c:101", answer: "allow" },
-        { request_id: 7, member_key: "e:TEST_EMP1", answer: "allow" },
-    ];
-    SESSIONS = [];
-    await withApp(async (base) => {
-        await askFor(base);
-        // The escalation is resolved after the request was made.
-        ESCALATIONS[1].status = "resolved";
-        try {
-            const got = await as(base, "admin", "GET", "/dm-review/7");
-            assert.equal(got.body.review.may_open, false);
-            assert.equal(got.body.review.escalation_over, "resolved");
-            assert.match(got.body.review.blocked_because, /no longer be read/);
-
-            const list = await as(base, "admin", "GET", "/dm-review");
-            assert.equal(list.body.reviews[0].word, "Closed: escalation resolved");
-
-            const open = await as(base, "admin", "POST", "/dm-review/7/open", {});
-            assert.ok(open.status >= 400, "a resolved escalation opened a chat");
-            assert.equal(wrote("INSERT INTO dm_review_session").length, 0);
-        } finally {
-            ESCALATIONS[1].status = "open";
-        }
-    });
-});
-
-test("resolving or withdrawing an escalation closes its reviews and says why", () => {
-    const CLOSE = fs.readFileSync(
-        path.join(ROOT, "server", "review", "close.js"), "utf8");
-    assert.match(CLOSE, /ended_reason = 'closed'/);
-    assert.match(CLOSE, /by: "escalation"/);
-    assert.match(CLOSE, /dm_review:closed/);
-    assert.match(CLOSE, /dm_review_closed/);
-    // Nothing is deleted: what was asked and what was read both stay.
-    assert.ok(!/DELETE FROM dm_review/.test(CLOSE));
-
-    const ESC = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "Escalations_server.js"), "utf8");
-    assert.match(ESC, /closeReviewsFor\(row\.escalation_id, "resolved", req\)/);
-    assert.match(ESC, /closeReviewsFor\(row\.escalation_id, "withdrawn", req\)/);
-
-    // And the two people stop being asked.
-    const REVIEW = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
-    assert.match(REVIEW, /escalation_gone/);
-});
-
-test("an answer may be changed until the chat is opened, and not after", () => {
-    const REVIEW = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "Review_server.js"), "utf8");
-    // The flag the band reads, and the refusal behind it. Both, because a
-    // hidden button is a courtesy and the refusal is the rule.
-    assert.match(REVIEW, /can_change/);
-    assert.match(REVIEW, /everOpened/);
-    assert.match(REVIEW, /already been opened/);
 });

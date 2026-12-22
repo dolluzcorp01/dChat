@@ -30,20 +30,11 @@ const q = (sql, params = []) =>
 // The safe answer for every setting dChat reads, and the only place a new one
 // should be introduced. Values are strings, matching the column.
 const DEFAULTS = Object.freeze({
-    // Seeded by handover 007.
-    private_chat_review_mode: "ask_first",
-    // Kept so an old stored row still has a home. Nothing reads it: the
-    // wait is in minutes now, because an hour is too coarse a unit to
-    // test an override against. See handover 019.
-    private_chat_urgent_hours: "2",
-    private_chat_review_wait_minutes: "120",
-    private_chat_review_open_minutes: "30",
-    // HOW FAR BACK A REVIEW MAY READ. A chat opened for an escalation
-    // used to show its whole history, so reading one about a late
-    // delivery also showed last month's unrelated conversation. The
-    // window starts this many days before the escalation was raised and
-    // ends when it was resolved, or now while it is still open.
-    private_chat_review_days_before: "7",
+    // THE FIVE PRIVATE CHAT REVIEW SETTINGS ARE GONE. The feature they
+    // governed was removed whole in phase 5, and handover 021 deletes their
+    // stored rows. A key removed from here is a key getSetting now refuses
+    // by name rather than answering for, which is what we want: anything
+    // still asking for one is a leftover and should fail loudly.
     virus_scan_enabled: "0",
     group_member_limit: "12",
     session_recheck_seconds: "60",
@@ -229,17 +220,6 @@ const SETTING_LABELS = Object.freeze({
     session_recheck_seconds: ["Session re-check", (v) => `every ${v} seconds`],
     invite_expiry_hours: ["Invite link lifetime", (v) => `${v} hours`],
     staff_code_only_signin: ["Code-only sign-in for staff", ON_OFF],
-    private_chat_review_mode: ["Private chat review", (v) =>
-        ({ ask_first: "ask first", open: "open" }[v] || v)],
-    private_chat_urgent_hours: ["Urgent override", (v) => `${v} hours`],
-    private_chat_review_wait_minutes: ["Private chat review wait", (v) =>
-        (Number(v) >= 60 && Number(v) % 60 === 0
-            ? `${Number(v) / 60} hour${Number(v) === 60 ? "" : "s"} to answer`
-            : `${v} minutes to answer`)],
-    private_chat_review_open_minutes: ["Private chat review stays open", (v) =>
-        `${v} minutes`],
-    private_chat_review_days_before: ["Private chat review reads back", (v) =>
-        `${v} day${Number(v) === 1 ? "" : "s"} before the escalation`],
     always_in_every_team: ["Always in every team", (v) => (v ? v : "nobody")],
 });
 

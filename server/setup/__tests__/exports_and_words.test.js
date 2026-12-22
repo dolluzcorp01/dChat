@@ -64,11 +64,12 @@ test("an action nobody wrote words for says nothing rather than JSON", () => {
     assert.equal(said({ action: "no_such_action_here", detail: '{"a":1}' }), "");
 });
 
-test("the audit DOES show the reason a private chat was read", () => {
-    // The reason is the whole control. The two people are never shown it,
-    // and the socket carries no trace of it, but the log a super admin
-    // reads has to say why somebody read somebody else's messages: a
-    // reason nobody can read is a box that was ticked.
+test("an OLD private chat review row still reads as a sentence", () => {
+    // The feature is gone. Its audit rows are kept, by decision, and a kept
+    // row that reads as a raw action name is a row nobody can audit. So the
+    // English words for those actions stay in ACTIONS even though nothing
+    // writes them any more, and this test is what stops somebody tidying
+    // them away and turning history back into JSON.
     const words = said({
         action: "dm_review_requested",
         detail: JSON.stringify({ request_id: 9, escalation_id: 4, waiting_on: 2, reason: "the client said the invoice was wrong" }),
@@ -83,8 +84,6 @@ test("every action the app writes has words of its own", () => {
         path.join(ROOT, "src", "backend_routes", "Admin_server.js"),
         path.join(ROOT, "src", "backend_routes", "Escalations_server.js"),
         path.join(ROOT, "src", "backend_routes", "Messages_server.js"),
-        path.join(ROOT, "src", "backend_routes", "Review_server.js"),
-        path.join(ROOT, "server", "review", "expiry.js"),
     ];
     const used = new Set();
     for (const file of files) {

@@ -135,7 +135,18 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 -- ----------------------------------------------------------------------------
 --  4. Rows that already exist, if any, are attached files from before this
 --     change. They are claimed by definition: they have a message.
+--
+--  SAFE UPDATE MODE. This file has already been run, so the two lines
+--  around the UPDATE change nothing for anybody who ran it. They are here
+--  for the next person who builds this database from 001: Workbench runs
+--  with SQL_SAFE_UPDATES on and refuses an UPDATE whose WHERE does not use
+--  a key, with error 1175, and this WHERE is two IS NULL checks. Handover
+--  021 hit the same thing on 22 December and stopped halfway. The guard is
+--  restored to WHAT IT WAS, never to a plain 1.
 -- ----------------------------------------------------------------------------
+SET @zz_015_safe = @@SQL_SAFE_UPDATES;
+SET SQL_SAFE_UPDATES = 0;
+
 UPDATE `message_attachment` a
    JOIN `message` m ON m.`message_id` = a.`message_id`
    SET a.`conversation_id` = m.`conversation_id`,
@@ -143,6 +154,8 @@ UPDATE `message_attachment` a
        a.`claimed_time`    = a.`created_time`
  WHERE a.`message_id` IS NOT NULL
    AND a.`conversation_id` IS NULL;
+
+SET SQL_SAFE_UPDATES = @zz_015_safe;
 
 
 -- ----------------------------------------------------------------------------

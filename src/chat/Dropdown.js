@@ -20,11 +20,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import { FiChevronDown, FiCheck } from "react-icons/fi";
 
-// placeholder, disabled and hint were added on 19 December for the
-// private chat review, which picks from lists that load one after the
-// other. All three are optional and change nothing for a caller that
-// leaves them out: without a placeholder the picker still falls back to
-// the first option, which is what every earlier caller relies on.
+// placeholder, disabled and hint were added on 19 December for a screen
+// that picked from lists loading one after the other. That screen is gone;
+// the three options stay, because they are good options. All three are
+// optional and change nothing for a caller that leaves them out: without a
+// placeholder the picker still falls back to the first option, which is
+// what every earlier caller relies on.
 export default function Dropdown({
     value, options, onChange, label, id, placeholder, disabled = false,
 }) {

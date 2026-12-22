@@ -35,6 +35,12 @@ const q = (sql, params = []) =>
 // F2 audit screen can offer them and so a typo cannot create a category
 // nobody ever filters by.
 const ACTIONS = Object.freeze({
+    // HISTORY, NOT A FEATURE. The private chat review was removed in phase
+    // 5 and nothing writes these five any more. Their rows are KEPT, by
+    // decision: a record of somebody reading somebody else's messages is
+    // exactly the kind you do not delete because the feature retired. The
+    // words stay with them, because an old row that reads as a raw action
+    // name is a row nobody can audit. Do not tidy these away.
     dm_review_requested: "Private chat review asked for",
     dm_review_answered: "Private chat review answered",
     dm_review_opened: "Private chat review opened",

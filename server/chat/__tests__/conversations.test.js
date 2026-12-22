@@ -807,8 +807,9 @@ test("a private chat is never joined by the always-in list", async () => {
     const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
         .map((m) => m.member_key).sort();
 
-    // Two people, and the admin is not one of them. Reading a DM goes
-    // through the private chat review flow, which asks and records a reason.
+    // Two people, and the admin is not one of them. There is no longer
+    // any flow that lets an admin read a DM: the private chat review was
+    // removed in phase 5, so this is now the whole of the rule.
     assert.deepEqual(keys, ["c:101", "e:TEST_EMP1"]);
     assert.ok(!keys.includes("e:TEST_ADMIN"), "an admin was put inside a private chat");
 });

@@ -56,7 +56,6 @@ const { alwaysInEmployees, ESCALATION_KEY } = require("./utils/always_in");
 const dadmin = require("../../server/auth/dadmin");
 const { sendTemplate } = require("./utils/mailer");
 const auditLog = require("./utils/audit");
-const reviews = require("../../server/review/close");
 
 const router = express.Router();
 
@@ -687,8 +686,6 @@ router.delete("/:id", handle(async (req, res) => {
         minutes: minutesSince(row.raised_time),
     });
 
-    await reviews.closeReviewsFor(row.escalation_id, "withdrawn", req);
-
     bus.toTeam(row.team_id, "escalation:updated", {
         escalation_id: Number(row.escalation_id),
         reference: referenceOf(row.escalation_id),
@@ -853,10 +850,6 @@ router.post("/:id/resolve", requireAdmin, handle(async (req, res) => {
         minutes: minutesSince(row.raised_time),
         told_in_chat: Boolean(row.conversation_id),
     });
-
-    // The reason anybody may read a private chat for this escalation has
-    // just gone. See server/review/close.js.
-    await reviews.closeReviewsFor(row.escalation_id, "resolved", req);
 
     const fresh = await load(req, row.escalation_id);
     await tellThem(fresh, { team: "escalation:updated", person: "escalation:updated", email: false });

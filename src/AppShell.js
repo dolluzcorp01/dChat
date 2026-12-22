@@ -30,8 +30,6 @@ import useEscalationAlerts from "./escalations/useEscalationAlerts";
 import useUnread from "./chat/useUnread";
 import { setTabCount } from "./utils/tabTitle";
 import EscalationToasts from "./escalations/EscalationToasts";
-import useReviews from "./review/useReviews";
-import { ReviewToasts } from "./review/ReviewNotices";
 import { AppsPanel } from "./apps/Apps";
 import "./AppShell.css";
 
@@ -270,14 +268,6 @@ export default function AppShell() {
     // number is rooms with something nobody has read yet.
     const badgeWordFor = (key) => (key === "chats" ? "unread" : "open");
 
-    // Somebody asking to read this person's one to one chat. Everybody
-    // gets this, client and employee alike: it is about their own
-    // messages, not about a page they have access to. "Later" hides the
-    // toast for this tab only; the question stays at the top of the chat
-    // until it is answered.
-    const reviews = useReviews({ enabled: Boolean(viewer) });
-    const [reviewsHidden, setReviewsHidden] = useState([]);
-
     const phonePrimary = visible.slice(0, PHONE_TABS);
     const phoneOverflow = visible.slice(PHONE_TABS);
 
@@ -358,15 +348,7 @@ export default function AppShell() {
                 />
             </nav>
 
-            <EscalationToasts toasts={alerts.toasts} onDismiss={alerts.dismiss}>
-                <ReviewToasts
-                    waiting={reviews.waiting}
-                    onAnswer={reviews.answer}
-                    busy={reviews.busy}
-                    dismissed={reviewsHidden}
-                    onDismiss={(id) => setReviewsHidden((was) => [...was, id])}
-                />
-            </EscalationToasts>
+            <EscalationToasts toasts={alerts.toasts} onDismiss={alerts.dismiss} />
         </div>
     );
 }

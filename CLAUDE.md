@@ -64,6 +64,7 @@ already done what it asks of me. Ignore the word and read the rest.
 - **Never push. Never open a pull request. Never merge.** Local work stays local. Commit only when asked.
 - **Commit each round once it has been tested and passed**, as its own commit with a message that says what changed and why. Do not commit a round before I have tested it.
 - "RUN SQL" must list EVERY handover file not yet confirmed run, in order, and nothing else. Never run SQL yourself: the files are for Shoban to run by hand.
+- **Every DELETE and every UPDATE in any SQL file, handover or local, saves `@@SQL_SAFE_UPDATES`, sets it to 0, runs, and restores it immediately after.** Workbench runs with safe update mode on by default and refuses any DELETE or UPDATE whose WHERE does not use a key, with error 1175. A file that stops halfway is worse than one that never started, so the file handles it rather than asking the person running it to. Save the old value into a variable and put it back, never just `SET SQL_SAFE_UPDATES = 1`: that would turn the guard ON for somebody who had it off on purpose.
 - **Never start or stop my dev servers.** The backend on 4015 and the React
   app on 3000 are mine and they are already running. Do not run them, do not
   restart them, do not kill them, and never take a port they are on. If one

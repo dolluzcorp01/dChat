@@ -48,8 +48,6 @@ import { unreadChanged } from "./useUnread";
 import { clock, dayShort } from "../utils/when";
 import NewConversation from "./NewConversation";
 import "./Chats.css";
-import useReviews from "../review/useReviews";
-import { ReviewBanner } from "../review/ReviewNotices";
 
 // A nonce per composed message. crypto.randomUUID is in every browser dChat
 // supports; the fallback is there so a test environment without it still
@@ -82,11 +80,6 @@ export default function Chats() {
     const navigate = useNavigate();
     const { conversationId } = useParams();
     const openId = conversationId ? Number(conversationId) : null;
-
-    // Anything asked about THIS chat: a request to read it, or a reading
-    // that is happening now. The shell runs the same hook for its toast;
-    // both ask the server again on every event, so they cannot disagree.
-    const reviews = useReviews({ enabled: Boolean(viewer) });
 
     // ?m=<id> is how a search result opens a conversation: at the hit
     // rather than at the bottom. It is a position, not a permission: the
@@ -1161,18 +1154,6 @@ export default function Chats() {
                                 </div>
                             </div>
                         </header>
-
-                        {/* Somebody has asked to read this chat, or is
-                            reading it right now. It sits above the
-                            messages and stays there until it is answered:
-                            this is a decision about their own messages,
-                            not a notification. */}
-                        <ReviewBanner
-                            reviews={reviews.forConversation(open.conversation_id)}
-                            onAnswer={reviews.answer}
-                            busy={reviews.busy}
-                            trouble={reviews.trouble}
-                        />
 
                         <MessageList
                             messages={messages}

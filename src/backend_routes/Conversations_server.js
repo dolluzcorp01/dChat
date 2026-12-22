@@ -107,9 +107,9 @@ const audienceOf = (conversationId) =>
     conv.memberKeysOf(conversationId).then((rows) => rows.map((r) => r.member_key));
 
 // The people who are in every channel and every group chat without anybody
-// adding them. Never in a DM: a one to one chat is between its two people,
-// and an admin who needs to read one goes through the private chat review
-// flow, which asks and records a reason.
+// adding them. NEVER IN A DM: a one to one chat is between its two people
+// and nobody else, with no exception at all. There used to be one, the
+// private chat review, and phase 5 removed it.
 //
 // NAMED IN A SETTING, NOT THE WHOLE ADMIN TIER. See utils/always_in.js.
 //

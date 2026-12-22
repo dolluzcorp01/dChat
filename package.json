@@ -40,7 +40,8 @@
     "test:isolation": "node --test server/setup/__tests__/isolation.dbtest.js",
     "eject": "react-scripts eject",
     "test:smoke": "playwright test",
-    "shots": "node e2e/shots.js"
+    "shots": "node e2e/shots.js",
+    "shots:r1": "node e2e/shots-r1.js"
   },
   "eslintConfig": {
     "extends": [

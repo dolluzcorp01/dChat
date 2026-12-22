@@ -9,10 +9,11 @@ import { Link } from "react-router-dom";
 import { FiAlertTriangle, FiX } from "react-icons/fi";
 import "./EscalationToasts.css";
 
-// `children` are other toasts that belong in the SAME stack: the private
-// chat review asking a question, today. Two fixed stacks would land on top
-// of each other in the corner, so there is one stack and anybody who wants
-// to put a card in it puts it in here.
+// `children` are other toasts that belong in the SAME stack. Two fixed
+// stacks would land on top of each other in the corner, so there is one
+// stack and anybody who wants to put a card in it puts it in here. The
+// private chat review used to be the one caller; it is gone, and the slot
+// stays because the next thing with something to say will want it.
 export default function EscalationToasts({ toasts, onDismiss, children }) {
     if (!toasts.length && !children) return null;
 

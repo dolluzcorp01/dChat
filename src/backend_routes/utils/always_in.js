@@ -21,9 +21,10 @@
 //  rather than looking like it worked.
 //
 //  NEVER PRIVATE CHATS. This list reaches teams, channels and groups. A one
-//  to one DM is between its two people, and an admin who needs to read one
-//  goes through the private chat review flow, which asks, records a reason
-//  and writes an audit row. Being "always in" is not a way around that.
+//  to one DM is between its two people and nobody else. There is no way in
+//  for anybody: the private chat review was the one exception and phase 5
+//  removed it. Being "always in" was never a way around it and now there is
+//  nothing left to go around.
 //
 //  NO EMPLOYEE ID IS LOGGED AS A NAME OR AN ADDRESS here, only the id itself,
 //  which is what the setting holds and what the screen shows.

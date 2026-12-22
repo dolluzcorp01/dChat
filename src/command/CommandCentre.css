@@ -402,64 +402,10 @@
     color: var(--dz-muted);
 }
 
-/* ── The review panel ─────────────────────────────────────────────────── */
+/* The private chat review panel used to be here, with its transcript,
+   its consent rows and the list of requests. Phase 5 removed the
+   feature, so its styles went with it. */
 
-.dz-cc-readonly {
-    margin: 0 0 10px;
-    padding: 9px 12px;
-    border-radius: var(--dz-radius);
-    background: var(--dz-orange-wash);
-    border: 1px solid #F4D4BE;
-    font-size: var(--dz-text-xs);
-    color: var(--dz-orange-dark);
-    line-height: 1.6;
-}
-
-.dz-cc-review {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    max-height: 420px;
-    overflow-y: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 9px;
-}
-
-.dz-cc-review li {
-    padding: 9px 11px;
-    border: 1px solid var(--dz-line);
-    border-radius: var(--dz-radius);
-    background: var(--dz-surface-2);
-}
-
-.dz-cc-review-who {
-    display: flex;
-    gap: 9px;
-    font-size: var(--dz-text-xs);
-    font-weight: 600;
-    color: var(--dz-muted);
-    margin-bottom: 3px;
-}
-
-.dz-cc-review-who time {
-    font-weight: 400;
-    color: var(--dz-faint);
-}
-
-.dz-cc-review-body {
-    display: block;
-    font-size: var(--dz-text-sm);
-    color: var(--dz-ink);
-    line-height: 1.6;
-}
-
-.dz-cc-review-files {
-    display: block;
-    margin-top: 4px;
-    font-size: var(--dz-text-xs);
-    color: var(--dz-faint);
-}
 
 @media (max-width: 1040px) {
     .dz-cc-grid {
@@ -477,53 +423,6 @@
     color: var(--dz-faint);
     margin-bottom: 2px;
 }
-
-/* ── Where a private chat review stands ───────────────────────────────── */
-/* Its own names, not the presence list's: this is a sentence and two
-   people with an answer each, not a grid of dots. */
-
-.dz-rv-state {
-    margin: var(--dz-space-3) 0 var(--dz-space-2);
-    font-size: var(--dz-text-sm);
-    font-weight: 600;
-    color: var(--dz-navy);
-}
-
-.dz-rv-state.is-declined { color: #B42318; }
-.dz-rv-state.is-allowed { color: #216E4E; }
-
-.dz-rv-people {
-    list-style: none;
-    margin: 0 0 var(--dz-space-3);
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.dz-rv-people li {
-    display: flex;
-    align-items: baseline;
-    gap: var(--dz-space-2);
-    font-size: var(--dz-text-sm);
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--dz-line-2);
-}
-
-.dz-rv-people li strong {
-    margin-left: auto;
-    font-weight: 600;
-}
-
-.dz-rv-people li.is-allow strong { color: #216E4E; }
-.dz-rv-people li.is-decline strong { color: #B42318; }
-.dz-rv-people li.is-waiting strong { color: var(--dz-muted); }
-
-.dz-rv-people li time {
-    font-size: var(--dz-text-xs);
-    color: var(--dz-muted);
-}
-
 
 /* ── The audit filters, all on one line ───────────────────────────────── */
 /* The Action picker is a Dropdown, which puts its label beside itself
@@ -570,91 +469,4 @@
 
 .dz-cc-filters > * { margin: 0; }
 
-/* ── Your review requests ─────────────────────────────────────────────── */
-/* Asking to read somebody's chat used to leave nothing on the screen. This
-   is the record of it: one row per request, what became of it, and the way
-   back in when it was allowed. */
-
-.dz-cc-panel--wide { grid-column: 1 / -1; }
-
-.dz-rv-list {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-
-.dz-rv-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 12px;
-    padding: 11px 13px;
-    border: 1px solid var(--dz-line);
-    border-left: 3px solid var(--dz-line);
-    border-radius: var(--dz-radius);
-    background: var(--dz-surface);
-}
-
-.dz-rv-row.is-waiting { border-left-color: var(--dz-orange); }
-.dz-rv-row.is-allowed { border-left-color: #216E4E; }
-.dz-rv-row.is-declined { border-left-color: #B42318; }
-.dz-rv-row.is-open { border-left-color: var(--dz-navy); }
-.dz-rv-row.is-expired,
-.dz-rv-row.is-closed { border-left-color: var(--dz-line); }
-
-.dz-rv-row-main {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    flex: 1 1 240px;
-    min-width: 0;
-}
-
-.dz-rv-row-main strong { font-size: var(--dz-text-sm); }
-
-.dz-rv-row-who,
-.dz-rv-row-when,
-.dz-rv-row-note {
-    font-size: var(--dz-text-xs);
-    color: var(--dz-muted);
-}
-
-.dz-rv-row-state {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    flex: 1 1 260px;
-    min-width: 0;
-}
-
-.dz-rv-pill {
-    align-self: flex-start;
-    padding: 2px 9px;
-    border-radius: 999px;
-    font-size: var(--dz-text-xs);
-    font-weight: 600;
-    background: var(--dz-surface-2);
-    color: var(--dz-ink);
-}
-
-.dz-rv-pill.is-waiting { background: #FFF1E6; color: var(--dz-orange-ink); }
-.dz-rv-pill.is-allowed { background: #E7F4EE; color: #216E4E; }
-.dz-rv-pill.is-declined { background: #FDECEA; color: #B42318; }
-.dz-rv-pill.is-open { background: var(--dz-navy); color: #FFFFFF; }
-
-.dz-rv-row-open { flex: 0 0 auto; }
-
-
-/* The dates a review covers, said above the messages. */
-.dz-cc-window {
-    margin: 0 0 8px;
-    padding: 7px 11px;
-    border-radius: var(--dz-radius);
-    background: #FFF4EC;
-    color: var(--dz-orange-ink);
-    font-size: var(--dz-text-sm);
-    font-weight: 600;
-}
+/* The list of review requests ended the file. It went with the feature. */
