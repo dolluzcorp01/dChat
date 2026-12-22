@@ -132,5 +132,11 @@ e2e/accounts.json
 .playwright/
 e2e/.auth/
 
+# Screenshots taken while checking a change on the real screen. They are
+# proof for a report, not source, and they carry whatever was on screen at
+# the time, which on a development machine is real names and real rooms.
+# Never committed: this repository is public.
+e2e/screens/
+
 # Working notes, not source. Paths and local details.
 PLAN.md

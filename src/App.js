@@ -33,6 +33,7 @@ import React, { useEffect, useRef } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useMatch, useNavigate } from "react-router-dom";
 import AppShell from "./AppShell";
 import Placeholder from "./Placeholder";
+import AppsPage from "./apps/Apps";
 import Chats from "./chat/Chats";
 import Files from "./files/Files";
 import Escalations from "./escalations/Escalations";
@@ -155,16 +156,12 @@ function Gate() {
                         }
                     />
 
-                    <Route
-                        path="/apps"
-                        element={
-                            <Placeholder
-                                title="Apps"
-                                summary="Shortcuts to the other Dolluz apps you have been granted. The list comes from the server, so a tile you cannot open is never shown."
-                                phase="phase 2"
-                            />
-                        }
-                    />
+                    {/* On a wide screen Apps is a panel that drops out of
+                        the rail, not a page. This route is how the phone tab
+                        bar's overflow menu reaches the same grid, and round C
+                        turns it into the F1 phone sheet with the Mailbox card
+                        on top. */}
+                    <Route path="/apps" element={<AppsPage />} />
 
                     {/* The view and the chosen client live in the
                         address (?view=, ?client=). Admins only, and the

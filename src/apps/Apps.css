@@ -1,0 +1,155 @@
+/* The Apps launcher, drawn as the frozen F1 "Apps and Mailbox" screen draws
+   it: a white card with a soft shadow, a title row, a three-column grid of
+   bordered tiles, and a grey footnote saying where the list comes from. */
+
+/* THE PANEL IS FIXED TO THE WINDOW, NOT TO THE RAIL.
+   It is rendered through a portal at the end of the document, and its left
+   and top are set from JavaScript off the real position of the button. See
+   the long note in Apps.js for why: as a child of the rail's scrolling list
+   it made the rail scroll sideways and clipped itself out of sight.
+
+   No `position: relative` ancestor is wanted or needed any more. A fixed
+   box inside a transformed or filtered ancestor would be trapped by it, so
+   living at the end of the body is deliberate, not incidental. */
+.dz-apps-panel {
+    position: fixed;
+    z-index: 60;
+    /* 380, not 340. At 340 a three column grid leaves about 79px of text
+       under each badge and "dAttendance" does not fit, so it broke in half
+       and the panel read "dAttendanc e". Widening is the honest fix: the
+       longest name the suite has decides how wide the panel is. */
+    width: 380px;
+    max-width: calc(100vw - 110px);
+    padding: var(--dz-space-4);
+    box-sizing: border-box;
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-lg);
+    box-shadow: 0 18px 44px rgba(13, 27, 42, 0.16);
+}
+
+.dz-apps-page {
+    padding: var(--dz-space-5);
+    max-width: 520px;
+}
+
+.dz-apps-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--dz-space-3);
+    margin-bottom: var(--dz-space-4);
+}
+
+.dz-apps-head h2 {
+    margin: 0;
+    font-size: var(--dz-text-lg);
+    font-weight: 700;
+    color: var(--dz-navy);
+    letter-spacing: -0.3px;
+}
+
+.dz-apps-hint {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+.dz-app-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+}
+
+.dz-app-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 16px 8px;
+    text-decoration: none;
+    text-align: center;
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-md);
+    cursor: pointer;
+    transition: border-color var(--dz-ease), box-shadow var(--dz-ease),
+                transform var(--dz-ease);
+}
+
+.dz-app-tile:hover {
+    border-color: var(--dz-orange);
+    box-shadow: 0 6px 16px rgba(13, 27, 42, 0.10);
+    transform: translateY(-1px);
+}
+
+.dz-app-tile:focus-visible {
+    outline: 2px solid var(--dz-orange);
+    outline-offset: 2px;
+}
+
+/* The colour is the app's own, set from the row, so a new app needs no CSS.
+   The two letters are always light on it: every colour in handover 020 is
+   dark enough to carry white text. */
+.dz-app-badge {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    color: #FFFFFF;
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+}
+
+.dz-app-name {
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    color: var(--dz-ink);
+    /* An app's name is one word and must never be cut in half. If a future
+       app has a name too long for the tile, the right answer is a wider
+       panel or a shorter label, not "dAttendanc e". */
+    overflow-wrap: normal;
+    word-break: keep-all;
+    hyphens: none;
+}
+
+.dz-app-note {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--dz-amber);
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+}
+
+.dz-app-foot {
+    margin: var(--dz-space-4) 0 0;
+    font-size: var(--dz-text-xs);
+    line-height: 1.6;
+    color: var(--dz-faint);
+}
+
+/* On a phone the panel is not hung off a rail that is not there: it sits
+   above the tab bar and spans the width, which is what the F1 phone screen
+   draws. The page at /apps is what the overflow menu opens, and round C
+   turns it into that sheet properly, Mailbox card and all. */
+@media (max-width: 759px) {
+    /* There is no rail to sit beside, so the panel spans the width above
+       the tab bar. The left and top that JavaScript sets are overridden
+       here rather than special-cased there, because this is a question
+       about layout and belongs in the stylesheet. */
+    .dz-apps-panel {
+        left: var(--dz-space-3) !important;
+        right: var(--dz-space-3);
+        top: auto !important;
+        bottom: calc(var(--dz-tabbar-h, 60px) + var(--dz-space-3));
+        width: auto;
+        max-width: none;
+    }
+
+    .dz-apps-page {
+        padding: var(--dz-space-4);
+    }
+}

@@ -60,6 +60,7 @@ const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
 const { isOn } = require("./utils/settings");
 const conv = require("./utils/conversations");
+const launcher = require("./utils/launcher");
 const {
     KNOWN: PERSON_PREFS,
     defaults: personPrefDefaults,
@@ -565,8 +566,8 @@ router.get("/me", verifyJWT, async (req, res) => {
     // A CLIENT SEES A SMALLER APP, and the server is what makes it smaller.
     //
     // No Mailbox: that is a Dolluz company mailbox and a client has no
-    // business being pointed at it. No Apps launcher: the tiles come from
-    // dAdmin app grants and a client has none, so the rail hides the item
+    // business being pointed at it. The Apps launcher is read rather than
+    // refused, and today it comes back empty, so the rail hides the item
     // rather than drawing an empty grid. No command centre: that is F2, and
     // the F2 header says in its own words that clients never see this page.
     //
@@ -580,6 +581,17 @@ router.get("/me", verifyJWT, async (req, res) => {
         } catch (e) {
             console.error("person prefs read failed:", e.message);
             prefs = personPrefDefaults();
+        }
+
+        // Today this is empty: the only client tile, dEpr, is seeded off in
+        // handover 020 because dEpr has no session a dChat client could
+        // carry into it. It is READ rather than assumed, so switching that
+        // row on gives clients the tile with no code change here.
+        let clientTiles = [];
+        try {
+            clientTiles = await launcher.tilesFor(actor);
+        } catch (e) {
+            console.error("launcher read failed:", e.message);
         }
 
         return res.json({
@@ -601,10 +613,10 @@ router.get("/me", verifyJWT, async (req, res) => {
                 files: true,
                 people: true,
                 mailbox: false,
-                apps: false,
+                apps: clientTiles.length > 0,
                 commandCentre: false,
             },
-            tiles: [],
+            tiles: clientTiles,
             mailboxUrl: "",
             portalUrl: "",
         });
@@ -612,7 +624,7 @@ router.get("/me", verifyJWT, async (req, res) => {
 
     let tiles = [];
     try {
-        tiles = await dadmin.appTilesFor(actor.emp_id);
+        tiles = await launcher.tilesFor(actor);
     } catch (e) {
         // A launcher that cannot be read is an empty launcher, not a failed
         // page. The rail hides the Apps item and everything else still works.

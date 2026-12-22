@@ -32,6 +32,7 @@ import { setTabCount } from "./utils/tabTitle";
 import EscalationToasts from "./escalations/EscalationToasts";
 import useReviews from "./review/useReviews";
 import { ReviewToasts } from "./review/ReviewNotices";
+import { AppsPanel } from "./apps/Apps";
 import "./AppShell.css";
 
 // The destinations, in the order CLAUDE.md lists them. `key` matches a field
@@ -43,7 +44,12 @@ const DESTINATIONS = [
     { key: "files", label: "Files", to: "/files", icon: FiFile },
     { key: "people", label: "People", to: "/people", icon: FiUser },
     { key: "mailbox", label: "Mailbox", to: "/mailbox", icon: FiMail },
-    { key: "apps", label: "Apps", to: "/apps", icon: FiGrid },
+    // Apps is the one entry that is not a page on a wide screen: it opens a
+    // panel in place, as the frozen F1 screen draws it. `to` is kept because
+    // the phone tab bar's overflow menu is a list of links and needs one;
+    // /apps renders the same grid as a page. Round C makes that the F1 phone
+    // sheet.
+    { key: "apps", label: "Apps", to: "/apps", icon: FiGrid, panel: true },
     { key: "commandCentre", label: "Command centre", to: "/command-centre", icon: FiSliders },
 ];
 
@@ -290,15 +296,19 @@ export default function AppShell() {
                 </div>
 
                 <div className="dz-rail-links">
-                    {visible.map((item) => (
-                        <RailLink
-                            key={item.key}
-                            item={item}
-                            variant="rail"
-                            badge={badgeFor(item.key)}
-                            badgeWord={badgeWordFor(item.key)}
-                        />
-                    ))}
+                    {visible.map((item) =>
+                        item.panel ? (
+                            <AppsPanel key={item.key} variant="rail" />
+                        ) : (
+                            <RailLink
+                                key={item.key}
+                                item={item}
+                                variant="rail"
+                                badge={badgeFor(item.key)}
+                                badgeWord={badgeWordFor(item.key)}
+                            />
+                        )
+                    )}
                 </div>
 
                 <div className="dz-rail-foot">
@@ -328,15 +338,19 @@ export default function AppShell() {
                  holds four destinations and a person allowed seven would
                  otherwise have no way to reach the last three. ---- */}
             <nav className="dz-tabbar" aria-label="Main">
-                {phonePrimary.map((item) => (
-                    <RailLink
-                        key={item.key}
-                        item={item}
-                        variant="tab"
-                        badge={badgeFor(item.key)}
-                        badgeWord={badgeWordFor(item.key)}
-                    />
-                ))}
+                {phonePrimary.map((item) =>
+                    item.panel ? (
+                        <AppsPanel key={item.key} variant="tab" />
+                    ) : (
+                        <RailLink
+                            key={item.key}
+                            item={item}
+                            variant="tab"
+                            badge={badgeFor(item.key)}
+                            badgeWord={badgeWordFor(item.key)}
+                        />
+                    )
+                )}
                 <AccountMenu
                     viewer={viewer}
                     overflow={phoneOverflow}

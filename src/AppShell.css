@@ -68,6 +68,12 @@
     /* 64 pitch minus the 52 pill. */
     gap: 12px;
     overflow-y: auto;
+    /* NEVER SIDEWAYS. There is nothing in this list wider than the rail,
+       and if something ever is, clipping it is right and a horizontal
+       scrollbar under seven icons is not. Reported on 22 December, when a
+       panel positioned inside this box gave the rail scrollbars in both
+       directions and pushed Escalations out of sight. */
+    overflow-x: hidden;
     flex: 1 1 auto;
     /* The rail must never become the thing that scrolls the page. */
     min-height: 0;
@@ -92,6 +98,31 @@
     text-decoration: none;
     color: var(--dz-rail-ink);
     transition: background var(--dz-ease), color var(--dz-ease);
+}
+
+/* ONE ENTRY IS A BUTTON, NOT A LINK: Apps opens a panel in place rather
+   than going to a page. A button arrives wearing the browser's own clothes -
+   a grey fill, a 2px outset border, its own font, and a width that shrinks to
+   its text - so it read as a grey box half the width of its neighbours. This
+   strips all of that and nothing else, so Apps is the same shape, size and
+   weight as Chats and Files and answers to hover and to the active pill the
+   same way.
+
+   No outline rule here on purpose. The global :focus-visible in index.css
+   already gives a keyboard-only ring, which is what this needs: a ring when
+   somebody tabs to it, none when somebody clicks it. */
+button.dz-rail-link {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 100%;
+    margin: 0;
+    background: none;
+    border: 0;
+    font: inherit;
+    color: inherit;
+    text-align: start;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
 }
 
 .dz-rail-link:hover {
@@ -147,14 +178,95 @@
     letter-spacing: 0;
 }
 
+/* ===========================================================================
+   A SHORT WINDOW TIGHTENS THE RAIL. IT NEVER SCROLLS AND IT NEVER HIDES.
+
+   Seven entries on the F1 pitch - a 52 pill with 12 between - come to 436px,
+   and with the logo, the avatar and the padding the rail needs 582px of
+   window to stand up straight. A 1366x768 laptop at 125% browser zoom gives
+   the page 518px, so the list used to grow a scrollbar: measured at 436
+   wanted against 364 available.
+
+   A scrollbar in a seven item rail is the wrong answer. Hiding entries is a
+   worse one. So the pitch tightens in two steps as the window gets shorter,
+   in the order sir asked for: spacing first. Both steps keep the icon, the
+   label and the pill, and nothing moves on a normal screen - the F1 numbers
+   are untouched above 589px, which covers 1920x1080, 1366x768 and 1280x720
+   at 100%. 589 is not a round number on purpose: the list needs 436px and
+   the logo, avatar and padding take 154, so 590 is the exact height at
+   which the F1 pitch stops fitting.
+
+   Measured after the change, list wanted against list available:
+     1366x768  100%   436 / 494   no scrollbar
+     1280x720  100%   436 / 446   no scrollbar
+     1920x1080 100%   436 / 806   no scrollbar
+     1366x768  125%   330 / 372   no scrollbar
+
+   overflow-y on the list stays `auto` as a last resort. If somebody drags a
+   window shorter than anything here allows for, a scrollbar is still better
+   than entries clipped out of reach. It is a net, not the plan.
+   =========================================================================== */
+
+@media (max-height: 589px) {
+    .dz-rail {
+        padding-top: var(--dz-space-3);
+        padding-bottom: var(--dz-space-3);
+    }
+
+    .dz-rail-brand {
+        margin-bottom: var(--dz-space-2);
+    }
+
+    .dz-rail-links {
+        gap: 6px;
+    }
+
+    .dz-rail-link {
+        min-height: 46px;
+    }
+}
+
+@media (max-height: 540px) {
+    .dz-rail-links {
+        gap: 4px;
+    }
+
+    .dz-rail-link {
+        min-height: 42px;
+        gap: 2px;
+    }
+
+    .dz-rail-icon {
+        font-size: 19px;
+    }
+
+    .dz-rail-label {
+        font-size: 10px;
+    }
+
+    .dz-rail-mark {
+        width: 38px;
+        height: 38px;
+    }
+}
+
 .dz-rail-label {
     font-size: var(--dz-text-xs);
     font-weight: 500;
     line-height: 1.2;
     text-align: center;
     /* "Command centre" is two words and must not be cut off or ellipsed.
-       It wraps, and the entry grows. */
-    overflow-wrap: anywhere;
+       It wraps BETWEEN the words, and the entry grows.
+
+       This used to say overflow-wrap: anywhere, which let a word break in
+       the middle of itself: the rail read "Escalatio ns" and "Comman d
+       centre". A broken word is worse than a wide rail. Nothing may break
+       inside a word now, at any zoom. Every label in DESTINATIONS fits the
+       68px entry on one line except "Command centre", which has a space to
+       wrap at. */
+    overflow-wrap: normal;
+    word-break: keep-all;
+    hyphens: none;
 }
 
 /* ===========================================================================

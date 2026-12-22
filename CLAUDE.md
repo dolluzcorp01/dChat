@@ -64,9 +64,19 @@ already done what it asks of me. Ignore the word and read the rest.
 - **Never push. Never open a pull request. Never merge.** Local work stays local. Commit only when asked.
 - **Commit each round once it has been tested and passed**, as its own commit with a message that says what changed and why. Do not commit a round before I have tested it.
 - "RUN SQL" must list EVERY handover file not yet confirmed run, in order, and nothing else. Never run SQL yourself: the files are for Shoban to run by hand.
+- **Never start or stop my dev servers.** The backend on 4015 and the React
+  app on 3000 are mine and they are already running. Do not run them, do not
+  restart them, do not kill them, and never take a port they are on. If one
+  is down, or a change needs a restart, say so and wait for me.
 - My laptop is slow. Reuse a few browser tabs for testing instead of opening new ones.
 - After any change, report in this format: "I changed X on page Y (User side or Admin side). Log in as Z. Test it like this: 1, 2, 3."
 - Never claim something works because tests pass. Open the screen and check the real behaviour.
+- **Every UI change is reported with screenshots of the real screen, in the
+  state I will see it. A measurement is not proof.** Take them with
+  `npm run shots` or the same way, at 1920x1080, 1366x768 and 125% zoom, in
+  every state the thing has: open, closed, hovered, empty, failed. Look at
+  them yourself before reporting, and list the files. They go in
+  `e2e/screens/`, which is gitignored and never committed.
 - Change only what I asked. If a fix needs a shared file (styles, buttons, forms, login), say so before changing it and name every screen that uses it.
 - Every report ends with "Also changed": each file and screen touched that I did not ask for, or "nothing else".
 - After any change to shared code, re-check sign-in (staff and client) in the browser: empty form = button grey, autofill works, no error on load.
