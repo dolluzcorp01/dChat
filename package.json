@@ -35,7 +35,7 @@
     "dev": "nodemon server.js",
     "build": "react-scripts build",
     "test": "react-scripts test",
-    "test:server": "node --test \"server/auth/__tests__/*.test.js\" \"server/realtime/__tests__/*.test.js\" \"server/setup/__tests__/*.test.js\" \"server/chat/__tests__/*.test.js\" \"server/files/__tests__/*.test.js\"",
+    "test:server": "node --test \"server/auth/__tests__/*.test.js\" \"server/realtime/__tests__/*.test.js\" \"server/setup/__tests__/*.test.js\" \"server/chat/__tests__/*.test.js\" \"server/files/__tests__/*.test.js\" \"server/mail/__tests__/*.test.js\"",
     "test:grants": "node --test server/auth/__tests__/grants.dbtest.js",
     "test:isolation": "node --test server/setup/__tests__/isolation.dbtest.js",
     "eject": "react-scripts eject",

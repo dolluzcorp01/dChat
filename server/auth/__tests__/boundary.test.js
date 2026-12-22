@@ -674,6 +674,11 @@ function boot(env) {
             JWT_SECRET: "staff-secret-for-this-test-only-aaaaaaaa",
             CLIENT_JWT_SECRET: "client-secret-for-this-test-only-bbbb",
             DCHAT_SETUP_KEY: "setup-key-for-this-test-only-cccccccccc",
+            // The developer's own mail safety lock, out of the way. Production
+            // refuses to start at all with MAIL_ALLOWLIST set, which is the
+            // point of it, and these checks are about a different value. Put
+            // back by a test that wants it, because it comes before ...env.
+            MAIL_ALLOWLIST: "",
             ...env,
         },
     });

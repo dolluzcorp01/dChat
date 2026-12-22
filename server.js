@@ -43,6 +43,31 @@ const port = 4015;
 
 const isProd = process.env.NODE_ENV === "production";
 
+// ── The mail safety lock must never reach production ─────────────────────
+// MAIL_ALLOWLIST is a DEVELOPMENT control: off production, dChat sends a
+// real email only to an address on that list and writes every other one to
+// .mail-dev instead. See src/backend_routes/utils/mailer.js for why.
+//
+// On the live server the same variable would be a disaster of the quiet
+// kind. Every invite, sign-in code and escalation alert to an address
+// somebody forgot to list would be written to a folder nobody reads, the
+// app would look perfectly healthy, and the first anyone would know is a
+// client saying they never got the invite.
+//
+// So it is not filtered in production, it is banned there, and the ban is
+// checked before anything else: a variable that was handy on a laptop must
+// not be able to ride a copied .env onto the droplet.
+if (isProd && String(process.env.MAIL_ALLOWLIST || "").trim()) {
+    console.error(
+        "❌ dChat cannot start. MAIL_ALLOWLIST is set and NODE_ENV is production.\n" +
+        "   That variable is a development safety lock: it holds back every email\n" +
+        "   to an address not on the list. On the live server it would silently\n" +
+        "   stop client invites, sign-in codes and escalation alerts.\n" +
+        "   Remove MAIL_ALLOWLIST from the production .env and start again."
+    );
+    process.exit(1);
+}
+
 // ── Last line of defence ─────────────────────────────────────────────────
 // One bad request must never take the app offline for everyone. Anything that
 // escapes a route - a throw inside a database callback, a rejected promise

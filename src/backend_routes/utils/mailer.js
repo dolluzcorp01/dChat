@@ -43,6 +43,52 @@ const apiKey = () => String(process.env.SENDGRID_API_KEY || "").trim();
 const fromEmail = () => String(process.env.DCHAT_FROM_EMAIL || "").trim() || "noreply@dolluzcorp.com";
 const appUrl = () => String(process.env.DCHAT_APP_URL || "").trim() || "https://dchat.dolluzcorp.com";
 
+// ── The mail safety lock ─────────────────────────────────────────────────
+// A development machine holds real addresses: an employee row, a client
+// stakeholder, whoever was typed into an invite box five minutes ago. Point
+// a working SendGrid key at that and a test run emails real people. It has
+// happened to every suite that did not have this lock, and the ones it
+// reaches are clients.
+//
+// So OFF PRODUCTION, dChat sends a real email to one kind of address only:
+// one written into MAIL_ALLOWLIST by hand. Everything else - invites,
+// sign-in codes, escalation alerts, review notices, anything added later -
+// is written to .mail-dev and never sent, with a log line saying so.
+//
+// An EMPTY list in development means nothing real is sent at all. That is
+// the safe answer rather than the convenient one, and it is what a fresh
+// clone gets, because .env.example ships the key empty.
+//
+// IN PRODUCTION THE LOCK IS NOT A FILTER, IT IS A BAN. Production refuses
+// to start if MAIL_ALLOWLIST is set at all - see server.js. A half-forgotten
+// allowlist on the live server would silently stop every client email, and
+// a mail system that looks fine while delivering nothing is worse than one
+// that is plainly down.
+function mailGate(to, env = process.env) {
+    if (env.NODE_ENV === "production") {
+        return { send: true, why: "production" };
+    }
+
+    const list = String(env.MAIL_ALLOWLIST || "")
+        .split(",")
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+
+    if (!list.length) {
+        return {
+            send: false,
+            why: "held: not on MAIL_ALLOWLIST (the list is empty, so nothing is sent for real)",
+        };
+    }
+
+    const who = String(to || "").trim().toLowerCase();
+    if (who && list.includes(who)) {
+        return { send: true, why: "allowed by MAIL_ALLOWLIST" };
+    }
+
+    return { send: false, why: "held: not on MAIL_ALLOWLIST" };
+}
+
 // ── Templates ────────────────────────────────────────────────────────────
 // Each one declares which of its variables may be recorded in the outbox.
 // Anything not named in safeKeys is used to build the email and then
@@ -260,7 +306,7 @@ async function viaSendGrid(to, built, replyTo) {
 // would look like it was working right up until somebody needed to sign in.
 const DEV_MAIL_DIR = ".mail-dev";
 
-async function viaFile(to, built, templateKey) {
+async function viaFile(to, built, templateKey, why = "no SENDGRID_API_KEY") {
     if (isProd()) {
         throw new Error("No SENDGRID_API_KEY in production. Refusing to write mail to disk.");
     }
@@ -272,14 +318,16 @@ async function viaFile(to, built, templateKey) {
     fs.writeFileSync(
         file,
         `<!-- LOCAL DEVELOPMENT ONLY. Not sent. To: ${to} -->\n` +
+        `<!-- Why: ${why} -->\n` +
         `<!-- Subject: ${built.subject} -->\n` +
         built.html,
         "utf8"
     );
 
-    // The path, never the contents. The subject line of a sign-in code email
-    // contains the code, so even the file name is kept free of it.
-    console.log(`📬 dev mail written (not sent): ${DEV_MAIL_DIR}/${path.basename(file)}`);
+    // The reason and the path, never the contents and never the address.
+    // The subject line of a sign-in code email contains the code, so even
+    // the file name is kept free of it.
+    console.log(`📬 ${why} - written to ${DEV_MAIL_DIR}/${path.basename(file)}`);
 }
 
 // ── The one function everything else calls ───────────────────────────────
@@ -300,9 +348,23 @@ async function sendTemplate({ to, template, vars = {}, replyTo = null }) {
         console.error("mail outbox write failed:", e.message);
     }
 
+    // The lock, before anything leaves the building. In production the gate
+    // always says send, so this changes nothing there.
+    const gate = mailGate(to);
+
     try {
-        if (apiKey()) await viaSendGrid(to, built, replyTo);
-        else await viaFile(to, built, template);
+        if (gate.send && apiKey()) {
+            await viaSendGrid(to, built, replyTo);
+        } else {
+            await viaFile(
+                to,
+                built,
+                template,
+                gate.send
+                    ? "allowed by MAIL_ALLOWLIST, but SENDGRID_API_KEY is empty, so written here instead"
+                    : gate.why
+            );
+        }
         if (mailId) await markSent(mailId);
         return { ok: true };
     } catch (e) {
@@ -312,4 +374,4 @@ async function sendTemplate({ to, template, vars = {}, replyTo = null }) {
     }
 }
 
-module.exports = { sendTemplate, TEMPLATES, DEV_MAIL_DIR };
+module.exports = { sendTemplate, mailGate, TEMPLATES, DEV_MAIL_DIR };
