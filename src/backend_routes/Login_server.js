@@ -58,7 +58,7 @@ const sessionGate = require("../../server/auth/session");
 const clientToken = require("../../server/auth/client_token");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
-const { isOn } = require("./utils/settings");
+const { isOn, getSetting } = require("./utils/settings");
 const conv = require("./utils/conversations");
 const launcher = require("./utils/launcher");
 const {
@@ -128,6 +128,37 @@ function maskEmail(address) {
     if (!domain) return "your work address";
     const head = user.slice(0, 2);
     return `${head}${"*".repeat(Math.max(user.length - 2, 1))}@${domain}`;
+}
+
+// THE MAILBOX ADDRESS, CHECKED BEFORE IT IS HANDED TO A BROWSER.
+//
+// This string is typed by an admin into a settings box and then put into
+// an href. Two things have to be true before that is safe, and neither of
+// them is true just because the box has something in it.
+//
+// It must be http or https. A "javascript:" address in an href runs as the
+// signed-in person the moment somebody clicks the rail, which would turn a
+// settings field into a way to act as anybody in the company. The protocol
+// is checked against a list of two rather than against a list of things to
+// refuse, because a refusal list is only ever as good as the last thing
+// somebody thought of.
+//
+// And it must parse at all. A half-typed address is a broken rail item,
+// and the rule is that an empty setting hides the item: a setting that
+// cannot be understood is the same thing as an empty one.
+//
+// Returns "" for anything it will not vouch for, and "" is what hides the
+// Mailbox item.
+function safeMailboxUrl(raw) {
+    const text = String(raw || "").trim();
+    if (!text) return "";
+    try {
+        const url = new URL(text);
+        if (url.protocol !== "http:" && url.protocol !== "https:") return "";
+        return url.toString();
+    } catch {
+        return "";
+    }
 }
 
 function initialsOf(name) {
@@ -637,6 +668,19 @@ router.get("/me", verifyJWT, async (req, res) => {
     // dAdmin-side setup pages, not this rail.
     const isAdmin = actor.role === "admin" || actor.role === "subadmin";
 
+    // WHERE THE MAILBOX LIVES, read from the workspace setting rather
+    // than from the environment. It is set on the dAdmin dChat Settings
+    // screen, which has always been able to save it; this is the change
+    // that starts reading it, so the key comes out of NOT_YET_IN_FORCE in
+    // the same breath. A setting that cannot be read is a blank one, which
+    // hides the item rather than taking the rail down with it.
+    let mailbox = "";
+    try {
+        mailbox = safeMailboxUrl(await getSetting("mailbox_url"));
+    } catch (e) {
+        console.error("mailbox setting read failed:", e.message);
+    }
+
     // Their own settings, which the screens read as they draw rather than
     // asking for separately. Never throws: see utils/person_pref.js.
     let prefs = {};
@@ -666,12 +710,15 @@ router.get("/me", verifyJWT, async (req, res) => {
             escalations: true,
             files: true,
             people: true,
-            mailbox: true,              // employees only; clients never get it
+            // Employees only, and only when there is somewhere to send
+            // them. An empty or unusable setting means no rail item at
+            // all, because a dead link is worse than no link.
+            mailbox: Boolean(mailbox),
             apps: tiles.length > 0,
             commandCentre: isAdmin,
         },
         tiles,
-        mailboxUrl: String(process.env.MAILBOX_URL || "").trim() || "https://mail.zoho.com",
+        mailboxUrl: mailbox,
         portalUrl: String(process.env.PORTAL_URL || "").trim() || "https://inside.dolluzcorp.com",
     });
 });
@@ -722,4 +769,5 @@ module.exports.principalFromCookies = principalFromCookies;
 module.exports.clearSession = clearSession;
 module.exports.maskEmail = maskEmail;
 module.exports.initialsOf = initialsOf;
+module.exports.safeMailboxUrl = safeMailboxUrl;
 module.exports.SIGNIN_FAILED = SIGNIN_FAILED;

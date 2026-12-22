@@ -76,6 +76,12 @@ export function SessionProvider({ children }) {
             onEnded: (message) => {
                 setState({ status: "out", data: null, notice: message || "" });
             },
+            // An admin changed something in dAdmin that decides what this
+            // person may see. Ask the server again rather than patching
+            // anything here: load() is the same call sign-in makes, so a
+            // rail redrawn this way and a rail drawn on a fresh sign-in
+            // cannot end up different.
+            onSettings: () => { load(); },
         });
 
         return () => disconnectRealtime();

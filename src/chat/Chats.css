@@ -456,6 +456,19 @@
     display: flex;
     align-items: center;
     gap: var(--dz-space-3);
+    /* Takes the room that is left after the buttons, and gives it up
+       again when there is not enough. Without the min-width a flex child
+       refuses to go narrower than its content, which is how a long name
+       ended up underneath the Files button on a phone. */
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+/* The name and the line under it. Same reason as above: this is the box
+   the ellipsis is measured against, so it has to be allowed to be
+   narrower than the text in it. */
+.dz-room-head-text {
+    flex: 1 1 auto;
     min-width: 0;
 }
 
@@ -473,6 +486,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    /* Belt and braces with the parent above. A heading is block level, so
+       it fills its box, and the box is now allowed to be small. */
+    min-width: 0;
 }
 
 .dz-room-head-sub {
@@ -488,6 +504,9 @@
     display: flex;
     align-items: center;
     gap: var(--dz-space-1);
+    /* Never squeezed and never overlapped. The name gives way, not the
+       buttons: a cut name is still readable and still has the whole of
+       itself in its tooltip, while a half covered button is neither. */
     flex: 0 0 auto;
 }
 
@@ -2319,18 +2338,36 @@
     margin-top: var(--dz-space-4);
 }
 
-/* NO HOVER ON A TOUCH SCREEN. The first version of this hid the bar and
-   waited for focus, which cannot happen: a button inside a display:none
-   bar is not focusable, so on a phone there was no way to reach reply,
-   edit or delete at all.
-   So on touch the bar is always there, in the flow under the bubble where
-   it can never cover anything. What it loses is the strip of one-press
-   emoji, which is the noisy half of it and the half a thumb misses; the
-   full set is still behind the three dots. */
+/* NO HOVER ON A TOUCH SCREEN, SO THE BAR WAITS FOR A LONG PRESS.
+
+   The first version of this hid the bar and waited for FOCUS, which could
+   never happen: a button inside a display:none bar cannot be focused, so
+   there was no way to reach reply, edit or delete at all. The fix at the
+   time was to leave the bar showing under every single message, which
+   worked and looked like a mistake: a wall of icons down the whole
+   conversation, three per message, none of them asked for.
+
+   It is hidden again now, and the reason it is safe this time is that the
+   thing which opens it is the MESSAGE, not a button inside the bar. A
+   message carries tabIndex, so it takes focus, and focus opens the bar;
+   a hold opens it; and on anything with a pointer, hover opens it. Three
+   ways in, and none of them needs the bar to already be visible.
+
+   So: a long press on the bubble, the gesture everybody already uses to
+   react to a message. Held, the bar appears with the one-press emoji that
+   the touch layout otherwise hides, because somebody holding a message is
+   holding it in order to do something to it. Escape, a tap elsewhere or
+   letting go closes it again.
+
+   It sits in the flow under the bubble rather than floating over it, so
+   when it does appear it covers nothing. */
 @media (hover: none), (max-width: 720px) {
     .dz-message-tools {
         position: static;
-        display: flex;
+        /* HIDDEN UNTIL ASKED FOR. The is-tools-open rule below is what
+           brings it back, and that class is set by a hold, by focus and
+           by hover alike. */
+        display: none;
         margin: var(--dz-space-2) 0 0;
         align-self: flex-start;
         border-color: transparent;
@@ -2347,10 +2384,12 @@
         display: none;
     }
 
-    /* Held with a thumb. This is the one time the one-press emoji are
+    /* Held with a thumb, and the only time the bar is drawn at all on a
+       touch screen. This is also the one time the one-press emoji are
        worth the room on a phone: the person is holding the message
        BECAUSE they want to do something to it. */
     .dz-message.is-tools-open .dz-message-tools {
+        display: flex;
         border-color: var(--dz-line);
         background: var(--dz-surface);
         box-shadow: var(--dz-shadow-1);

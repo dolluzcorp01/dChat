@@ -145,16 +145,17 @@ function Gate() {
                         }
                     />
 
-                    <Route
-                        path="/mailbox"
-                        element={
-                            <Placeholder
-                                title="Mailbox"
-                                summary="A shortcut out to the company mailbox. Dolluz people only, never clients. dChat never reads, stores or connects to any mailbox."
-                                phase="phase 2, when it stops being a page and becomes a link that opens the mailbox in a new tab"
-                            />
-                        }
-                    />
+                    {/* THERE IS NO MAILBOX PAGE ANY MORE. Round B turned
+                        it into what it was always described as: a link out
+                        to the company mailbox, in a new tab, drawn in the
+                        rail only for Dolluz people and only when the
+                        mailbox_url setting has something usable in it.
+
+                        The address stays, pointed at the chat list, because
+                        somebody bookmarked a placeholder at some point and a
+                        dead address is a worse answer than the page they
+                        actually wanted. */}
+                    <Route path="/mailbox" element={<Navigate to="/chats" replace />} />
 
                     {/* On a wide screen Apps is a panel that drops out of
                         the rail, not a page. This route is how the phone tab

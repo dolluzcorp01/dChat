@@ -70,7 +70,26 @@ const DEFAULTS = Object.freeze({
     // utils/always_in.js enforces for the team list and for this one.
     escalation_always_notify: "DZIND002",
     away_after_minutes: "10",
-    mailbox_url: "",
+
+    // WHERE THE MAILBOX ITEM IN THE LEFT RAIL SENDS DOLLUZ STAFF.
+    //
+    // SEEDED, not empty, by Shoban's decision on 22 December. This address
+    // is where it has always pointed: it used to be a fallback next to an
+    // environment variable in Login_server.js, and round B moved it here
+    // so an admin can change it from the dAdmin Settings screen instead of
+    // waiting for a deploy.
+    //
+    // It is a DEFAULT rather than a seeded database row on purpose. The
+    // Settings screen falls back to this list when no row has been saved,
+    // so the box shows this address and marks it as the default, and the
+    // rail and the screen agree without anybody running a file by hand.
+    //
+    // CLEARING THE BOX STILL HIDES THE ITEM. Saving an empty value writes
+    // a real row, and a row always beats a default, so an admin who clears
+    // this gets no Mailbox item rather than silently getting Zoho back.
+    // That is the rule round B is built on: a dead link is worse than no
+    // link, and so is a link somebody thought they had removed.
+    mailbox_url: "https://mail.zoho.com",
 
     // Who is in every team, every channel and every group chat without
     // anybody adding them. Employee ids, separated by commas.
@@ -136,7 +155,10 @@ const NOT_YET_IN_FORCE = new Set([
     // screen no longer marks either one. escalation_always_notify was never
     // in it: it arrived with the feature that reads it.
     "away_after_minutes",
-    "mailbox_url",
+    // mailbox_url came OUT of this list in the change that started reading
+    // it, which is the contract above. The rail reads it when it decides
+    // whether to draw the Mailbox item and where that item points, so the
+    // Settings screen no longer marks it as not yet in force.
     // group_member_limit came OUT of this list in the same change that
     // started reading it, which is the contract the note above describes.
     // Conversations read it when a group chat is created and when somebody

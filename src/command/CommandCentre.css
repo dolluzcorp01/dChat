@@ -259,6 +259,38 @@
     min-width: 150px;
 }
 
+/* "Hide test data", which sits in the filter row beside the dates.
+   align-items on the row is flex-end, so this lines its text up with the
+   bottom of the date fields rather than floating above them. */
+.dz-cc-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    /* The same height as a date field and a button, so the row reads as
+       one line of controls instead of three things at three heights. */
+    min-height: 40px;
+    padding: 0 2px;
+    white-space: nowrap;
+}
+
+.dz-cc-check input {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    cursor: pointer;
+    /* Ticked in the brand orange rather than the browser's blue, which is
+       the one colour on this screen that belongs to nobody. */
+    accent-color: var(--dz-orange);
+}
+
+.dz-cc-check:hover span {
+    color: var(--dz-orange-ink);
+}
+
 .dz-cc .dz-input {
     height: 36px;
     box-sizing: border-box;

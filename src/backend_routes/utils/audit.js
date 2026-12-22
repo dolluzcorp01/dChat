@@ -174,6 +174,25 @@ const RANGE = (d) => {
 // reference the same way.
 const REF = (id) => (Number(id) > 0 ? `ESC-${String(Number(id)).padStart(3, "0")}` : null);
 
+// ── WHICH CLIENTS ARE NOT REAL ───────────────────────────────────────────
+//
+// The smoke suite works in a test client with a team of its own, and it
+// runs before every report, so on a development machine it writes far more
+// audit rows than any person does. An admin opening the audit log to look
+// at something that happened is reading a page mostly filled with a robot
+// signing in and out.
+//
+// So the screen hides them by default and offers a switch to see them. The
+// rows are NEVER deleted and the filter is NEVER applied on a sub admin's
+// behalf without being visible: hiding something from an audit log quietly
+// is the one thing an audit log must not do, which is why the switch is on
+// the screen, says what it does, and carries into the export.
+//
+// MATCHED BY NAME, not by id, because the id differs on every machine the
+// suite has ever been set up on. One list, used by the screen and by the
+// spreadsheet, so the two cannot disagree about what a test row is.
+const TEST_CLIENT_NAMES = Object.freeze(["Smoke Test Client"]);
+
 const ANSWER = { allow: "Allowed", decline: "Declined" };
 
 function describe(row, nameOf) {
@@ -279,8 +298,16 @@ function describe(row, nameOf) {
             break;
 
         case "escalation_resolved":
+            // "Resolved", and how long it took. It used to end with
+            // whether the resolution had been posted into a chat, which
+            // was true of the app it was written for and is not true of
+            // this one: an escalation is raised on its own page now and
+            // belongs to no chat, so every new row said "there was no
+            // chat to post it in", which reads like something went wrong
+            // when nothing did. The flag is still written and is simply
+            // not drawn; old rows read as "Resolved" too.
+            add("Resolved");
             add(d.minutes ? COUNT(d.minutes, "minute to resolve", "minutes to resolve") : null);
-            add(d.told_in_chat ? "the resolution was posted in the chat" : "there was no chat to post it in");
             break;
 
         case "escalation_reopened":
@@ -310,4 +337,5 @@ function describe(row, nameOf) {
 
 module.exports = {
     write, ACTIONS, addressOf, describe, detailOf: parseDetail, plainAddress, REF,
+    TEST_CLIENT_NAMES,
 };

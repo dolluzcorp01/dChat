@@ -360,6 +360,12 @@ function Audit() {
     const [action, setAction] = useState("");
     const [from, setFrom] = useState(daysAgo(29));
     const [to, setTo] = useState(today());
+    // ON by default. The smoke suite runs before every report and writes
+    // more rows than any person does, so the first thing an admin sees is
+    // the log without it. Nothing is deleted and nothing is hidden
+    // quietly: the switch is right here, it says what it does, and it
+    // carries into the spreadsheet.
+    const [hideTest, setHideTest] = useState(true);
     const [state, setState] = useState(null);
     const [trouble, setTrouble] = useState("");
     const exporting = useExport();
@@ -368,12 +374,13 @@ function Audit() {
         try {
             const search = new URLSearchParams({ from, to });
             if (action) search.set("action", action);
+            if (!hideTest) search.set("hidetest", "0");
             setState(await api.get(`/api/v1/admin/audit?${search.toString()}`));
             setTrouble("");
         } catch (e) {
             setTrouble(e.message);
         }
-    }, [action, from, to]);
+    }, [action, from, to, hideTest]);
 
     useEffect(() => { load(); }, [load]);
 
@@ -394,6 +401,20 @@ function Audit() {
                 </div>
                 <DateField id="dz-cc-audit-from" label="From" value={from} max={to} onChange={setFrom} />
                 <DateField id="dz-cc-audit-to" label="To" value={to} min={from} onChange={setTo} />
+
+                {/* A real checkbox, not a styled div: it is reached by Tab,
+                    toggled by Space and read out as a checkbox, all of
+                    which come free and none of which a div has. */}
+                <label className="dz-cc-check" htmlFor="dz-cc-hide-test">
+                    <input
+                        id="dz-cc-hide-test"
+                        type="checkbox"
+                        checked={hideTest}
+                        onChange={(e) => setHideTest(e.target.checked)}
+                    />
+                    <span>Hide test data</span>
+                </label>
+
                 <button
                     type="button"
                     className="dz-cc-ghost"
@@ -401,6 +422,9 @@ function Audit() {
                     onClick={() => {
                         const search = new URLSearchParams({ from, to });
                         if (action) search.set("action", action);
+                        // The file matches the screen it was taken from,
+                        // and says on its last line which of the two it is.
+                        if (!hideTest) search.set("hidetest", "0");
                         exporting.run(`/api/v1/admin/audit.xlsx?${search.toString()}`);
                     }}
                 >
@@ -442,7 +466,9 @@ function Audit() {
                         ))}
                         {state && !state.rows.length && (
                             <tr><td colSpan={7} className="dz-cc-none">
-                                Nothing recorded in that range.
+                                {hideTest
+                                    ? "Nothing recorded in that range. Test data is hidden: untick the box to include it."
+                                    : "Nothing recorded in that range."}
                             </td></tr>
                         )}
                     </tbody>

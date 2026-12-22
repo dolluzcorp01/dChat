@@ -476,15 +476,75 @@ function attach(httpServer, options = {}) {
     if (first.unref) first.unref();
     timer = first;
 
+    // ── Check 4: settings that change what the rail shows ────────────────
+    //
+    // The Mailbox address is set in dAdmin, which is a different app with
+    // a different process. There is no event it can send: the only thing
+    // the two share is the database. So dChat watches the value and tells
+    // every open browser when it moves, instead of making somebody reload
+    // a chat app to find out that a link appeared.
+    //
+    // WHY NOT THE SWEEP ABOVE. That one runs at a fraction of a sixty
+    // second deadline because it asks the directory about every open
+    // connection, which is expensive. This asks one question, once, for
+    // the whole server, and the settings helper caches the answer for ten
+    // seconds anyway, so running it on the same beat costs at most one
+    // query every ten seconds no matter how many people are signed in.
+    //
+    // IT ONLY SPEAKS WHEN SOMETHING CHANGED. The first reading is taken
+    // quietly and becomes the baseline, so starting the server does not
+    // broadcast to everybody who is already connected.
+    //
+    // WHAT IT SENDS IS A NUDGE, NOT AN ANSWER. The event carries no value.
+    // Each browser asks the server who it is again, and the server decides
+    // what that person may see, exactly as it does at sign-in. A client
+    // being told "the mailbox moved" therefore learns nothing: their own
+    // answer still says no mailbox and no address.
+    //
+    // readMailbox and settingsWatchMs are injectable for the same reason
+    // gate is, a few lines up: a test drives the watcher with a value it
+    // controls and a beat it can wait for, instead of writing a real
+    // setting into a real database to see whether an event comes out.
+    // Neither is passed in production.
+    const SETTINGS_WATCH_MS = Number(options.settingsWatchMs) || 10 * 1000;
+    const readMailbox = options.readMailbox || (() => getSetting("mailbox_url"));
+    let lastMailbox = null;
+    let settingsTimer = null;
+
+    async function watchSettings() {
+        if (stopped) return;
+        try {
+            const now = String(await readMailbox() || "").trim();
+            if (lastMailbox === null) {
+                lastMailbox = now;
+            } else if (now !== lastMailbox) {
+                lastMailbox = now;
+                io.emit("session:settings", { what: "mailbox" });
+            }
+        } catch (e) {
+            // A setting that cannot be read changes nothing. The next turn
+            // round tries again, and nobody is told anything was wrong,
+            // because from a browser's point of view nothing was.
+        }
+        if (stopped) return;
+        settingsTimer = setTimeout(watchSettings, SETTINGS_WATCH_MS);
+        if (settingsTimer.unref) settingsTimer.unref();
+    }
+
+    settingsTimer = setTimeout(watchSettings, SETTINGS_WATCH_MS);
+    if (settingsTimer.unref) settingsTimer.unref();
+
     async function stop() {
         stopped = true;
         if (timer) clearTimeout(timer);
+        if (settingsTimer) clearTimeout(settingsTimer);
         await io.close();
     }
 
     // Exposed so later steps can emit into a team room without reaching for
-    // a global, and so a test can force a sweep rather than wait for one.
-    return { io, stop, sweep, teamRoom, personRoom };
+    // a global, and so a test can force a sweep, or a settings check,
+    // rather than wait for one.
+    return { io, stop, sweep, watchSettings, teamRoom, personRoom };
 }
 
 module.exports = {

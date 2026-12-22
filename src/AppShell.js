@@ -49,7 +49,13 @@ const DESTINATIONS = [
     { key: "files", label: "Files", to: "/files", icon: FiFile },
     { key: "people", label: "People", to: "/people", icon: FiUser },
     { key: "escalations", label: "Escalations", to: "/escalations", icon: FiAlertTriangle },
-    { key: "mailbox", label: "Mailbox", to: "/mailbox", icon: FiMail },
+    // Mailbox is not a page and never was meant to be one. It is a way
+    // OUT of dChat, to the company mailbox, in a new tab. `to` is gone
+    // with the placeholder page it pointed at; where it goes is the
+    // mailbox_url setting, read on /me, and an empty setting means the
+    // server does not offer the item at all. dChat never reads, stores or
+    // connects to any mailbox: this is a link and nothing more.
+    { key: "mailbox", label: "Mailbox", icon: FiMail, outward: "mailboxUrl" },
     // Apps is the one entry that is not a page on a wide screen: it opens a
     // panel in place, as the frozen F1 screen draws it. `to` is kept because
     // the phone tab bar's overflow menu is a list of links and needs one;
@@ -92,6 +98,34 @@ function RailLink({ item, variant, badge, badgeWord = "open" }) {
     );
 }
 
+// A rail entry that leaves dChat. Same shape as RailLink so the two sit
+// level in the rail, but an anchor rather than a NavLink, because this is
+// not a route and a router link to an outside address would be a bug.
+//
+// rel="noreferrer" with the new tab, which is two things at once: the new
+// tab cannot reach back into this one through window.opener, and the
+// mailbox is not told which page sent somebody to it.
+//
+// No badge. Nothing in dChat knows what is in the mailbox, so a count
+// here would be a number about nothing.
+function OutwardRailLink({ item, variant, href }) {
+    const Icon = item.icon;
+    return (
+        <a
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+            className={`dz-rail-link dz-rail-link--${variant}`}
+        >
+            <span className="dz-rail-icon" aria-hidden="true">
+                <Icon />
+            </span>
+            <span className="dz-rail-label">{item.label}</span>
+            <span className="dz-visually-hidden">, opens in a new tab</span>
+        </a>
+    );
+}
+
 // The account button and its menu.
 //
 // A COMPONENT, rendered twice, rather than one element placed twice. That
@@ -103,7 +137,7 @@ function RailLink({ item, variant, badge, badgeWord = "open" }) {
 // counted as clicking outside and the menu shut before the click landed.
 // Two components, two refs, two pieces of open state, and each menu answers
 // only for itself.
-function AccountMenu({ viewer, overflow, onSignOut }) {
+function AccountMenu({ viewer, overflow, onSignOut, outward = {} }) {
     const [open, setOpen] = useState(false);
     const [confirming, setConfirming] = useState(false);
     const wrapRef = useRef(null);
@@ -173,15 +207,37 @@ function AccountMenu({ viewer, overflow, onSignOut }) {
                     {overflow.length > 0 && !confirming && (
                         <div className="dz-avatar-menu-overflow">
                             {overflow.map((item) => (
-                                <NavLink
-                                    key={item.key}
-                                    to={item.to}
-                                    role="menuitem"
-                                    className="dz-avatar-menu-item"
-                                >
-                                    <item.icon aria-hidden="true" />
-                                    <span>{item.label}</span>
-                                </NavLink>
+                                // An outward entry, Mailbox today, is an
+                                // anchor here too. The overflow list is the
+                                // only place on a phone where it can land,
+                                // and a router link to an outside address
+                                // would go nowhere.
+                                item.outward ? (
+                                    <a
+                                        key={item.key}
+                                        href={outward[item.outward]}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        role="menuitem"
+                                        className="dz-avatar-menu-item"
+                                    >
+                                        <item.icon aria-hidden="true" />
+                                        <span>{item.label}</span>
+                                        <span className="dz-visually-hidden">
+                                            , opens in a new tab
+                                        </span>
+                                    </a>
+                                ) : (
+                                    <NavLink
+                                        key={item.key}
+                                        to={item.to}
+                                        role="menuitem"
+                                        className="dz-avatar-menu-item"
+                                    >
+                                        <item.icon aria-hidden="true" />
+                                        <span>{item.label}</span>
+                                    </NavLink>
+                                )
                             ))}
                         </div>
                     )}
@@ -237,7 +293,11 @@ function AccountMenu({ viewer, overflow, onSignOut }) {
 export default function AppShell() {
     // Who is signed in, and what they may see, both decided by the server.
     // The rail draws what it is given and works nothing out for itself.
-    const { viewer, can, signOut } = useSession();
+    const { viewer, can, signOut, mailboxUrl } = useSession();
+
+    // What an outward rail entry points at. One place, so the rail, the
+    // phone tab bar and the overflow menu cannot drift apart.
+    const outward = { mailboxUrl };
 
     const visible = useMemo(
         () => DESTINATIONS.filter((d) => can[d.key]),
@@ -297,6 +357,13 @@ export default function AppShell() {
                     {visible.map((item) =>
                         item.panel ? (
                             <AppsPanel key={item.key} variant="rail" />
+                        ) : item.outward ? (
+                            <OutwardRailLink
+                                key={item.key}
+                                item={item}
+                                variant="rail"
+                                href={outward[item.outward]}
+                            />
                         ) : (
                             <RailLink
                                 key={item.key}
@@ -339,6 +406,13 @@ export default function AppShell() {
                 {phonePrimary.map((item) =>
                     item.panel ? (
                         <AppsPanel key={item.key} variant="tab" />
+                    ) : item.outward ? (
+                        <OutwardRailLink
+                            key={item.key}
+                            item={item}
+                            variant="tab"
+                            href={outward[item.outward]}
+                        />
                     ) : (
                         <RailLink
                             key={item.key}
@@ -353,6 +427,7 @@ export default function AppShell() {
                     viewer={viewer}
                     overflow={phoneOverflow}
                     onSignOut={signOut}
+                    outward={outward}
                 />
             </nav>
 

@@ -22,7 +22,7 @@ import { API_BASE } from "./api";
 
 let socket = null;
 
-export function connectRealtime({ onEnded, onTeams } = {}) {
+export function connectRealtime({ onEnded, onTeams, onSettings } = {}) {
     if (socket) return socket;
 
     socket = io(API_BASE, {
@@ -48,6 +48,20 @@ export function connectRealtime({ onEnded, onTeams } = {}) {
     // Team membership changed under an open connection.
     socket.on("session:teams", (payload) => {
         if (onTeams) onTeams((payload && payload.teams) || []);
+    });
+
+    // A setting changed that decides what this person may see. Today that
+    // is the Mailbox address, set in dAdmin, which is a different app and
+    // cannot reach this socket itself.
+    //
+    // THE EVENT CARRIES NO ANSWER, only the news that there is a new one.
+    // The browser asks the server who it is again and redraws from that,
+    // so what a person may see is still decided in exactly one place. A
+    // payload saying "the mailbox is now X" would be a second place, and
+    // the day the two disagreed the browser would win, which is the wrong
+    // way round.
+    socket.on("session:settings", (payload) => {
+        if (onSettings) onSettings((payload && payload.what) || "");
     });
 
     // The handshake itself was refused. Same situation as above, reached a

@@ -1034,8 +1034,18 @@ export default function Chats() {
                                     }
                                     size={44}
                                 />
-                                <div>
-                                    <h2 className="dz-room-head-name">
+                                {/* A CLASS, BECAUSE A FLEX CHILD WILL NOT
+                                    SHRINK WITHOUT ONE. The name below is
+                                    already told to cut itself with an
+                                    ellipsis, and on a phone it never did:
+                                    an unnamed div in a flex row is as wide
+                                    as its longest line, so there was
+                                    nothing to cut and the name ran under
+                                    the Files button instead. min-width on
+                                    this div is what lets the ellipsis
+                                    happen. */}
+                                <div className="dz-room-head-text">
+                                    <h2 className="dz-room-head-name" title={nameFor(open)}>
                                         {nameFor(open)}
                                         {open.archived && <span className="dz-room-tag">Archived</span>}
                                     </h2>

@@ -481,6 +481,22 @@ async function auditRows(req, limit) {
         where.push("a.client_id = ?");
         args.push(Number(req.query.client));
     }
+
+    // HIDE TEST DATA, ON UNLESS TURNED OFF. The smoke suite runs before
+    // every report and writes more rows than any person does, so the
+    // default view is the one an admin actually wants. Nothing is deleted
+    // and nothing is hidden silently: the switch is on the screen, it says
+    // what it does, and it carries into the spreadsheet.
+    //
+    // Absent means ON, so a link somebody saved before this existed opens
+    // on the tidy view rather than the noisy one. "0" is the only thing
+    // that turns it off, which keeps a stray value from quietly widening
+    // what is shown.
+    if (String(req.query.hidetest ?? "1") !== "0") {
+        where.push(`(a.client_id = 0 OR a.client_id IS NULL
+                     OR c.name IS NULL OR c.name NOT IN (?))`);
+        args.push(audit.TEST_CLIENT_NAMES);
+    }
     if (/^\d{4}-\d{2}-\d{2}$/.test(req.query.from || "")) {
         where.push("a.created_time >= ?");
         args.push(`${req.query.from} 00:00:00`);
@@ -656,15 +672,29 @@ router.get("/audit.xlsx", handle(async (req, res) => {
         });
     }
 
+    // SAY IT ON THE SHEET. The screen's "Hide test data" switch carries
+    // into this file, and a spreadsheet leaves the screen it came from: a
+    // reader who cannot see the switch has to be told that something was
+    // left out, or the file quietly misrepresents the log.
+    const hidingTests = String(req.query.hidetest ?? "1") !== "0";
     sheet.finish([
         "Kept for ever and never changed: the database refuses an update or a delete on this table.",
         "A row holds identifiers, counts and the reason somebody gave. Never message text, a file name or anything about a patient.",
+        hidingTests
+            ? `Test data hidden: rows belonging to ${audit.TEST_CLIENT_NAMES.join(", ")} are not in this file. Nothing was deleted.`
+            : "Test data included: every row in the range is here, the automated test suite's included.",
     ]);
 
     await audit.write(req, {
         action: "audit_export",
         entity_type: "audit",
-        detail: { rows: shown.length, from: req.query.from || null, to: req.query.to || null },
+        detail: {
+            rows: shown.length,
+            from: req.query.from || null,
+            to: req.query.to || null,
+            // So the trail shows which of the two files somebody took.
+            hid_tests: hidingTests,
+        },
     });
 
     res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");

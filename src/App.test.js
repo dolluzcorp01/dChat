@@ -51,6 +51,23 @@ const noRailLink = (name) => screen.queryAllByRole("link", { name }).length === 
 const railButton = (name) => screen.findAllByRole("button", { name }).then((all) => all[0]);
 const noRailButton = (name) => screen.queryAllByRole("button", { name }).length === 0;
 
+// MAILBOX IS NOT A ROUTE AND STOPPED BEING ONE IN ROUND B. It is a link
+// out of dChat to the company mailbox, in a new tab, so its accessible
+// name carries ", opens in a new tab" after the label. Somebody reading
+// the rail with a screen reader is told where the click is going to take
+// them before they make it, which is the whole reason that text is there,
+// and it is why these tests cannot ask for the bare word.
+//
+// Matched with a pattern rather than a string, because the label and the
+// warning are two elements and the accessible name is built by joining
+// them: whether a space lands before the comma is the name calculation's
+// business, not this test's.
+const outwardName = (label) => new RegExp(`^${label}\\s*,\\s*opens in a new tab$`);
+const outwardLink = (label) =>
+    screen.findAllByRole("link", { name: outwardName(label) }).then((all) => all[0]);
+const noOutwardLink = (label) =>
+    screen.queryAllByRole("link", { name: outwardName(label) }).length === 0;
+
 // ── A stand-in server ────────────────────────────────────────────────────
 
 const reply = (status, body) =>
@@ -303,14 +320,87 @@ describe("the rail follows the server", () => {
         routes["/login/me"] = [200, SIGNED_IN];
         render(<App />);
 
-        for (const label of ["Chats", "Files", "People", "Escalations", "Mailbox"]) {
+        for (const label of ["Chats", "Files", "People", "Escalations"]) {
             expect(await railLink(label)).toBeInTheDocument();
         }
+        // Mailbox leaves the app, so it is an outward link. See the note
+        // on outwardLink above.
+        expect(await outwardLink("Mailbox")).toBeInTheDocument();
         // Apps opens a panel rather than going to a page, so it is a
         // button. See the note on railButton above.
         expect(await railButton("Apps")).toBeInTheDocument();
         // commandCentre is false in this answer, so it is not drawn.
         expect(noRailLink("Command centre")).toBe(true);
+    });
+
+    // ── ROUND B: THE MAILBOX IS A LINK OUT, NOT A PAGE ──────────────────
+
+    test("Mailbox points at the address the server sent, in a new tab", async () => {
+        routes["/login/me"] = [200, SIGNED_IN];
+        render(<App />);
+
+        const link = await outwardLink("Mailbox");
+        expect(link.getAttribute("href")).toBe(SIGNED_IN.mailboxUrl);
+        expect(link.getAttribute("target")).toBe("_blank");
+        // noreferrer does two jobs at once: the new tab cannot reach back
+        // into this one through window.opener, and the mailbox is never
+        // told which page sent somebody to it.
+        expect(link.getAttribute("rel")).toBe("noreferrer");
+    });
+
+    test("an empty mailbox setting means no Mailbox item at all", async () => {
+        // This is what the server sends when the mailbox_url setting is
+        // blank, or holds something that is not an http address. A dead
+        // link is worse than no link, so the item is not drawn.
+        routes["/login/me"] = [200, {
+            ...SIGNED_IN,
+            can: { ...SIGNED_IN.can, mailbox: false },
+            mailboxUrl: "",
+        }];
+        render(<App />);
+
+        await railLink("Chats");
+        expect(noOutwardLink("Mailbox")).toBe(true);
+        expect(noRailLink("Mailbox")).toBe(true);
+    });
+
+    test("a client is never shown the Mailbox, and never sent the address", async () => {
+        // The company mailbox is a Dolluz thing. The server decides this,
+        // not the browser: a client's answer carries mailbox false AND an
+        // empty address, so there is nothing to draw and nothing to find
+        // by reading the response.
+        const CLIENT = {
+            ...SIGNED_IN,
+            viewer: {
+                kind: "client",
+                client_user_id: 7,
+                client_id: 3,
+                name: "Riya Shah",
+                firstName: "Riya",
+                initials: "RS",
+                email: "riya@example.com",
+                avatar: null,
+                role: null,
+            },
+            can: {
+                chats: true,
+                escalations: true,
+                files: true,
+                people: true,
+                mailbox: false,
+                apps: false,
+                commandCentre: false,
+            },
+            tiles: [],
+            mailboxUrl: "",
+        };
+        routes["/login/me"] = [200, CLIENT];
+        render(<App />);
+
+        await railLink("Chats");
+        expect(noOutwardLink("Mailbox")).toBe(true);
+        expect(noRailLink("Mailbox")).toBe(true);
+        expect(CLIENT.mailboxUrl).toBe("");
     });
 
     test("an admin gets the command centre, because the server said so", async () => {
@@ -484,7 +574,7 @@ describe("the account menu", () => {
 
         // Four destinations fit the tab bar, so the fifth and sixth belong
         // here. Without them a narrow window would make them unreachable.
-        expect(labels).toContain("Mailbox");
+        expect(labels).toContain("Mailbox, opens in a new tab");
         expect(labels).toContain("Apps");
         expect(labels).toContain("Sign out");
     });
