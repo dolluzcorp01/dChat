@@ -36,8 +36,21 @@ import { FiX, FiPaperclip, FiFile, FiAlertCircle } from "react-icons/fi";
 import { pastedText } from "./pasteToMarkdown";
 import { sizeLabel } from "./Attachment";
 import useBottomInset from "../utils/useBottomInset";
+import { useSession } from "../session";
 
-const MAX_BODY = 8000;
+// THE LIMIT IS NOT WRITTEN HERE ANY MORE. It used to be 8000 in this file
+// and 8000 again in the server's message helper, two copies that happened
+// to agree. Nothing made them agree. It is now one setting, read on the
+// server and sent down with the session, so the box refuses exactly what
+// the route refuses. This is only the value used before /me has answered.
+const LIMIT_BEFORE_WE_KNOW = 8000;
+
+// How close to the limit the counter appears. The box says nothing at all
+// until the end is nearly here: a counter from the first character turns a
+// chat box into a form with a budget, and almost no message ever comes
+// near the limit. The last tenth only, so it follows the setting rather
+// than needing a number of its own.
+const COUNTER_WITHIN = 0.1;
 
 // How many file chips are drawn before the rest become "+N more". Chosen
 // to fill about two rows at the width the composer actually is, which is
@@ -61,6 +74,9 @@ export default function Composer({
     onDropUpload,
     allowedTypes,
 }) {
+    const session = useSession();
+    const maxChars = Number(session && session.messageMaxChars) || LIMIT_BEFORE_WE_KNOW;
+
     const [text, setText] = useState("");
     const [pasteNote, setPasteNote] = useState("");
     const [dragging, setDragging] = useState(false);
@@ -143,7 +159,11 @@ export default function Composer({
     useEffect(() => () => sayTyping(false), [sayTyping]);
 
     const canPost = conversation && conversation.can && conversation.can.post;
-    const tooLong = text.length > MAX_BODY;
+    const tooLong = text.length > maxChars;
+    // Shown as the end comes into view, and from then on. Over the limit
+    // the red warning says it instead, so the two never both speak.
+    const showCounter = !tooLong && text.length >= Math.round(maxChars * (1 - COUNTER_WITHIN));
+    const leftToType = maxChars - text.length;
     // A message of nothing but files is a message. A message with a file
     // still arriving is not ready: sending it would leave the file behind.
     const hasSomething = text.trim().length > 0 || readyFiles.length > 0;
@@ -202,7 +222,14 @@ export default function Composer({
         const start = box ? box.selectionStart : text.length;
         const end = box ? box.selectionEnd : text.length;
         const next = text.slice(0, start) + converted + text.slice(end);
-        setText(next.slice(0, MAX_BODY + 1));
+        // KEPT WHOLE, NOT CUT. This used to slice to the limit plus one,
+        // so a 30000 character paste became 8001 and the warning could
+        // only ever say "8001, the limit is 8000", which tells somebody
+        // nothing about how much they need to split. The server's rule
+        // has always been that a paste over the limit is refused with the
+        // length said out loud and never silently cut; this is the box
+        // finally following it. Send stays disabled until it fits.
+        setText(next);
 
         // Said out loud, because the text in the box is not what was on the
         // clipboard and somebody should know why.
@@ -241,7 +268,19 @@ export default function Composer({
 
             {tooLong && (
                 <p className="dz-composer-warn" role="alert">
-                    That is {text.length} characters. The limit is {MAX_BODY}, so send it in two.
+                    That is {text.length} characters. The limit
+                    is {maxChars}, so take
+                    out {(text.length - maxChars)} or send it in two.
+                </p>
+            )}
+
+            {showCounter && (
+                // Polite, not an alert: nothing is wrong yet. aria-live
+                // off entirely would leave a screen reader with no warning
+                // that the end is coming.
+                <p className="dz-composer-count" role="status">
+                    {leftToType} characters left
+                    of {maxChars}
                 </p>
             )}
 
@@ -396,7 +435,10 @@ export default function Composer({
                     // rounded pill the frozen screen draws.
                     title={"Enter sends. Shift and Enter make a new line. **bold**, *italic*, `code`."}
                     onChange={(e) => {
-                        const next = e.target.value.slice(0, MAX_BODY + 1);
+                        // Not clamped. See the paste handler: the real
+                        // length is what makes the warning useful, and
+                        // Send is disabled while it is over.
+                        const next = e.target.value;
                         setText(next);
                         sayTyping(next.trim().length > 0);
                     }}
@@ -419,7 +461,7 @@ export default function Composer({
                         disabled={!ready}
                         title={
                             tooLong
-                                ? `That is ${text.length} characters and the limit is ${MAX_BODY}`
+                                ? `That is ${text.length} characters and the limit is ${maxChars}`
                                 : stillGoing
                                     ? "Wait for the files to finish uploading"
                                     : !hasSomething

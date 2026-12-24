@@ -506,20 +506,43 @@ function attach(httpServer, options = {}) {
     // controls and a beat it can wait for, instead of writing a real
     // setting into a real database to see whether an event comes out.
     // Neither is passed in production.
+    //
+    // MORE THAN ONE SETTING IS WATCHED NOW. The longest-message length
+    // joined the list after a real miss in testing: the limit was changed
+    // in dAdmin, the open chat box kept counting against the old number,
+    // and the first anybody heard of it was the server refusing a message
+    // that looked fine in the box. A box that disagrees with the server
+    // about what it will accept is worse than no box at all.
     const SETTINGS_WATCH_MS = Number(options.settingsWatchMs) || 10 * 1000;
-    const readMailbox = options.readMailbox || (() => getSetting("mailbox_url"));
-    let lastMailbox = null;
+    //
+    // An older test injects readMailbox and knows about one setting only.
+    // It keeps working, and watches that one, rather than being handed a
+    // second key it would answer for the real database.
+    const ALL = ["mailbox_url", "message_max_chars"];
+    const readSetting = options.readSetting
+        || (options.readMailbox ? () => options.readMailbox() : (k) => getSetting(k));
+    const WATCHED = options.readSetting || !options.readMailbox ? ALL : ["mailbox_url"];
+    let lastSettings = null;
     let settingsTimer = null;
 
     async function watchSettings() {
         if (stopped) return;
         try {
-            const now = String(await readMailbox() || "").trim();
-            if (lastMailbox === null) {
-                lastMailbox = now;
-            } else if (now !== lastMailbox) {
-                lastMailbox = now;
-                io.emit("session:settings", { what: "mailbox" });
+            const now = {};
+            for (const key of WATCHED) {
+                // eslint-disable-next-line no-await-in-loop
+                now[key] = String(await readSetting(key) || "").trim();
+            }
+            if (lastSettings === null) {
+                lastSettings = now;
+            } else {
+                const moved = WATCHED.filter((key) => now[key] !== lastSettings[key]);
+                lastSettings = now;
+                if (moved.length) {
+                    io.emit("session:settings", {
+                        what: moved.includes("mailbox_url") ? "mailbox" : "limits",
+                    });
+                }
             }
         } catch (e) {
             // A setting that cannot be read changes nothing. The next turn

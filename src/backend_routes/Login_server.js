@@ -58,7 +58,8 @@ const sessionGate = require("../../server/auth/session");
 const clientToken = require("../../server/auth/client_token");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
-const { isOn, getSetting, sessionDays } = require("./utils/settings");
+const settings = require("./utils/settings");
+const { isOn, getSetting, sessionDays } = settings;
 const conv = require("./utils/conversations");
 const launcher = require("./utils/launcher");
 const {
@@ -679,6 +680,10 @@ router.get("/me", verifyJWT, async (req, res) => {
             tiles: clientTiles,
             mailboxUrl: "",
             portalUrl: "",
+            // The composer draws its counter against this and refuses the
+            // same length the server refuses. Sent to both sides from one
+            // place so the box and the route cannot disagree.
+            messageMaxChars: await settings.messageMaxChars(),
         });
     }
 
@@ -749,6 +754,7 @@ router.get("/me", verifyJWT, async (req, res) => {
         tiles,
         mailboxUrl: mailbox,
         portalUrl: String(process.env.PORTAL_URL || "").trim() || "https://inside.dolluzcorp.com",
+        messageMaxChars: await settings.messageMaxChars(),
     });
 });
 

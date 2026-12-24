@@ -104,30 +104,40 @@ test("the spreadsheet says on its face that rows were left out", () => {
 
 // ── 2. The mailbox setting reaching open browsers ────────────────────────
 
+// THE WATCHER GREW A SECOND SETTING in the R3 fix round: the longest
+// message. The shape being pinned is the same, so these two tests were
+// widened rather than copied, and they still forbid the thing that
+// matters, which is a value travelling in the event.
 test("the server watches the mailbox setting and nudges open browsers", () => {
     const src = read("server/realtime/gateway.js");
 
     assert.ok(/session:settings/.test(src), "there must be an event to send");
     assert.ok(
-        /getSetting\("mailbox_url"\)/.test(src),
-        "it watches the setting itself, not something derived from it"
+        /"mailbox_url"/.test(src) && /getSetting\(k\)/.test(src),
+        "it watches the settings themselves, not something derived from them"
+    );
+    assert.ok(
+        /"message_max_chars"/.test(src),
+        "the longest-message setting must reach an open chat box too"
     );
     // The first reading is a baseline, so a restart does not broadcast.
-    assert.ok(/lastMailbox === null/.test(src));
+    assert.ok(/lastSettings === null/.test(src));
     // And the watcher is stopped with everything else.
     assert.ok(/if \(settingsTimer\) clearTimeout\(settingsTimer\);/.test(src));
 });
 
 test("the nudge carries no answer, only the news", () => {
     const src = read("server/realtime/gateway.js");
-    // The payload must not contain the address. A browser told the value
+    // The payload must not contain a VALUE. A browser told the value
     // would be a second place deciding what a person may see, and on a
-    // client's socket it would be a leak of a staff-only address.
-    const emit = /io\.emit\("session:settings", (\{[^}]*\})\)/.exec(src);
+    // client's socket an address is a staff-only thing to leak. The name
+    // of the key that moved is not a value and is what tells the browser
+    // which answer to go and ask for.
+    const emit = /io\.emit\("session:settings", (\{[\s\S]*?\})\)/.exec(src);
     assert.ok(emit, "the emit should be findable");
     assert.ok(
-        !/mailbox_url|http/.test(emit[1]),
-        `the event must not carry the address: ${emit[1]}`
+        !/http|now\[|lastSettings\[|readSetting/.test(emit[1]),
+        `the event must not carry a setting's value: ${emit[1]}`
     );
 
     // And the browser answers it by asking the server again.

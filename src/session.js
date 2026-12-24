@@ -134,6 +134,10 @@ export function SessionProvider({ children }) {
             tiles: state.data ? state.data.tiles : [],
             mailboxUrl: state.data ? state.data.mailboxUrl : "",
             portalUrl: state.data ? state.data.portalUrl : "",
+            // The composer's limit, set by an admin and sent with the
+            // session so the box and the server agree. 8000 is what the
+            // app ships with, used until /me has answered.
+            messageMaxChars: (state.data && Number(state.data.messageMaxChars)) || 8000,
             prefs: (state.data && state.data.prefs) || {},
             savePrefs,
             refresh: load,

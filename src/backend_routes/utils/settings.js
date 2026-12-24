@@ -89,6 +89,15 @@ const DEFAULTS = Object.freeze({
     // a one year one: too short and people are signed out mid sentence
     // and start propping the door open some other way. See sessionDays()
     // below for the two numbers and why they are where they are.
+    // ONE NUMBER FOR BOTH SIDES. The limit used to be written 8000 in the
+    // server's message helper and 8000 again in the composer, two copies
+    // that happened to agree. Nothing made them agree, and the day one
+    // moved, the box would let somebody type a message the server then
+    // refused. Both now read this.
+    //
+    // 8000 is what the app has always enforced, so making it a setting
+    // changes nothing until somebody changes it.
+    message_max_chars: "8000",
     session_days_web: "7",
     session_days_mobile: "30",
 
@@ -277,6 +286,38 @@ async function sessionDays() {
     return { web, mobile };
 }
 
+// ── How long a message may be ────────────────────────────────────────────
+//
+// Below 500 a normal paragraph would not fit and the setting would be a
+// way to break the app from a text box. Above 10000 a single message
+// starts to be a way to fill a disk, which is the reason there is a limit
+// at all. Same clamping rule as the session lengths: a typo is pulled back
+// to the nearest end rather than refused, because a settings box must not
+// be able to stop everybody sending.
+const MESSAGE_MIN_CHARS = 500;
+const MESSAGE_MAX_CHARS = 10000;
+
+const clampChars = (raw, fallback) => {
+    // An empty box means "I have not set this", not zero. See clampDays.
+    const t = String(raw ?? "").trim();
+    if (!t) return fallback;
+    const n = Math.round(Number(t));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(MESSAGE_MAX_CHARS, Math.max(MESSAGE_MIN_CHARS, n));
+};
+
+async function messageMaxChars() {
+    const shipped = Number(DEFAULTS.message_max_chars);
+    try {
+        return clampChars(await getSetting("message_max_chars"), shipped);
+    } catch (e) {
+        // A setting that cannot be read falls back to the shipped value.
+        // Sending keeps working on the length it has always had.
+        console.error("message length read failed:", e.message);
+        return shipped;
+    }
+}
+
 // For tests and for the Settings screen, which must show a change at once
 // rather than up to ten seconds later.
 function clearSettingCache() {
@@ -310,6 +351,7 @@ const SETTING_LABELS = Object.freeze({
     escalation_email_copy: ["Email copy of every escalation", ON_OFF],
     escalation_always_notify: ["Always notified of every escalation", (v) => (v ? v : "nobody")],
     away_after_minutes: ["Show as away after idle", MINUTES],
+    message_max_chars: ["Longest message", (v) => `${v} characters`],
     session_days_web: ["Stay signed in on the web for", (v) => `${v} days`],
     session_days_mobile: ["Stay signed in on a phone for", (v) => `${v} days`],
     mailbox_url: ["Mailbox URL", (v) => (v ? v : "cleared")],
@@ -331,5 +373,6 @@ module.exports = {
     getSetting, isOn, clearSettingCache,
     DEFAULTS, NOT_YET_IN_FORCE,
     sessionDays, clampDays, SESSION_DAYS_MIN, SESSION_DAYS_MAX,
+    messageMaxChars, clampChars, MESSAGE_MIN_CHARS, MESSAGE_MAX_CHARS,
     describeSetting, SETTING_LABELS,
 };

@@ -1718,7 +1718,8 @@
 }
 
 .dz-composer-warn,
-.dz-composer-note {
+.dz-composer-note,
+.dz-composer-count {
     margin: 0;
     padding: 0 var(--dz-space-4);
     font-size: var(--dz-text-sm);
@@ -1726,6 +1727,16 @@
 
 .dz-composer-warn {
     color: var(--dz-red);
+}
+
+/* The approaching limit. Quiet grey, because nothing is wrong yet: this is
+   a signpost, not a problem. It goes red only when the limit is passed,
+   and at that point the warning above replaces it rather than joining it,
+   so the composer never says two things about the same number. */
+.dz-composer-count {
+    color: var(--dz-muted);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
 }
 
 .dz-composer-note {

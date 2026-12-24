@@ -42,6 +42,8 @@ const conv = require("./conversations");
 
 const db = () => getDBConnection(process.env.DB_NAME);
 
+const settings = require("./settings");
+
 const q = (sql, params = []) =>
     new Promise((resolve, reject) =>
         db().query(sql, params, (e, r) => (e ? reject(e) : resolve(r)))
@@ -51,7 +53,20 @@ const q = (sql, params = []) =>
 // a single message cannot be used to fill a disk. A paste over this is
 // refused with the length said out loud, never silently cut: a message that
 // lost its second half without saying so is worse than one that was refused.
+//
+// THIS IS THE FLOOR, NOT THE LIMIT. The limit an admin sets lives in the
+// `message_max_chars` setting and is read by maxBody() below. This number
+// is what the app ships with and what it falls back to when the setting
+// cannot be read, and it is still exported because the renderer's own
+// tests measure against a fixed number.
 const MAX_BODY = 8000;
+
+// The limit in force right now. ASYNC, because it reads a setting, which
+// is why the two routes that check a length await it. Ten second cache in
+// the settings helper, so this is not a query per message.
+async function maxBody() {
+    return settings.messageMaxChars();
+}
 
 // ── Escaping ─────────────────────────────────────────────────────────────
 // First and unconditionally, before any tag is added. Every later step in
@@ -240,6 +255,7 @@ const audienceOf = (conversationId) =>
 
 module.exports = {
     MAX_BODY,
+    maxBody,
     escapeHtml,
     renderBody,
     plainText,

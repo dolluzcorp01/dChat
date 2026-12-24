@@ -442,9 +442,10 @@ byConversation.post("/", sendLimiter, async (req, res) => {
 
         const text = msg.plainText(req.body?.body ?? "");
         if (!text && !mine.length) return res.status(400).json({ message: "Type something first." });
-        if (text.length > msg.MAX_BODY) {
+        const limit = await msg.maxBody();
+        if (text.length > limit) {
             return res.status(400).json({
-                message: `That message is ${text.length} characters and the limit is ${msg.MAX_BODY}. Send it in two.`,
+                message: `That message is ${text.length} characters and the limit is ${limit}. Send it in two.`,
             });
         }
 
@@ -723,9 +724,10 @@ byMessage.patch("/:id", sendLimiter, async (req, res) => {
 
         const text = msg.plainText(req.body?.body ?? "");
         if (!text) return res.status(400).json({ message: "An edited message still needs something in it." });
-        if (text.length > msg.MAX_BODY) {
+        const limit = await msg.maxBody();
+        if (text.length > limit) {
             return res.status(400).json({
-                message: `That message is ${text.length} characters and the limit is ${msg.MAX_BODY}.`,
+                message: `That message is ${text.length} characters and the limit is ${limit}.`,
             });
         }
 
