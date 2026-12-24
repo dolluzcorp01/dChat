@@ -398,8 +398,14 @@ test("every route that names a client checks the scope, and every list filters b
         // /depr-clients is a dEpr read, and /invites/seen writes nothing but
         // this admin's own "I have read this page" stamp, keyed by the
         // employee id the gate proved. None of them names a client.
+        //
+        // /escalation-recipients is the same shape: one company-wide list of
+        // Dolluz employees, no client anywhere in it, read by every setup
+        // caller and written only by an Admin, which the three write routes
+        // check for themselves.
         if (/\/ping/.test(head) || /\/settings/.test(head)
-            || /depr-clients/.test(head) || /invites\/seen/.test(head)) continue;
+            || /depr-clients/.test(head) || /invites\/seen/.test(head)
+            || /escalation-recipients/.test(head)) continue;
 
         const namesOne = /:id/.test(head);
         // Creating a client names no client, so the check that belongs there

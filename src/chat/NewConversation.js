@@ -155,7 +155,12 @@ export default function NewConversation({ workspaces, viewer, onClose, onCreated
                     <div className="dz-field">
                         <span className="dz-field-label">
                             {kind === "dm" ? "Who" : "Who to add"}
-                            {kind === "channel" && " (optional, admins are added for you)"}
+                            {/* R3b: it no longer says "admins are added for
+                                you", because they are not. Nothing made
+                                inside dChat adds anybody: only a dAdmin-made
+                                team includes leadership, behind a switch
+                                that says so. */}
+                            {kind === "channel" && " (optional, and you can add more later)"}
                         </span>
 
                         {loading ? (

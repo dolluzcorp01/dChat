@@ -518,7 +518,7 @@ function attach(httpServer, options = {}) {
     // An older test injects readMailbox and knows about one setting only.
     // It keeps working, and watches that one, rather than being handed a
     // second key it would answer for the real database.
-    const ALL = ["mailbox_url", "message_max_chars"];
+    const ALL = ["mailbox_url", "message_max_chars", "message_edit_window_hours"];
     const readSetting = options.readSetting
         || (options.readMailbox ? () => options.readMailbox() : (k) => getSetting(k));
     const WATCHED = options.readSetting || !options.readMailbox ? ALL : ["mailbox_url"];

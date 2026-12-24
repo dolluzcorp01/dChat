@@ -55,7 +55,11 @@ test.describe("messages", () => {
 
         // ── edit ──
         const mine = staffPage.locator("article.dz-message", { hasText: words }).last();
-        await mine.hover();
+        // THE BUBBLE, NOT THE ROW. Since BIG 3 the toolbar only comes out
+        // when the pointer is on the message itself: a row is as wide as
+        // the window and hovering its empty half used to open a toolbar
+        // over the message above.
+        await mine.locator(".dz-message-main").hover();
         await mine.getByRole("button", { name: "Edit" }).click();
         const edited = `${words} edited`;
         await staffPage.getByLabel("Write a message").fill(edited);
@@ -79,7 +83,7 @@ test.describe("messages", () => {
         // Hover the BUBBLE, then move up to the toolbar, which is the
         // journey that used to lose the hover halfway and take the
         // toolbar with it.
-        await mine.hover();
+        await mine.locator(".dz-message-main").hover();
         const tools = mine.locator(".dz-message-tools");
         await expect(tools).toBeVisible();
 

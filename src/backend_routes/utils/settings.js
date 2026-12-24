@@ -60,15 +60,20 @@ const DEFAULTS = Object.freeze({
     max_files_per_message: "10",
     allowed_file_types: "pdf, docx, xlsx, pptx, csv, txt, png, jpg, heic",
     notify_unread_minutes: "15",
-    escalation_alerts_to: "all_admins",
+    // escalation_alerts_to WAS HERE and is retired by handover 024. It chose
+    // between "all dChat Admins" and "the escalation owner only", and R3b
+    // answers that question with the company recipient list instead: one
+    // place decides who is told, because two places deciding is one of them
+    // being wrong. The handover deletes the stored row, so a value saved
+    // before R3b is not left behind for somebody to change and then wonder
+    // why nothing happened.
     escalation_email_copy: "1",
-    // Who is told about EVERY escalation whatever else is set. Both frozen
-    // screens say "Shoban is always notified" in their own words, so it is
-    // a list here rather than a rule in code. Employee ids, comma
-    // separated, and the list can only NARROW the Admin tier: a named id
-    // that is not a live dChat Admin is skipped, which is what
-    // utils/always_in.js enforces for the team list and for this one.
-    escalation_always_notify: "DZIND002",
+    // escalation_always_notify WAS HERE and is retired by handover 024 with
+    // escalation_alerts_to. "Shoban is always notified", which both frozen
+    // screens say in their own words, is now the "always included" flag on
+    // dchat.escalation_recipient: the same answer in a shape an admin can
+    // manage, with names beside the ids, and the same list the raiser picks
+    // the other recipients from.
     away_after_minutes: "10",
 
     // ── HOW LONG SOMEBODY STAYS SIGNED IN ───────────────────────────────
@@ -178,12 +183,13 @@ const NOT_YET_IN_FORCE = new Set([
     // second decides which formats are accepted, and a format name the
     // server has never been taught is ignored rather than guessed at.
     "notify_unread_minutes",
-    // escalation_alerts_to and escalation_email_copy came OUT of this list
-    // in the change that started reading them, which is the contract above.
-    // Raising an escalation reads the first to decide who is told and the
-    // second to decide whether an email goes as well, so the Settings
-    // screen no longer marks either one. escalation_always_notify was never
-    // in it: it arrived with the feature that reads it.
+    // escalation_email_copy came OUT of this list in the change that started
+    // reading it, which is the contract above. It decides whether an email
+    // goes out as well as the in-app event, so the Settings screen no longer
+    // marks it. escalation_always_notify was never in it: it arrived with
+    // the feature that read it. escalation_alerts_to and
+    // escalation_always_notify are gone altogether - see the notes in
+    // DEFAULTS where each of them used to be.
     "away_after_minutes",
     // mailbox_url came OUT of this list in the change that started reading
     // it, which is the contract above. The rail reads it when it decides
@@ -306,6 +312,32 @@ const clampChars = (raw, fallback) => {
     return Math.min(MESSAGE_MAX_CHARS, Math.max(MESSAGE_MIN_CHARS, n));
 };
 
+// ── HOW LONG A MESSAGE MAY BE EDITED FOR ───────────────────────
+//
+// message_edit_window_hours has been read by the edit route since the day it
+// came out of NOT_YET_IN_FORCE. R3b sends it to the browser as well, because
+// the SCREEN has to know it too: offering Edit on a message the server will
+// refuse to edit is a button that opens the box, takes the words, and then
+// says no. Hiding it is the whole of BIG 3's fourth item.
+//
+// ZERO MEANS EDITING IS OFF, which is what the edit route already does with
+// it, so it is not clamped up to a minimum the way a length or a session is.
+// A negative or unreadable value is the shipped default rather than off: a
+// typo in a settings box must not quietly stop everybody editing.
+async function messageEditWindowHours() {
+    const shipped = Number(DEFAULTS.message_edit_window_hours);
+    try {
+        const raw = String(await getSetting("message_edit_window_hours") ?? "").trim();
+        if (!raw) return shipped;
+        const n = Number(raw);
+        if (!Number.isFinite(n) || n < 0) return shipped;
+        return n;
+    } catch (e) {
+        console.error("message edit window read failed:", e.message);
+        return shipped;
+    }
+}
+
 async function messageMaxChars() {
     const shipped = Number(DEFAULTS.message_max_chars);
     try {
@@ -346,10 +378,7 @@ const SETTING_LABELS = Object.freeze({
     allowed_file_types: ["Allowed file types", (v) => v],
     virus_scan_enabled: ["Virus scanning", ON_OFF],
     notify_unread_minutes: ["Email if a mention or DM is unread for", MINUTES],
-    escalation_alerts_to: ["Escalation alerts", (v) =>
-        ({ all_admins: "All dChat Admins", escalation_owner: "the escalation owner only" }[v] || v)],
     escalation_email_copy: ["Email copy of every escalation", ON_OFF],
-    escalation_always_notify: ["Always notified of every escalation", (v) => (v ? v : "nobody")],
     away_after_minutes: ["Show as away after idle", MINUTES],
     message_max_chars: ["Longest message", (v) => `${v} characters`],
     session_days_web: ["Stay signed in on the web for", (v) => `${v} days`],
@@ -374,5 +403,6 @@ module.exports = {
     DEFAULTS, NOT_YET_IN_FORCE,
     sessionDays, clampDays, SESSION_DAYS_MIN, SESSION_DAYS_MAX,
     messageMaxChars, clampChars, MESSAGE_MIN_CHARS, MESSAGE_MAX_CHARS,
+    messageEditWindowHours,
     describeSetting, SETTING_LABELS,
 };

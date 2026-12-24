@@ -33,7 +33,10 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { FiMoreVertical } from "react-icons/fi";
+import {
+    FiMoreVertical, FiUserPlus, FiUsers, FiBell, FiBellOff, FiStar,
+    FiArchive, FiEye, FiLogOut,
+} from "react-icons/fi";
 
 import { api, uploadFiles } from "../api";
 import { useSession } from "../session";
@@ -46,6 +49,7 @@ import { planAttach } from "./uploadQueue";
 import { unreadChanged } from "./useUnread";
 import { clock, dayShort } from "../utils/when";
 import NewConversation from "./NewConversation";
+import GroupPeople from "./GroupPeople";
 import "./Chats.css";
 
 // A nonce per composed message. crypto.randomUUID is in every browser dChat
@@ -75,7 +79,7 @@ function lastSeenLabel(value) {
 }
 
 export default function Chats() {
-    const { viewer, prefs, savePrefs } = useSession();
+    const { viewer, prefs, savePrefs, messageEditWindowHours } = useSession();
     const navigate = useNavigate();
     const { conversationId } = useParams();
     const openId = conversationId ? Number(conversationId) : null;
@@ -112,6 +116,8 @@ export default function Chats() {
 
     const [thread, setThread] = useState(null);      // { parent, replies }
     const [editing, setEditing] = useState(null);
+    // R3b, BIG 2: who is in this chat, and changing it.
+    const [showPeople, setShowPeople] = useState(false);
     const [sending, setSending] = useState(false);
     // Files picked in a composer and on their way up. One entry per file:
     // { key, where, name, size, progress, attachment_id, stored, error,
@@ -785,8 +791,25 @@ export default function Chats() {
         }
     }
 
+    // Up arrow in an empty box edits the last thing you said. R3b: and only
+    // if it can still be edited. It used to find the last message of yours
+    // whatever its age, open "Editing your message", take the new words and
+    // then be refused by the server - which is the same complaint as the
+    // Edit button, arriving by a different door.
+    //
+    // It walks back past messages that are too old rather than giving up on
+    // the first one, so the arrow still works in a room where you said
+    // something yesterday and something a minute ago.
     function editLast() {
-        const mine = [...messages].reverse().find((m) => m.sender.key === viewerKey && !m.deleted && !m.pending);
+        const hours = Number(messageEditWindowHours);
+        const stillOpen = (m) => {
+            if (!Number.isFinite(hours) || hours <= 0) return false;
+            if (m.pending) return false;
+            return Date.now() - new Date(m.created_time).getTime() <= hours * 60 * 60 * 1000;
+        };
+        const mine = [...messages].reverse().find(
+            (m) => m.sender.key === viewerKey && !m.deleted && !m.pending && stillOpen(m)
+        );
         if (!mine) return false;
         setEditing(mine);
         return true;
@@ -1099,57 +1122,77 @@ export default function Chats() {
                                         <span className="dz-visually-hidden">More</span>
                                     </button>
 
+                                    {/* THE ROOM MENU, THE WAY EVERY CHAT
+                                        APP DRAWS ONE: an icon, two or
+                                        three words, nothing else. The
+                                        explanations under each item said
+                                        out loud what the word already
+                                        said, and six of them turned a
+                                        menu into a page to read.
+
+                                        ONLY WHAT THIS PERSON MAY DO is
+                                        drawn. A DM has nobody to add and
+                                        no group to look at, so neither
+                                        item is there. */}
                                     {showMenu && (
-                                        <div className="dz-menu" role="menu">
+                                        <div className="dz-menu dz-menu--compact" role="menu">
+                                            {open.kind !== "dm" && open.can.addMembers && (
+                                                <button type="button" role="menuitem"
+                                                    onClick={() => { setShowMenu(false); setShowPeople("add"); }}>
+                                                    <FiUserPlus aria-hidden="true" />
+                                                    Add member
+                                                </button>
+                                            )}
+
+                                            {open.kind !== "dm" && (
+                                                <button type="button" role="menuitem"
+                                                    onClick={() => { setShowMenu(false); setShowPeople(true); }}>
+                                                    <FiUsers aria-hidden="true" />
+                                                    Group info
+                                                </button>
+                                            )}
+
                                             {open.is_member && (
                                                 <>
                                                     <button type="button" role="menuitem"
-                                                        onClick={() => { setShowMenu(false); setPref({ is_starred: !open.is_starred }); }}>
-                                                        {open.is_starred ? "Remove the star" : "Star this chat"}
-                                                        <small>
-                                                            {open.is_starred
-                                                                ? "It stops being held at the top of your list."
-                                                                : "It is held at the top of your list."}
-                                                        </small>
+                                                        onClick={() => { setShowMenu(false); setPref({ mute_minutes: open.muted_until ? 0 : 480 }); }}>
+                                                        {open.muted_until
+                                                            ? <FiBell aria-hidden="true" />
+                                                            : <FiBellOff aria-hidden="true" />}
+                                                        {open.muted_until ? "Unmute" : "Mute"}
                                                     </button>
 
                                                     <button type="button" role="menuitem"
-                                                        onClick={() => { setShowMenu(false); setPref({ mute_minutes: open.muted_until ? 0 : 480 }); }}>
-                                                        {open.muted_until ? "Unmute this chat" : "Mute for eight hours"}
-                                                        <small>
-                                                            {open.muted_until
-                                                                ? "You are told about new messages again."
-                                                                : "No badge and no notification. The messages still arrive."}
-                                                        </small>
+                                                        onClick={() => { setShowMenu(false); setPref({ is_starred: !open.is_starred }); }}>
+                                                        <FiStar aria-hidden="true" />
+                                                        {open.is_starred ? "Unstar" : "Star"}
                                                     </button>
                                                 </>
                                             )}
 
-                                            <button type="button" role="menuitem" onClick={togglePreviews}>
-                                                {previewsHidden ? "Show message previews" : "Hide message previews"}
-                                                <small>
-                                                    {previewsHidden
-                                                        ? "The last line of each chat appears in the list again."
-                                                        : "The last line of each chat stops being sent to this browser."}
-                                                </small>
-                                            </button>
-
                                             {open.can.archive && (
-                                                <button type="button" role="menuitem" onClick={() => { setShowMenu(false); archive(); }}>
-                                                    {open.archived ? "Bring this chat back" : "Archive this chat"}
-                                                    <small>
-                                                        {open.archived
-                                                            ? "People can post in it again."
-                                                            : "Nobody can post in it, and you can bring it back."}
-                                                    </small>
+                                                <button type="button" role="menuitem"
+                                                    onClick={() => { setShowMenu(false); archive(); }}>
+                                                    <FiArchive aria-hidden="true" />
+                                                    {open.archived ? "Unarchive" : "Archive"}
                                                 </button>
                                             )}
+
+                                            {/* Per browser, not per room, and
+                                                the one item here that is about
+                                                somebody looking over your
+                                                shoulder rather than about this
+                                                chat. It stays. */}
+                                            <button type="button" role="menuitem" onClick={togglePreviews}>
+                                                <FiEye aria-hidden="true" />
+                                                {previewsHidden ? "Show previews" : "Hide previews"}
+                                            </button>
 
                                             {open.can.leave && (
                                                 <button type="button" role="menuitem" className="is-danger"
                                                     onClick={() => { setShowMenu(false); leave(); }}>
-                                                    Leave this chat
-                                                    <small>You stop seeing it and stop getting its messages.</small>
+                                                    <FiLogOut aria-hidden="true" />
+                                                    Leave
                                                 </button>
                                             )}
                                         </div>
@@ -1294,6 +1337,27 @@ export default function Chats() {
                         setStarting(false);
                         loadList();
                         navigate(`/chats/${created.conversation_id}`);
+                    }}
+                />
+            )}
+
+            {showPeople && open && (
+                <GroupPeople
+                    open={open}
+                    viewerKey={viewerKey}
+                    /* "Add member" opens the same panel with the picker
+                       already out, so that item is one press rather than
+                       two. "Group info" opens it closed. */
+                    startAdding={showPeople === "add"}
+                    onClose={() => setShowPeople(false)}
+                    onChanged={() => {
+                        // The room is read again rather than patched here.
+                        // A member change writes a line into the chat as
+                        // well, and the list in the sidebar is named by who
+                        // is in it, so three things move and the server is
+                        // the one that knows what they became.
+                        loadRoom(open.conversation_id);
+                        loadList();
                     }}
                 />
             )}

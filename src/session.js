@@ -138,6 +138,13 @@ export function SessionProvider({ children }) {
             // session so the box and the server agree. 8000 is what the
             // app ships with, used until /me has answered.
             messageMaxChars: (state.data && Number(state.data.messageMaxChars)) || 8000,
+            // How long a message may be edited for, in hours. 0 means
+            // editing is off, so this one cannot fall back with || : zero
+            // is a real answer and the shipped 24 is only for "we have not
+            // asked /me yet".
+            messageEditWindowHours: (state.data && Number.isFinite(Number(state.data.messageEditWindowHours)))
+                ? Number(state.data.messageEditWindowHours)
+                : 24,
             prefs: (state.data && state.data.prefs) || {},
             savePrefs,
             refresh: load,

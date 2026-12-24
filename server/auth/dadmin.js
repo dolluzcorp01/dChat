@@ -80,6 +80,19 @@ const EMPLOYEE_COLUMNS = Object.freeze([
 // costs and for the alternative if it is ever judged too wide.
 const PASSWORD_COLUMN = "account_pass";
 
+// One more, from handover 025, and kept apart from the eleven above for the
+// same reason the password is: it answers a different question.
+//
+// reporting_manager holds one employee id: who this person reports to. It is
+// read in exactly one place, managersOf below, and only when a resource
+// escalation is raised, because sir's rule is that such an escalation also
+// reaches the manager of each person it names. The answer is written into
+// dchat.escalation_audience at raise time and never read again, so an
+// escalation records the manager who was in post when it was raised.
+//
+// SELECT only. Who reports to whom stays dAdmin's to change.
+const MANAGER_COLUMN = "reporting_manager";
+
 // ── The launcher switches ────────────────────────────────────────────────
 // The other eleven, from handover 009: one bit per app, read for the Apps
 // item in the left rail and for nothing else.
@@ -111,6 +124,7 @@ const GRANTED_COLUMNS = Object.freeze([
     ...EMPLOYEE_COLUMNS,
     ...Object.values(APP_SWITCH).filter((c) => c !== APP_COLUMN),
     PASSWORD_COLUMN,
+    MANAGER_COLUMN,
 ]);
 
 // Promise wrapper over the callback pool, the same shape dSlip uses.
@@ -337,6 +351,63 @@ async function employeeForMapping(emp_id) {
         [emp_id.trim()]
     );
     return toActor(rows[0]);
+}
+
+// ── Who reports to whom ──────────────────────────────────────────────────
+// THE ONLY PLACE dChat READS A REPORTING LINE. One query for a whole set of
+// employees, because a resource escalation may name several and a query per
+// person would be a query per checkbox.
+//
+// Returns a Map from employee id to their manager's employee id. An employee
+// with no manager recorded, or whose manager is not a live dChat employee,
+// is simply absent from the map: a missing manager is an ordinary answer and
+// the caller SKIPS them, which is sir's rule in his own words.
+//
+// THE MANAGER MUST BE A LIVE dChat EMPLOYEE to come back. Putting somebody
+// on an escalation who cannot open dChat would be telling nobody; and the
+// manager's own dChat switch is the thing that says whether they may read
+// one at all.
+//
+// Throws nothing. A directory that cannot be read means no managers on this
+// call, which is fewer people told rather than a raise that fails. The
+// escalation itself must not be lost because a reporting line could not be
+// looked up.
+async function managersOf(empIds) {
+    const wanted = [...new Set(
+        (Array.isArray(empIds) ? empIds : [])
+            .map((v) => String(v || "").trim())
+            .filter(Boolean)
+    )];
+    if (!wanted.length) return new Map();
+
+    try {
+        const rows = await q(
+            `SELECT emp_id, ${MANAGER_COLUMN}
+               FROM employee
+              WHERE emp_id IN (?) AND deleted_time IS NULL AND active = 1`,
+            [wanted]
+        );
+
+        // The managers themselves, checked against the same live-and-switched-on
+        // rule every other audience member passes.
+        const live = new Set((await listLiveEmployees()).map((p) => p.emp_id));
+
+        const out = new Map();
+        for (const row of rows) {
+            const boss = String(row[MANAGER_COLUMN] || "").trim();
+            if (!boss) continue;
+            if (!live.has(boss)) continue;
+            // Nobody is their own manager for this purpose. A record that
+            // points at itself would put the resource on their own
+            // escalation, which is exactly what sir's answer 2 forbids.
+            if (boss === row.emp_id) continue;
+            out.set(row.emp_id, boss);
+        }
+        return out;
+    } catch (e) {
+        console.error("reporting managers could not be read:", e.message);
+        return new Map();
+    }
 }
 
 // ── The password ─────────────────────────────────────────────────────────
@@ -641,6 +712,7 @@ module.exports = {
     APP_SWITCH,
     GRANTED_COLUMNS,
     PASSWORD_COLUMN,
+    MANAGER_COLUMN,
     ROLE_TIER,
     roleTier,
     liveEmployee,
@@ -653,6 +725,7 @@ module.exports = {
     employeeForMapping,
     listLiveEmployees,
     listActiveEmployees,
+    managersOf,
     allowedPages,
     appTilesFor,
     loginConfig,

@@ -455,9 +455,22 @@ test("a client is never handed an employee id", async () => {
 
 test("raising one from the page checks the team against this request's own list", async () => {
     await withApp(async (base) => {
-        const r = await as(base, "client", "POST", "/", { title: "TEST new", team_id: 21 });
+        // With a scope, because the scope is read first now: a general
+        // escalation is the one shape that may arrive with no team at all,
+        // so the server has to know which shape it is before it can judge
+        // the team. This one names a team, and a team it is not in.
+        const r = await as(base, "client", "POST", "/",
+            { title: "TEST new", team_id: 21, scope: "team" });
         assert.equal(r.status, 400, "a team the caller is not in must be refused");
         assert.match(r.body.message, /which team/i);
+
+        // AND A GENERAL ONE NEEDS NO TEAM. The form stops asking for one
+        // the moment General is chosen, so a body without it is the
+        // ordinary case and not an error.
+        const general = await as(base, "client", "POST", "/",
+            { title: "TEST general", scope: "general" });
+        assert.notEqual(general.status, 400,
+            `a general escalation was refused: ${JSON.stringify(general.body)}`);
     });
 });
 
@@ -569,20 +582,27 @@ test("no message text is copied into the escalation tables", () => {
     assert.ok(!/body_text|body_html/.test(linkTable.slice(0, 900)));
 });
 
-test("the settings contract was honoured: the two escalation keys came out of the marker", () => {
-    const settings = fs.readFileSync(
-        path.join(ROOT, "src", "backend_routes", "utils", "settings.js"), "utf8"
-    );
+test("the settings contract was honoured: the escalation keys that are left are read, and the retired ones are gone", () => {
     const { NOT_YET_IN_FORCE, DEFAULTS } = require("../../../src/backend_routes/utils/settings");
-    assert.ok(!NOT_YET_IN_FORCE.has("escalation_alerts_to"));
+
+    // What is left: whether an email goes out as well as the in-app event.
     assert.ok(!NOT_YET_IN_FORCE.has("escalation_email_copy"));
-    assert.ok(!NOT_YET_IN_FORCE.has("escalation_always_notify"));
-    assert.ok(Object.prototype.hasOwnProperty.call(DEFAULTS, "escalation_always_notify"));
-    // And the route really does read them, which is what taking the marker
-    // off is a promise about.
-    assert.match(SOURCE, /getSetting\("escalation_alerts_to"\)/);
     assert.match(SOURCE, /getSetting\("escalation_email_copy"\)/);
-    assert.ok(settings.includes("escalation_always_notify"));
+
+    // RETIRED BY HANDOVER 024, and retired means gone from the code as well
+    // as from the database. escalation_alerts_to chose who was told and
+    // escalation_always_notify named who was told whatever else was set;
+    // R3b answers both with dchat.escalation_recipient and its
+    // "always included" flag. A key left in DEFAULTS would be a key the
+    // Settings screen still offers and nothing reads, which is the exact
+    // thing the contract above exists to prevent.
+    for (const dead of ["escalation_alerts_to", "escalation_always_notify"]) {
+        assert.ok(!Object.prototype.hasOwnProperty.call(DEFAULTS, dead),
+            `${dead} is still a setting and nothing reads it`);
+        assert.ok(!NOT_YET_IN_FORCE.has(dead));
+        assert.ok(!new RegExp(`getSetting\\("${dead}"\\)`).test(SOURCE),
+            `the escalation route still reads ${dead}`);
+    }
 });
 
 // ── Where it was raised, in enough pieces to make a true sentence ────────

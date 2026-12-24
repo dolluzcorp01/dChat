@@ -28,7 +28,11 @@ test("023 exists and is the next file in the run", () => {
         .filter((f) => /^\d\d\d_.*\.sql$/.test(f))
         .map((f) => Number(f.slice(0, 3)))
         .sort((a, b) => a - b);
-    assert.equal(numbers[numbers.length - 1], 23, "023 should be the highest file");
+    // NOT "the highest file". It was, when R5 shipped; R3b added 024 and
+    // 025 on top of it. What matters here and goes on mattering is that 023
+    // is there and that the run has no gap in it, which is the thing the
+    // RUN SQL list is read off.
+    assert.ok(numbers.includes(23), "023 should be in the run");
     for (let i = 1; i < numbers.length; i += 1) {
         assert.equal(numbers[i] - numbers[i - 1], 1, `a gap before ${numbers[i]}`);
     }
@@ -96,40 +100,63 @@ test("a row from before the column reads as on", () => {
     assert.match(src, line);
 });
 
-// ── R5.3 Groups are not topped up ────────────────────────────────────────
+// ── R5.3, widened by R3b: NOTHING made in dChat is topped up ─────────────
+//
+// R5 stopped groups being topped up and left channels alone. Sir's rule is
+// that only dAdmin-made teams add leadership, so R3b removed autoAddKeys
+// altogether. These two are the fence around that, and they are written as
+// "no such thing exists" rather than "the call has the right argument",
+// because an absence is what is being promised.
 
-test("a group made in dChat adds nobody automatically", () => {
+test("nothing made in dChat adds anybody automatically", () => {
     const src = read("src/backend_routes/Conversations_server.js");
-    assert.match(src, /kind === "channel" \? await autoAddKeys\(teamId, me\) : \[\]/,
-        "a group must not be topped up");
+    assert.ok(!/await autoAddKeys\(/.test(src),
+        "a conversation created in dChat still tops itself up");
+    assert.ok(!/async function autoAddKeys/.test(src),
+        "autoAddKeys is still here, so somebody can call it again");
+    // And the always-in list is not read in this file at all any more. The
+    // one place it still applies is a dAdmin-made team, in Setup_server.js.
+    assert.ok(!/alwaysInEmployees/.test(src),
+        "Conversations_server still reads the always-in list");
+    assert.match(read("src/backend_routes/Setup_server.js"), /alwaysInEmployees/,
+        "a dAdmin-made team must still be able to include leadership");
 });
 
-test("somebody auto-added can be taken out of a group, and not out of a channel", () => {
+test("somebody auto-added long ago can now be taken out of any room", () => {
     const src = read("src/backend_routes/Conversations_server.js");
-    assert.match(src, /target\.auto_added && row\.kind === "channel"/);
-    assert.match(src, /mine\.auto_added && row\.kind === "channel"/);
+    assert.ok(!/target\.auto_added && row\.kind === "channel"/.test(src),
+        "a channel still holds an auto-added member in");
+    assert.ok(!/mine\.auto_added && row\.kind === "channel"/.test(src),
+        "a channel still refuses to let an auto-added member leave");
 });
 
 // ── R5.4 Alerts do not go through membership ─────────────────────────────
 
-test("who hears about an escalation is read from the setting, never from the team", () => {
+test("who hears about an escalation is read from the recipient list, never from the team", () => {
     // The point of R5 is that leaving a workspace is possible. The point
     // of THIS is that leaving one does not make somebody stop hearing
     // about its escalations, which would be a quiet and serious loss.
+    //
+    // R3b MOVED THE LIST AND KEPT THE RULE. It used to be the
+    // escalation_always_notify setting read through alwaysInEmployees; it
+    // is now dchat.escalation_recipient and the escalation's own recorded
+    // audience. Neither one has ever been team membership, and this is the
+    // test that says so whichever of them is current.
     const src = read("src/backend_routes/Escalations_server.js");
-    const start = src.indexOf("async function audienceFor");
+    const start = src.indexOf("async function audienceKeysOf");
     assert.ok(start > 0, "the scan found no audience function, so it proves nothing");
     const body = src.slice(start, src.indexOf("\n}", start));
 
-    // The named list from the setting, plus optionally every Admin. Not
-    // one word about who is in the team.
-    assert.match(body, /alwaysInEmployees\(ESCALATION_KEY\)/);
+    assert.match(body, /recipients\.alwaysIncludedIds\(\)/);
+    assert.match(body, /FROM escalation_audience/);
     assert.ok(!/team_member|req\.teams|team_id/.test(body),
         "the alert audience must not be read from team membership");
 
-    // And the setting it reads is the one dAdmin writes.
-    assert.match(read("src/backend_routes/utils/always_in.js"),
-        /ESCALATION_KEY = "escalation_always_notify"/);
+    // And the list it reads is the one dAdmin writes, in dChat's own
+    // database, with the flag handover 024 seeds.
+    const util = read("src/backend_routes/utils/escalation_recipients.js");
+    assert.match(util, /FROM escalation_recipient/);
+    assert.match(util, /always_included/);
 });
 
 // ── R6 The three deterrents ──────────────────────────────────────────────

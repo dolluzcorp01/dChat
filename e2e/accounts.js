@@ -38,6 +38,30 @@ function personOf(which) {
 const staff = personOf("staff");
 const client = personOf("client");
 
+// The dAdmin sign-in, used ONLY to screenshot and check the dChat pages that
+// live inside dAdmin: the Settings page, the Teams page and the new
+// Escalation recipients list. It is kept apart from `staff` because it is a
+// different app on a different port with a different session, and because it
+// needs the Admin tier where the dChat staff account does not.
+//
+// Empty means every dAdmin check and screenshot is SKIPPED with the reason on
+// screen, like everything else in this file. A missing local fixture is not a
+// broken app.
+const dadmin = (() => {
+    const d = (file && file.dadmin) || {};
+    const email = String(d.email || "").trim();
+    const password = String(d.password || "").trim();
+    return {
+        which: "dadmin",
+        email,
+        password,
+        // Where the local dAdmin front end answers. 3001 is where it runs
+        // beside dChat's 3000; a value in the file wins.
+        url: String(d.url || "").trim() || "http://localhost:3001",
+        ready: Boolean(email && password),
+    };
+})();
+
 // The conversation both of them are in, by name, for the two-sided checks.
 // Empty means "whichever room is at the top of the list", which is what
 // somebody opening dChat does anyway.
@@ -51,4 +75,4 @@ const team = String((file && file.team) || "").trim();
 
 const MISSING = "No e2e/accounts.json. Copy e2e/accounts.example.json to e2e/accounts.json and fill in a test staff and a test client login. Nothing in that file is committed.";
 
-module.exports = { staff, client, sharedRoom, team, MISSING, FILE };
+module.exports = { staff, client, dadmin, sharedRoom, team, MISSING, FILE };

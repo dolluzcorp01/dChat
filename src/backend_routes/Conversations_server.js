@@ -28,11 +28,11 @@ const { verifyJWT } = require("./Login_server");
 const dadmin = require("../../server/auth/dadmin");
 const bus = require("../../server/realtime/bus");
 const { getSetting } = require("./utils/settings");
-const { alwaysInEmployees } = require("./utils/always_in");
 const conv = require("./utils/conversations");
 const { prefsFor } = require("./utils/person_pref");
 const presence = require("../../server/realtime/presence");
 const lastSeen = require("./utils/last_seen");
+const msg = require("./utils/messages");
 
 const router = express.Router();
 
@@ -61,6 +61,15 @@ const NOT_FOUND = "Conversation not found.";
 // ── Small helpers ────────────────────────────────────────────────────────
 
 const trim = (v, max) => String(v === undefined || v === null ? "" : v).trim().slice(0, max);
+
+// "Ana", "Ana and Ben", "Ana, Ben and Cal". Written out rather than joined
+// with commas, because a system line is a sentence a person reads and
+// "Ana, Ben, Cal" reads as a list that got cut off.
+function listOf(names) {
+    const list = (names || []).filter(Boolean);
+    if (list.length <= 1) return list[0] || "";
+    return `${list.slice(0, -1).join(", ")} and ${list[list.length - 1]}`;
+}
 
 // A channel name people can tell apart. Slack's rules without the slug: no
 // leading or trailing space, no newlines, something in it.
@@ -106,43 +115,111 @@ function present(row, actor) {
 const audienceOf = (conversationId) =>
     conv.memberKeysOf(conversationId).then((rows) => rows.map((r) => r.member_key));
 
-// The people who are in every CHANNEL without anybody adding them.
+// ── NOTHING MADE INSIDE dChat ADDS ANYBODY AUTOMATICALLY ────────────
 //
-// NOT IN A GROUP, from R5. A channel is the workspace talking, and
-// leadership belongs in it. A group is a few people who chose each other,
-// and somebody being put into that by the software is the software
-// deciding who is in a private conversation. They are in a dChat group if
-// a member adds them, and not otherwise.
+// autoAddKeys WAS HERE, and R3b removes it. This is sir's rule in his own
+// words: ONLY dAdmin-made teams add leadership. Groups AND channels created
+// inside dChat never add anyone.
 //
-// NEVER IN A DM: a one to one chat is between its two people and nobody
-// else, with no exception at all. There used to be one, the private chat
-// review, and phase 5 removed it.
+// The history, because the rule has moved twice and the reason is the point.
+// Phase 1 put every dAdmin Admin into every team. The first half of phase 2
+// did the same for every channel and every group chat. R5 stopped it for
+// groups, on the grounds that a group is a few people who chose each other
+// and the software deciding who is in a private conversation is wrong. That
+// argument was never actually about groups: a channel somebody creates in
+// dChat is a room they chose to make, and putting a third person into it
+// without being asked is the same act.
 //
-// NAMED IN A SETTING, NOT THE WHOLE ADMIN TIER. See utils/always_in.js.
+// SO WHERE DOES LEADERSHIP STILL GO IN AUTOMATICALLY? Into a TEAM, when
+// dAdmin makes one, and only when "Include Dolluz leadership in this team"
+// is on, which is the switch R5 added and handover 023 stores. That is one
+// place, on one screen, with a switch beside it that says what it does.
+// Setup_server.js is where it happens; see topUpAdmins and dropAutoAdded
+// there.
 //
-// AND STILL ONLY PEOPLE WHO ARE ALREADY IN THE TEAM. This adds nobody to the
-// team: if somebody on the always-in list has not been mapped to this team,
-// they are not put into its rooms either. Otherwise creating a channel would
-// be a way to widen a team, which is the one thing every check in this file
-// exists to stop.
-async function autoAddKeys(teamId, excludeKey) {
-    const named = await alwaysInEmployees();
-    if (!named.length) return [];
+// NEVER IN A DM either, which has never had an exception worth the name.
+//
+// Old rooms still carry auto_added = 1 rows from before this change. They
+// are left exactly as they are - nobody is thrown out of a room they have
+// been reading - and R5 already made those rows removable by hand, which is
+// how somebody clears one.
 
-    const rows = await q(
-        `SELECT emp_id FROM team_member
-          WHERE team_id = ? AND member_type = 'employee' AND removed_time IS NULL`,
-        [Number(teamId)]
-    );
-    if (!rows.length) return [];
+// ── THE SMALL GREY LINE IN THE ROOM ─────────────────────────
+//
+// "Pavithran added Shoban". "Shoban renamed the group". R3b, BIG 2: every
+// change to a group shows up IN the group, as a system message, because a
+// member list that changes silently is a member list nobody trusts. It is
+// the same thing every chat app does and for the same reason.
+//
+// WHAT GOES IN ONE, AND WHAT NEVER DOES. Names, and what happened. No
+// message text, no file name, no email address, no employee id. A system
+// line is read by everybody in the room including clients, so it holds what
+// a person in the room can already see: who is in it.
+//
+// IT IS NOT AN AUDIT ROW. The trail is elsewhere and is not editable; this
+// is a line in a conversation. Both exist because they are read by different
+// people for different reasons.
+//
+// NEVER THROWS INTO THE CALLER. A line that could not be written must not
+// undo a member change that did happen, exactly like the escalation
+// timeline. The change is the fact; the line is the telling of it.
+async function systemLine(conversationId, bodyText) {
+    const body = String(bodyText || "").trim();
+    if (!body) return null;
 
-    const inTeam = new Set(rows.map((r) => r.emp_id));
-
-    return named
-        .filter((id) => inTeam.has(id))
-        .map((id) => `e:${id}`)
-        .filter((key) => key !== excludeKey);
+    try {
+        const made = await q(
+            `INSERT INTO message
+                  (conversation_id, sender_type, kind, body_html, body_text)
+             VALUES (?, 'system', 'system', ?, ?)`,
+            [conversationId, msg.renderBody(body), body]
+        );
+        await q(
+            `UPDATE conversation SET last_message_id = ?, last_message_time = NOW(3)
+              WHERE conversation_id = ?`,
+            [made.insertId, conversationId]
+        );
+        bus.toMembers(await audienceOf(conversationId), "message:new", {
+            conversation_id: Number(conversationId),
+            message_id: Number(made.insertId),
+            parent_message_id: null,
+        });
+        return Number(made.insertId);
+    } catch (e) {
+        console.error("a system line could not be written:", e.message);
+        return null;
+    }
 }
+
+// Who somebody is, for a system line. The display name and NOTHING else: no
+// id and no address, for the reason systemLine gives above.
+//
+// A name that cannot be read falls back to "Somebody", not to a key. "e:DZ..."
+// in the middle of a sentence in a chat is worse than a vague word.
+async function namesOfKeys(memberKeys) {
+    const rows = [];
+    for (const key of [...new Set(memberKeys || [])]) {
+        const parts = conv.splitMemberKey(key);
+        if (parts) rows.push({ member_key: key, ...parts });
+    }
+    if (!rows.length) return new Map();
+
+    try {
+        const names = await namesFor(rows);
+        const out = new Map();
+        for (const row of rows) {
+            const found = names.get(row.member_key);
+            out.set(row.member_key, (found && found.name) || "Somebody");
+        }
+        return out;
+    } catch (e) {
+        console.error("a name could not be read for a system line:", e.message);
+        return new Map(rows.map((r) => [r.member_key, "Somebody"]));
+    }
+}
+
+const nameOfKey = async (memberKey) =>
+    (await namesOfKeys([memberKey])).get(memberKey) || "Somebody";
 
 // One membership row. Re-adding somebody who was removed clears the removal
 // rather than inserting a second row, which is what the unique key on
@@ -520,9 +597,10 @@ router.post("/", writeLimiter, async (req, res) => {
             }
         }
 
-        // Channels only. See autoAddKeys: a group is not topped up.
-        const extras = kind === "channel" ? await autoAddKeys(teamId, me) : [];
-        const everyone = [...new Set([me, ...invited, ...extras])];
+        // NOBODY IS ADDED WHO WAS NOT ASKED FOR. See the long note above
+        // where autoAddKeys used to be: not for a group, and from R3b not
+        // for a channel either.
+        const everyone = [...new Set([me, ...invited])];
 
         // The limit counts everybody in the room, employees and client users
         // alike, which is what the setting's own comment promises.
@@ -548,7 +626,6 @@ router.post("/", writeLimiter, async (req, res) => {
 
         await addMember(id, me, { role: "owner", addedBy: me });
         for (const key of invited) await addMember(id, key, { addedBy: me });
-        for (const key of extras) await addMember(id, key, { autoAdded: true, addedBy: "SYSTEM" });
 
         const row = await conv.loadConversation(id, req.actor, req.teams);
 
@@ -713,6 +790,21 @@ router.patch("/:id", writeLimiter, async (req, res) => {
         );
 
         const after = await conv.loadConversation(row.conversation_id, req.actor, req.teams);
+
+        // The line in the room, for a RENAME and not for a topic change. A
+        // name is what everybody sees in their sidebar, and it changing
+        // without a word is a different conversation appearing; a topic is a
+        // line on the header that the person who set it is looking at.
+        if (req.body?.name !== undefined && after.name !== row.name) {
+            const me = await nameOfKey(conv.memberKeyOf(req.actor));
+            await systemLine(
+                row.conversation_id,
+                after.name
+                    ? `${me} renamed this to ${after.name}`
+                    : `${me} took the name off this chat`
+            );
+        }
+
         bus.toMembers(await audienceOf(row.conversation_id), "conversation:updated", {
             conversation_id: Number(row.conversation_id),
         });
@@ -771,11 +863,15 @@ router.post("/:id/members", writeLimiter, async (req, res) => {
         const row = await conv.loadConversation(req.params.id, req.actor, req.teams);
         if (!row) return res.status(404).json({ message: NOT_FOUND });
 
-        if (!conv.can(row, req.actor).manageMembers) {
+        // ADDING IS NOT THE SAME RIGHT AS REMOVING, from R3b. In a group any
+        // member may bring somebody in; only the admin may put somebody out.
+        // See can() in utils/conversations.js for why that is safe: whoever
+        // is added still has to be in the team, which is checked below.
+        if (!conv.can(row, req.actor).addMembers) {
             return res.status(403).json({
                 message: row.kind === "dm"
                     ? "A direct message is between two people. Start a group chat instead."
-                    : "You cannot change who is in this conversation.",
+                    : "You cannot add people to this conversation.",
             });
         }
 
@@ -808,6 +904,19 @@ router.post("/:id/members", writeLimiter, async (req, res) => {
 
         for (const key of keys) {
             await addMember(row.conversation_id, key, { addedBy: conv.memberKeyOf(req.actor) });
+        }
+
+        // The line in the room. ONE line for the whole add, not one per
+        // person: adding four people in one go is one act, and four
+        // consecutive grey lines saying almost the same thing is noise.
+        //
+        // Written AFTER the memberships, so the people just added are in the
+        // audience that is told about it and see the line that names them.
+        const who = await namesOfKeys([conv.memberKeyOf(req.actor), ...keys]);
+        const me = who.get(conv.memberKeyOf(req.actor));
+        const added = keys.map((k) => who.get(k)).filter(Boolean);
+        if (added.length) {
+            await systemLine(row.conversation_id, `${me} added ${listOf(added)}`);
         }
 
         const audience = await audienceOf(row.conversation_id);
@@ -844,27 +953,29 @@ router.delete("/:id/members/:key", writeLimiter, async (req, res) => {
         const target = members.find((m) => m.member_key === key);
         if (!target) return res.status(404).json({ message: "They are not in this conversation." });
 
-        // In a CHANNEL, somebody who is in by the rule cannot be taken out
-        // by hand, the way the frozen screen says "Always in" for a team.
-        // Removing them would last until the next time the rule ran and
-        // would read as a bug both times.
+        // THIS USED TO REFUSE TO REMOVE AN AUTO-ADDED MEMBER FROM A CHANNEL,
+        // because the rule would have put them straight back and the removal
+        // would have read as a bug twice. R5 lifted it for groups and R3b
+        // lifts it for channels, because nothing tops a channel up any more
+        // either: see the note where autoAddKeys used to be. A removal now
+        // sticks in every kind of room, which is what "anything a user can
+        // create they can undo" has always meant.
         //
-        // IN A GROUP THEY CAN, from R5. Nothing tops a group up any more,
-        // so the removal sticks, and a group whose members cannot choose
-        // who is in it is not a group. Old groups still carry auto_added
-        // rows from before the change, and this is what lets somebody
-        // clear them.
-        if (target.auto_added && row.kind === "channel") {
-            return res.status(409).json({
-                message: "Dolluz admins are in every channel and cannot be removed here.",
-            });
-        }
+        // Old rooms still carry auto_added = 1 rows from before the change.
+        // That flag is now a record of how somebody got in and nothing else,
+        // and this is how one is cleared.
 
         await q(
             `UPDATE conversation_member
                 SET removed_time = NOW(3), removed_by = ?
               WHERE conversation_id = ? AND member_key = ? AND removed_time IS NULL`,
             [conv.memberKeyOf(req.actor), row.conversation_id, key]
+        );
+
+        const pair = await namesOfKeys([conv.memberKeyOf(req.actor), key]);
+        await systemLine(
+            row.conversation_id,
+            `${pair.get(conv.memberKeyOf(req.actor))} removed ${pair.get(key)}`
         );
 
         // The person removed is told too, so their sidebar drops it rather
@@ -897,27 +1008,43 @@ router.post("/:id/leave", writeLimiter, async (req, res) => {
         const members = await conv.memberKeysOf(row.conversation_id);
         const mine = members.find((m) => m.member_key === me);
 
-        // The same rule as removing somebody: a channel holds them, a
-        // group does not. Being unable to leave anything at all was the
-        // complaint that started R5.
-        if (mine && mine.auto_added && row.kind === "channel") {
-            return res.status(409).json({
-                message: "You are in this channel as a Dolluz admin and cannot leave it.",
-            });
-        }
+        // AND NOBODY IS HELD IN A ROOM ANY MORE. This refused to let an
+        // auto-added member leave a channel, for the same reason the remove
+        // route refused to take them out of one, and it goes for the same
+        // reason: nothing puts them back. Being unable to leave anything at
+        // all was the complaint that started R5; R3b finishes it.
 
-        // The last owner of a group leaving would leave nobody able to manage
-        // it. Said rather than silently handed on, because who runs a group
-        // chat is the owner's decision to make.
+        // THE ADMIN LEAVING USED TO BE REFUSED. "Make somebody else an owner
+        // before you leave, or archive the group" was correct and was also a
+        // dead end: there is no screen that makes somebody else an owner, so
+        // the only way out was to archive a group the other people were
+        // still using.
+        //
+        // R3b, BIG 2, sir's rule: if the admin leaves, THE OLDEST MEMBER
+        // BECOMES THE ADMIN. Oldest by when they joined, which is the only
+        // ordering that is a fact about the group rather than a guess about
+        // the people in it, and the same answer every time for the same
+        // group. Nobody is asked and nobody has to be online.
+        let handedTo = null;
         if (row.kind === "group" && mine && mine.role === "owner") {
             const others = members.filter((m) => m.member_key !== me);
-            if (others.length) {
-                const owners = others.filter((m) => m.role === "owner");
-                if (!owners.length) {
-                    return res.status(409).json({
-                        message: "Make somebody else an owner before you leave, or archive the group.",
-                    });
-                }
+            const owners = others.filter((m) => m.role === "owner");
+
+            // Somebody else already runs it, so there is nothing to hand on.
+            // An empty group needs nobody: the last person out leaves a room
+            // with no members, which is already what archiving looks like.
+            if (others.length && !owners.length) {
+                // memberKeysOf returns them in joining order, which is what
+                // "oldest" means here. Taken as the first of the list rather
+                // than re-queried, so the person promoted is one who was
+                // read through the wall on this request.
+                handedTo = others[0].member_key;
+                await q(
+                    `UPDATE conversation_member
+                        SET role = 'owner'
+                      WHERE conversation_id = ? AND member_key = ? AND removed_time IS NULL`,
+                    [row.conversation_id, handedTo]
+                );
             }
         }
 
@@ -928,10 +1055,22 @@ router.post("/:id/leave", writeLimiter, async (req, res) => {
             [me, row.conversation_id, me]
         );
 
+        // Two lines, because they are two facts and the second is the one
+        // the group needs to know. Written after the removal so the person
+        // leaving is not in the audience of the line about them leaving.
+        const who = await namesOfKeys([me, handedTo].filter(Boolean));
+        await systemLine(row.conversation_id, `${who.get(me)} left`);
+        if (handedTo) {
+            await systemLine(
+                row.conversation_id,
+                `${who.get(handedTo)} is now the group admin`
+            );
+        }
+
         bus.toMembers([...(await audienceOf(row.conversation_id)), me], "conversation:updated", {
             conversation_id: Number(row.conversation_id),
         });
-        res.json({ left: true });
+        res.json({ left: true, handed_to: handedTo });
     } catch (e) {
         console.error("conversation leave failed:", e.message);
         res.status(503).json({ message: "Could not leave. Try again shortly." });

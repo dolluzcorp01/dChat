@@ -149,7 +149,7 @@ test("a setting change is recorded in English, not in column names", () => {
     assert.equal(describeSetting("virus_scan_enabled", "0"), "Virus scanning set to off");
     assert.equal(describeSetting("allow_delete_own", "1"), "Users deleting their own messages set to on");
     assert.equal(describeSetting("notify_unread_minutes", "0"), "Email if a mention or DM is unread for set to never");
-    assert.equal(describeSetting("escalation_alerts_to", "all_admins"), "Escalation alerts set to All dChat Admins");
+    assert.equal(describeSetting("escalation_email_copy", "1"), "Email copy of every escalation set to on");
     assert.equal(describeSetting("mailbox_url", ""), "Mailbox URL set to cleared");
 });
 

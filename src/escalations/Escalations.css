@@ -763,3 +763,98 @@
     font-weight: 600;
     white-space: nowrap;
 }
+
+/* ===========================================================================
+   R3b: WHO IT WENT TO, AND THE LOCKED TICKS ON THE FORM
+   =========================================================================== */
+
+.dz-esc-sentto {
+    margin-top: var(--dz-space-4);
+}
+
+.dz-esc-sentto-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.dz-esc-sentto-list li {
+    display: flex;
+    align-items: baseline;
+    gap: var(--dz-space-2);
+    padding: 4px 0;
+    border-bottom: 1px solid var(--dz-line);
+}
+
+.dz-esc-sentto-list li:last-child {
+    border-bottom: 0;
+}
+
+.dz-esc-sentto-list .dz-esc-person-name {
+    flex: 1 1 auto;
+}
+
+/* A recipient who is on every escalation, or every recipient on a general
+   one: ticked and not changeable. Dimmed rather than hidden, because
+   somebody raising an escalation should see who it reaches, and a tick they
+   cannot remove says that better than a sentence does. */
+.dz-esc-person.is-locked {
+    opacity: 0.72;
+    cursor: default;
+}
+
+.dz-esc-person.is-locked input {
+    cursor: not-allowed;
+}
+
+/* THE RESOURCES CHOSEN, under the dropdown that adds them. A line per
+   person, the name, the employee id and one way to take them off again:
+   anything a person can add, they can remove. */
+.dz-esc-picked {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.dz-esc-picked li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 6px 5px 8px;
+    border-radius: 6px;
+    background: var(--dz-paper, #FBFAF7);
+}
+
+.dz-esc-picked .dz-esc-person-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-esc-picked .dz-esc-person-id {
+    flex: 0 0 auto;
+}
+
+/* THE RESOURCE PICKER IS NOT A LIST BOX. It is a label, a dropdown and
+   the people chosen so far, so it takes none of the bordered, scrolling
+   frame the recipient list needs: inside that frame the label scrolled
+   away with the control it belongs to. */
+.dz-esc-people--about {
+    max-height: none;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+}
+
+/* The chosen people scroll instead, once there are more than a handful,
+   so a long list cannot push Raise off the bottom of the card. */
+.dz-esc-people--about .dz-esc-picked {
+    max-height: 168px;
+    overflow-y: auto;
+}

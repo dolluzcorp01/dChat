@@ -39,9 +39,25 @@ export function watermarkText(viewer) {
     return name || id || "";
 }
 
-// The tile itself, as an SVG data URL. Two lines of the same text, offset
-// from each other, so the pattern does not line up into readable columns
-// down the page.
+// The tile itself, as an SVG data URL.
+//
+// ONE LINE OF TEXT PER TILE, AND THE TILE IS SIZED TO FIT IT. It used to
+// hold two, the second offset into the middle of the tile so the pattern did
+// not line up into readable columns. That second line ran off the right-hand
+// edge of a fixed 340px tile, and an SVG used as a background clips at its
+// own viewport, so what actually appeared on screen was the start of the
+// name and then nothing: "Pavithran V V - -", with the employee id cut off.
+// A watermark whose whole job is to carry an id was dropping the id on every
+// other line of the page.
+//
+// THE FIX IS MEASUREMENT, NOT A BIGGER GUESS. The tile is as wide as the
+// text needs plus a margin, worked out from the character count, so a long
+// name gets a wide tile and a short one does not get a sparse page. Nothing
+// is placed where it can reach an edge.
+//
+// THE COLUMNS ARE BROKEN A DIFFERENT WAY. The rotation does it: at -24
+// degrees a single line per tile does not read as a grid, and the tile being
+// taller than one line of text leaves the diagonal clear of its neighbours.
 //
 // The text is XML-escaped rather than trusted: a name with an ampersand in
 // it would otherwise break the SVG and leave no watermark at all, which is
@@ -53,12 +69,31 @@ const escapeXml = (s) => String(s)
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&apos;");
 
-export function watermarkTile(text, { size = 340, opacity = 0.055 } = {}) {
+// Roughly how wide the text will be. 7.4px per character at 13px semibold in
+// the app's own font, which is near enough for a margin: the point is that
+// the tile is never narrower than the text, and being a little wide costs
+// nothing but a slightly sparser pattern.
+const WIDTH_PER_CHAR = 7.4;
+const SIDE_MARGIN = 26;
+
+export function watermarkTile(text, { opacity = 0.055 } = {}) {
     const safe = escapeXml(text);
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${Math.round(size * 0.55)}">`
+
+    // Rotating by 24 degrees makes the line's bounding box wider and taller
+    // than the line itself: cos and sin of the angle, which is why the tile
+    // is not simply the text width.
+    const line = Math.ceil(text.length * WIDTH_PER_CHAR);
+    const width = Math.max(240, Math.ceil(line * 0.92) + SIDE_MARGIN * 2);
+    const height = Math.max(120, Math.ceil(line * 0.42) + 56);
+
+    // Placed from the left margin, on a baseline low enough that the text
+    // rises into the tile as it rotates and never leaves the top.
+    const x = SIDE_MARGIN;
+    const y = Math.round(height * 0.74);
+
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">`
         + `<g fill="#0D1B2A" fill-opacity="${opacity}" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="600">`
-        + `<text x="10" y="40" transform="rotate(-24 10 40)">${safe}</text>`
-        + `<text x="${Math.round(size * 0.52)}" y="${Math.round(size * 0.48)}" transform="rotate(-24 ${Math.round(size * 0.52)} ${Math.round(size * 0.48)})">${safe}</text>`
+        + `<text x="${x}" y="${y}" transform="rotate(-24 ${x} ${y})">${safe}</text>`
         + `</g></svg>`;
     return `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
 }

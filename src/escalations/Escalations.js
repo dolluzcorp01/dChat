@@ -53,6 +53,15 @@ export function spell(minutes) {
     return `${hours}h ${String(m % 60).padStart(2, "0")}m`;
 }
 
+// How somebody came to be on an escalation, in words rather than in the
+// enum's own. "manager" on its own reads as a job title.
+const REASON_WORD = {
+    always: "always included",
+    picked: "sent to them",
+    manager: "their manager",
+    raiser: "raised it",
+};
+
 const STATUS_WORD = {
     open: "Open",
     acknowledged: "Acknowledged",
@@ -241,7 +250,9 @@ function Item({ item, open, administer, pulse, onToggle, onChanged, onOpenChat }
                     badge on the ordinary case is a badge nobody reads.
                     The two that change the reach say so. */}
                 {item.scope === "general" && (
-                    <span className="dz-esc-scope">Everyone</span>
+                    /* "Everyone" until R3b, and it never was: see the chip
+                       list in the raise form. */
+                    <span className="dz-esc-scope">General</span>
                 )}
                 {item.scope === "resource" && (
                     <span
@@ -252,7 +263,7 @@ function Item({ item, open, administer, pulse, onToggle, onChanged, onOpenChat }
                     >
                         {item.resources && item.resources.length
                             ? `${item.resources.length} named`
-                            : "Named people"}
+                            : "Resource"}
                     </span>
                 )}
             </button>
@@ -290,6 +301,10 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
     const [state, setState] = useState(null);
     const [trouble, setTrouble] = useState("");
     const [busy, setBusy] = useState("");
+
+    // What the SERVER said this person may do to this escalation. Not a
+    // role read here: see the note beside the panel below.
+    const canAct = Boolean(state && state.can && state.can.act);
 
     const [resolution, setResolution] = useState("");
     const [noteText, setNoteText] = useState("");
@@ -394,6 +409,33 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                         </div>
                     )}
 
+                    {/* WHO IT WENT TO. R3b. Employees only: the server does
+                        not send this list to a client at all, for the same
+                        reason it never tells them an internal note exists.
+                        A row raised before R3b has no list, and says so
+                        rather than showing an empty one. */}
+                    {esc.audience_set ? (
+                        esc.sent_to && esc.sent_to.length > 0 && (
+                            <div className="dz-esc-sentto">
+                                <h3 className="dz-esc-panel-title">Sent to</h3>
+                                <ul className="dz-esc-sentto-list">
+                                    {esc.sent_to.map((p) => (
+                                        <li key={`${p.name}-${p.reason}`}>
+                                            <span className="dz-esc-person-name">{p.name}</span>
+                                            <span className="dz-esc-person-id">{REASON_WORD[p.reason] || p.reason}</span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        )
+                    ) : (
+                        <p className="dz-esc-card-note">
+                            This one was raised before escalations were sent to
+                            named people, so the team it belongs to can see it
+                            and a dChat admin acts on it.
+                        </p>
+                    )}
+
                     {state.messages.length > 0 && (
                         <>
                             <h3 className="dz-esc-panel-title">Linked messages</h3>
@@ -439,9 +481,21 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                     </div>
                 </section>
 
-                {administer && (
+                {/* R3b, sir's answer 5. THE PANEL IS NO LONGER ADMIN ONLY.
+                    Acknowledging and resolving belong to the people the
+                    escalation was SENT to - the Escalate To list and the
+                    managers dChat added - as well as to a dChat Admin.
+                    Setting an owner, reopening and the internal notes stay
+                    admin only, because none of those was asked for and a
+                    permission change nobody asked for is the kind that hands
+                    somebody a button by accident.
+
+                    can.act is the server's answer, not a role read here. */}
+                {(administer || canAct) && (
                     <section className="dz-esc-panel">
-                        <h3 className="dz-esc-panel-title">Status and owner</h3>
+                        <h3 className="dz-esc-panel-title">
+                            {administer ? "Status and owner" : "What happens next"}
+                        </h3>
 
                         <div className="dz-esc-states" role="group" aria-label="Status">
                             {["open", "acknowledged", "resolved"].map((s) => (
@@ -454,19 +508,21 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                             ))}
                         </div>
 
-                        <Dropdown
-                            id={`dz-esc-owner-${id}`}
-                            label="Owner"
-                            value={owner}
-                            onChange={(value) => {
-                                setOwner(value);
-                                act("owner", "/owner", { owner_emp_id: value || null });
-                            }}
-                            options={[
-                                { value: "", label: "Nobody yet" },
-                                ...people.map((p) => ({ value: String(p.id), label: p.name })),
-                            ]}
-                        />
+                        {administer && (
+                            <Dropdown
+                                id={`dz-esc-owner-${id}`}
+                                label="Owner"
+                                value={owner}
+                                onChange={(value) => {
+                                    setOwner(value);
+                                    act("owner", "/owner", { owner_emp_id: value || null });
+                                }}
+                                options={[
+                                    { value: "", label: "Nobody yet" },
+                                    ...people.map((p) => ({ value: String(p.id), label: p.name })),
+                                ]}
+                            />
+                        )}
 
                         {esc.status === "open" && (
                             <button
@@ -482,8 +538,17 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
 
                         {esc.status !== "resolved" && (
                             <div className="dz-esc-resolve">
+                                {/* NOT "shared in the chat" any more. R3b
+                                    stopped the resolve route posting a system
+                                    message into the room the escalation came
+                                    from: it put the words somebody typed
+                                    about a third person in front of everybody
+                                    in that room. The note is still required
+                                    and the person who raised it still reads
+                                    it - here, where the rest of the
+                                    escalation is. */}
                                 <label className="dz-label" htmlFor={`dz-esc-res-${id}`}>
-                                    Resolution note (shared in the chat)
+                                    Resolution note
                                 </label>
                                 <textarea
                                     id={`dz-esc-res-${id}`}
@@ -491,7 +556,7 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                                     rows={3}
                                     value={resolution}
                                     onChange={(e) => setResolution(e.target.value)}
-                                    placeholder="What was done, in the words the client will read."
+                                    placeholder="What was done, in the words the person who raised it will read."
                                 />
                                 <button
                                     type="button"
@@ -505,13 +570,13 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                                 {!resolution.trim() && (
                                     <p className="dz-esc-missing">
                                         Say what was done first. The person who raised it reads
-                                        this in the chat.
+                                        this on the escalation.
                                     </p>
                                 )}
                             </div>
                         )}
 
-                        {esc.status === "resolved" && (
+                        {administer && esc.status === "resolved" && (
                             <button
                                 type="button"
                                 className="dz-esc-ghost"
@@ -522,6 +587,8 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                             </button>
                         )}
 
+                        {administer && (
+                        <>
                         <h3 className="dz-esc-panel-title">Internal notes</h3>
                         <p className="dz-esc-card-note">
                             Admins only. The client never sees these.
@@ -577,6 +644,8 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                         </button>
                         {!noteText.trim() && (
                             <p className="dz-esc-missing">Write the note first.</p>
+                        )}
+                        </>
                         )}
                     </section>
                 )}
@@ -662,9 +731,23 @@ function wordFor(line) {
 //   Team       one team
 //   Resource   named people on that team
 //
-// The scope is recorded and shown. It does not yet change who may
-// acknowledge or resolve: that is R4, with its own tests. Saying so here
-// so nobody reads this form and assumes the buttons already follow it.
+// AND WHO IT GOES TO is the second question, added in R3b, which is a
+// different one: "Escalation for" says who it is ABOUT, "Escalate to" says
+// who is TOLD and who may act on it. The two were one field until sir
+// separated them, and separating them is the whole of R3b.
+//
+//   General    the always-included person and nobody else. The list is
+//              shown, ticked and LOCKED, because a general escalation is
+//              the whole company's problem and goes to the one person who
+//              answers for it.
+//   Team       that person, pre-ticked, plus anybody else from the
+//              company recipient list.
+//   Resource   the same, and dChat adds each named person's own manager
+//              without being asked.
+//
+// THE PEOPLE A RESOURCE ESCALATION NAMES DO NOT SEE IT. Sir's answer 2, and
+// the form says so where the names are picked rather than leaving somebody
+// to find out.
 //
 // THE FORM IS ALWAYS OPEN. It used to sit behind a "Raise an escalation"
 // button that opened the same form in the same place. One click to reach
@@ -677,12 +760,27 @@ function RaiseForm({ viewer, onDone }) {
     const [teamId, setTeamId] = useState("");
     const [title, setTitle] = useState("");
     const [urgency, setUrgency] = useState("normal");
-    const [scope, setScope] = useState("team");
+    // GENERAL IS WHERE THE FORM STARTS. It is the shape that asks for
+    // nothing else, so an empty form has nothing in it waiting to be
+    // filled in beyond the words themselves.
+    const [scope, setScope] = useState("general");
 
     // The people a Resource escalation may name, for the team above.
     const [people, setPeople] = useState([]);
     const [peopleState, setPeopleState] = useState("idle");
     const [picked, setPicked] = useState([]);
+
+    // WHO IT GOES TO. The one company-wide recipient list, read once: it is
+    // the same list for every team and every shape, so it does not follow
+    // the team dropdown the way the Resource list does.
+    //
+    // `always` is the ids that are locked on. They are not in `sendTo`,
+    // because a locked tick is not a choice somebody made and putting it in
+    // the same list would let an unlucky render take it out again. The
+    // server adds them whatever the request says.
+    const [recipients, setRecipients] = useState([]);
+    const [always, setAlways] = useState([]);
+    const [sendTo, setSendTo] = useState([]);
 
     // The last thing before it is raised. An escalation tells Dolluz
     // leadership at once and cannot be unsent, which is the one thing on
@@ -702,20 +800,32 @@ function RaiseForm({ viewer, onDone }) {
                 if (list.length === 1) setTeamId(String(list[0].team_id));
             })
             .catch((e) => setTrouble(e.message));
+        // The recipient list. A list that cannot be read is not a form that
+        // cannot be used: the always-included person is added by the server
+        // whatever arrives, so the escalation still reaches somebody and the
+        // only thing lost is the chance to add anybody else. Said on screen
+        // rather than silently.
+        api.get("/api/v1/escalations/recipients")
+            .then((answer) => {
+                setRecipients(answer.recipients || []);
+                setAlways(answer.always || []);
+            })
+            .catch(() => { setRecipients([]); setAlways([]); });
         if (titleRef.current) titleRef.current.focus();
     }, []);
 
-    // The picker's list follows the team. Changing team throws away the
-    // picks rather than keeping names that may not be on the new team:
-    // the server would refuse them anyway, and a checkbox that is ticked
-    // but no longer offered is a checkbox nobody can untick.
+    // EVERY RESOURCE THIS PERSON MAY CHAT WITH, not one team's worth. A
+    // resource escalation is about named people, so the form does not ask
+    // for a team first and the list is not cut down by one: the server
+    // sends back everybody across the teams this person is in, and it is
+    // the same wall either way.
     useEffect(() => {
         setPicked([]);
-        if (scope !== "resource" || !teamId) { setPeople([]); setPeopleState("idle"); return undefined; }
+        if (scope !== "resource") { setPeople([]); setPeopleState("idle"); return undefined; }
 
         let gone = false;
         setPeopleState("loading");
-        api.get(`/api/v1/escalations/people?team=${encodeURIComponent(teamId)}`)
+        api.get("/api/v1/escalations/people")
             .then((answer) => {
                 if (gone) return;
                 setPeople(answer.people || []);
@@ -723,7 +833,7 @@ function RaiseForm({ viewer, onDone }) {
             })
             .catch(() => { if (!gone) setPeopleState("failed"); });
         return () => { gone = true; };
-    }, [scope, teamId]);
+    }, [scope]);
 
     // Focus the confirm when it appears, so Enter does not fall through to
     // whatever was focused before it.
@@ -734,16 +844,53 @@ function RaiseForm({ viewer, onDone }) {
     const toggle = (empId) => setPicked((was) =>
         was.includes(empId) ? was.filter((e) => e !== empId) : [...was, empId]);
 
+    // Choosing General throws away the chosen recipients, because a general
+    // escalation has none: leaving them ticked and ignoring them would be a
+    // form that says one thing and sends another.
+    const chooseScope = (value) => {
+        setScope(value);
+        // A general escalation is about nothing in particular: not a team,
+        // not a person, and nobody but leadership is sent it. Everything
+        // the other two shapes asked for is dropped rather than carried
+        // along out of sight, because a form that sends what it stopped
+        // showing is a form that lies.
+        if (value === "general") { setSendTo([]); setPicked([]); }
+        // Only a team escalation is about a team, so the other two let the
+        // field go rather than keeping an answer out of sight.
+        if (value !== "team") setTeamId("");
+        if (value !== "resource") setPicked([]);
+        // Coming back to Team, the field returns the way the form
+        // starts: filled in when there is only one team to be in, empty
+        // when there is a choice to make.
+        if (value === "team" && teams.length === 1) {
+            setTeamId(String(teams[0].team_id));
+        }
+    };
+
+    // The two halves of the resource list: what is left to add, and who
+    // has been added, in the order the list itself is in.
+    const unpicked = people.filter((p) => !picked.includes(p.emp_id));
+    const pickedPeople = people.filter((p) => picked.includes(p.emp_id));
+
+    const toggleSendTo = (empId) => setSendTo((was) =>
+        was.includes(empId) ? was.filter((e) => e !== empId) : [...was, empId]);
+
+    // Whoever is on it: the locked people plus the chosen ones, for the
+    // sentence on the confirm step.
+    const goingTo = recipients.filter(
+        (p) => always.includes(p.emp_id) || (scope !== "general" && sendTo.includes(p.emp_id))
+    );
+
     // What is still missing, in the words that go under the button. Every
     // disabled button on this page says what it is waiting for.
     const missing = !title.trim()
         ? "Say what the problem is"
-        : !teamId
+        : (scope === "team" && !teamId)
             ? "Pick which team this is about"
             : scope === "resource" && peopleState === "failed"
-                ? "That team's people could not be loaded. Try Team instead."
+                ? "The people you work with could not be loaded. Try Team instead."
                 : scope === "resource" && peopleState === "ready" && people.length === 0
-                    ? "Nobody from Dolluz is on that team yet. Choose General or Team."
+                    ? "Nobody from Dolluz is on your teams yet. Choose General or Team."
                     : scope === "resource" && picked.length === 0
                         ? "Pick at least one person, or choose Team"
                         : "";
@@ -751,8 +898,10 @@ function RaiseForm({ viewer, onDone }) {
     const team = teams.find((t) => String(t.team_id) === String(teamId));
     const teamLabel = team ? `${team.client_name} - ${team.name}` : "";
 
+    // What it is ABOUT, for the confirm step. Who it GOES TO is the line
+    // under it: see goingTo.
     const reach = scope === "general"
-        ? `everyone at Dolluz working with ${team ? team.client_name : "this client"}`
+        ? "no one team and no one person: it is general"
         : scope === "team"
             ? `the ${team ? team.name : "chosen"} team`
             : `${picked.length} named ${picked.length === 1 ? "person" : "people"}`;
@@ -765,9 +914,17 @@ function RaiseForm({ viewer, onDone }) {
             const answer = await api.post("/api/v1/escalations", {
                 title: title.trim(),
                 urgency,
-                team_id: Number(teamId),
+                // A team is sent only by the shape that is about one.
+                // The other two are anchored by the server, because the
+                // table needs a team; nobody is asked to name one the
+                // escalation is not about.
+                team_id: scope === "team" ? Number(teamId) : undefined,
                 scope,
                 resources: scope === "resource" ? picked : undefined,
+                // Only the chosen ones. The locked people are added by the
+                // server, which is the only place that can be trusted to
+                // know who they are.
+                recipients: scope === "general" ? [] : sendTo,
             });
             onDone(answer.escalation);
         } catch (err) {
@@ -790,12 +947,14 @@ function RaiseForm({ viewer, onDone }) {
     // Nothing to close any more, so Clear empties what was typed. The team
     // is put back the way the form starts: the one team when there is one,
     // and nothing chosen when there are several.
-    const anything = Boolean(title.trim()) || scope !== "team" || urgency !== "normal" || picked.length > 0;
+    const anything = Boolean(title.trim()) || scope !== "general" || urgency !== "normal"
+        || picked.length > 0 || sendTo.length > 0;
     function clearForm() {
         setTitle("");
-        setScope("team");
+        setScope("general");
         setUrgency("normal");
         setPicked([]);
+        setSendTo([]);
         setTrouble("");
         setTeamId(teams.length === 1 ? String(teams[0].team_id) : "");
         if (titleRef.current) titleRef.current.focus();
@@ -808,12 +967,18 @@ function RaiseForm({ viewer, onDone }) {
                 <p className="dz-esc-confirm-what">{title.trim()}</p>
                 <dl className="dz-esc-confirm-list">
                     <div><dt>Team</dt><dd>{teamLabel}</dd></div>
-                    <div><dt>Goes to</dt><dd>{reach}</dd></div>
+                    <div><dt>About</dt><dd>{reach}</dd></div>
                     <div><dt>Urgency</dt><dd>{urgency === "urgent" ? "Urgent, today" : "Normal"}</dd></div>
                 </dl>
                 {scope === "resource" && picked.length > 0 && (
                     <p className="dz-esc-confirm-people">
-                        {people.filter((p) => picked.includes(p.emp_id)).map((p) => p.name).join(", ")}
+                        About: {people.filter((p) => picked.includes(p.emp_id)).map((p) => p.name).join(", ")}
+                    </p>
+                )}
+                {goingTo.length > 0 && (
+                    <p className="dz-esc-confirm-people">
+                        Sent to: {goingTo.map((p) => p.name).join(", ")}
+                        {scope === "resource" && ", and each named person's manager"}
                     </p>
                 )}
                 <p className="dz-esc-card-note">
@@ -868,16 +1033,53 @@ function RaiseForm({ viewer, onDone }) {
                 maxLength={200}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="One sentence. Dolluz leadership reads this."
+                placeholder="One sentence. Everyone you escalate to reads this."
             />
 
-            {/* ONE TEAM IS SHOWN, NOT HIDDEN. The form used to leave the
+            <span className="dz-label" id="dz-esc-for">Escalation for</span>
+            <div className="dz-chips" role="group" aria-labelledby="dz-esc-for">
+                {[
+                    /* "Everyone" became "General" in R3b. It was never
+                       everyone: it is the widest of the three and it is
+                       the one that goes to leadership alone. A chip that
+                       said Everyone and reached one person was the worst
+                       sort of label. */
+                    ["general", "General"],
+                    ["team", "Team"],
+                    ["resource", "Resource"],
+                ].map(([value, label]) => (
+                    <button
+                        key={value}
+                        type="button"
+                        className={`dz-chip${scope === value ? " is-on" : ""}`}
+                        aria-pressed={scope === value}
+                        onClick={() => chooseScope(value)}
+                    >
+                        {label}
+                    </button>
+                ))}
+            </div>
+            <p className="dz-esc-card-note dz-esc-scope-note">
+                {scope === "general"
+                    ? "The widest kind. It goes to Dolluz leadership and to nobody else."
+                    : scope === "team"
+                        ? `It is about the ${team ? team.name : "chosen"} team. Only the people you send it to see it.`
+                        : "It is about the people you pick. They do not see it: only the people you send it to do."}
+            </p>
+
+            {/* THE TEAM IS ASKED FOR ONLY WHEN THERE IS ONE TO ASK ABOUT.
+                A general escalation is not about a team or a person, so
+                the field is not there at all for one: a form that lets
+                somebody choose General and then pick a team is a form
+                that contradicts itself.
+
+                ONE TEAM IS SHOWN, NOT HIDDEN. The form used to leave the
                 dropdown out entirely when somebody was in a single team.
                 It picked the right one, but it also meant the person
                 never saw which team they were escalating against, and on
                 a page about something going wrong that is exactly the
                 fact they want confirmed. */}
-            {teams.length === 1 ? (
+            {scope === "team" && (teams.length === 1 ? (
                 <div className="dz-esc-one-team">
                     <span className="dz-label">Team</span>
                     <p className="dz-esc-one-team-name">{teamLabel}</p>
@@ -896,63 +1098,132 @@ function RaiseForm({ viewer, onDone }) {
                         })),
                     ]}
                 />
-            )}
-
-            <span className="dz-label" id="dz-esc-for">Escalation for</span>
-            <div className="dz-chips" role="group" aria-labelledby="dz-esc-for">
-                {[
-                    ["general", "Everyone"],
-                    ["team", "This team"],
-                    ["resource", "Named people"],
-                ].map(([value, label]) => (
-                    <button
-                        key={value}
-                        type="button"
-                        className={`dz-chip${scope === value ? " is-on" : ""}`}
-                        aria-pressed={scope === value}
-                        onClick={() => setScope(value)}
-                    >
-                        {label}
-                    </button>
-                ))}
-            </div>
-            <p className="dz-esc-card-note dz-esc-scope-note">
-                {scope === "general"
-                    ? `Everyone at Dolluz working with ${team ? team.client_name : "this client"} sees it.`
-                    : scope === "team"
-                        ? `Only the ${team ? team.name : "chosen"} team sees it.`
-                        : "Only the people you name see it."}
-            </p>
+            ))}
 
             {scope === "resource" && (
-                <div className="dz-esc-people">
-                    {!teamId && <p className="dz-esc-empty">Pick a team first.</p>}
-                    {teamId && peopleState === "loading" && <p className="dz-esc-empty">Loading people.</p>}
-                    {teamId && peopleState === "failed" && (
+                /* THE RESOURCES, IN A DROPDOWN. Everybody this person may
+                   chat with, across every team they are in, and no team
+                   to choose first. Picking one adds it to the list under
+                   the dropdown and takes it out of the dropdown, so the
+                   same person cannot be added twice and the list reads as
+                   the answer rather than as a wall of empty boxes. */
+                <div className="dz-esc-people dz-esc-people--about">
+                    {peopleState === "loading" && <p className="dz-esc-empty">Loading people.</p>}
+                    {peopleState === "failed" && (
                         <p className="dz-esc-trouble" role="status">
-                            That team&apos;s people could not be loaded.
+                            The people you work with could not be loaded.
                         </p>
                     )}
-                    {teamId && peopleState === "ready" && people.length === 0 && (
+                    {peopleState === "ready" && people.length === 0 && (
                         <p className="dz-esc-empty">
-                            Nobody from Dolluz is on that team yet.
+                            Nobody from Dolluz is on your teams yet.
                         </p>
                     )}
-                    {people.map((p) => (
-                        <label key={p.emp_id} className="dz-esc-person">
-                            <input
-                                type="checkbox"
-                                checked={picked.includes(p.emp_id)}
-                                onChange={() => toggle(p.emp_id)}
-                            />
-                            <span className="dz-esc-person-name">{p.name}</span>
-                            {/* Name and employee id, and no email. The member
-                                list already refuses to send a client an email
-                                address and this list is read by clients too. */}
-                            <span className="dz-esc-person-id">{p.emp_id}</span>
-                        </label>
-                    ))}
+
+                    {peopleState === "ready" && people.length > 0 && (
+                        <Dropdown
+                            id="dz-esc-resource"
+                            label="Who is it about?"
+                            value=""
+                            onChange={(value) => { if (value) toggle(value); }}
+                            options={[
+                                {
+                                    // MULTI-SELECT, so it says so. "Pick a
+                                    // person" read as though choosing one
+                                    // closed the question.
+                                    value: "",
+                                    label: unpicked.length
+                                        ? "Pick people"
+                                        : "Everybody is already on it",
+                                },
+                                ...unpicked.map((p) => ({
+                                    value: p.emp_id,
+                                    /* Name and employee id, and no email.
+                                       The member list already refuses to
+                                       send a client an email address and
+                                       this list is read by clients too. */
+                                    label: `${p.name} - ${p.emp_id}`,
+                                })),
+                            ]}
+                        />
+                    )}
+
+                    {pickedPeople.length > 0 && (
+                        <ul className="dz-esc-picked">
+                            {pickedPeople.map((p) => (
+                                <li key={p.emp_id}>
+                                    <span className="dz-esc-person-name">{p.name}</span>
+                                    <span className="dz-esc-person-id">{p.emp_id}</span>
+                                    <button
+                                        type="button"
+                                        className="dz-icon-button dz-icon-button--sm"
+                                        onClick={() => toggle(p.emp_id)}
+                                        title={`Take ${p.name} off`}
+                                    >
+                                        <FiX aria-hidden="true" />
+                                        <span className="dz-visually-hidden">Take {p.name} off</span>
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
                 </div>
+            )}
+
+            {/* WHO IS TOLD. A different question from the one above, and
+                the form keeps them apart: see the long note at the top of
+                this component. */}
+            <span className="dz-label" id="dz-esc-to">Escalate to</span>
+            {recipients.length === 0 ? (
+                <p className="dz-esc-card-note dz-esc-scope-note">
+                    Nobody else is set up to be sent escalations yet, which
+                    an admin can change in dAdmin. The promise under this
+                    card still holds: see it once, not on every field.
+                </p>
+            ) : (
+                <>
+                    <div className="dz-esc-people" role="group" aria-labelledby="dz-esc-to">
+                        {recipients.map((p) => {
+                            const locked = always.includes(p.emp_id);
+                            const on = locked || (scope !== "general" && sendTo.includes(p.emp_id));
+                            return (
+                                <label
+                                    key={p.emp_id}
+                                    className={`dz-esc-person${locked || scope === "general" ? " is-locked" : ""}`}
+                                    title={
+                                        locked
+                                            ? "Always on every escalation"
+                                            : scope === "general"
+                                                ? "A general escalation goes to leadership only"
+                                                : undefined
+                                    }
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={on}
+                                        /* Locked, not hidden. Somebody raising
+                                           one should see who it reaches, and
+                                           a tick they cannot remove says that
+                                           better than a sentence. */
+                                        disabled={locked || scope === "general"}
+                                        onChange={() => toggleSendTo(p.emp_id)}
+                                    />
+                                    <span className="dz-esc-person-name">{p.name}</span>
+                                    {locked
+                                        ? <span className="dz-esc-person-id">always</span>
+                                        : <span className="dz-esc-person-id">{p.position || p.emp_id}</span>}
+                                </label>
+                            );
+                        })}
+                    </div>
+                    <p className="dz-esc-card-note dz-esc-scope-note">
+                        {scope === "general"
+                            ? "A general escalation goes to leadership only, so the rest are switched off."
+                            : scope === "resource"
+                                ? "Each person you named above also has their own manager told, if dAdmin has one for them."
+                                : "Everyone ticked is told, and can acknowledge and resolve it."}
+                    </p>
+                </>
             )}
 
             <span className="dz-label" id="dz-esc-urgency">Urgency</span>

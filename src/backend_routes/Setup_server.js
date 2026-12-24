@@ -32,6 +32,7 @@ const depr = require("../../server/auth/depr");
 const dadmin = require("../../server/auth/dadmin");
 const mailer = require("./utils/mailer");
 const { alwaysInEmployees } = require("./utils/always_in");
+const recipients = require("./utils/escalation_recipients");
 const {
     DEFAULTS, NOT_YET_IN_FORCE, clearSettingCache, describeSetting, getSetting,
 } = require("./utils/settings");
@@ -2186,6 +2187,140 @@ router.put("/settings", handle(async (req, res) => {
     });
 
     res.json({ changed: keys.length });
+}));
+
+// ── Escalation recipients ─────────────────────────────────
+//
+// R3b. ONE LIST FOR THE WHOLE COMPANY of the people an escalation may be
+// sent to, with one or more of them marked "always included". See
+// utils/escalation_recipients.js for what the flag means and handover 024
+// for the table.
+//
+// THIS IS NOT A TIER AND IT GRANTS NOTHING ELSE. Being on this list does not
+// put anybody into a team, a channel or a conversation, and it does not make
+// them a dChat Admin. It means two things and no more: a raiser may choose
+// them, and somebody who was chosen may acknowledge and resolve.
+//
+// Admin only, like the settings below it. A Sub Admin's scope is a set of
+// clients and teams, and this list belongs to none of them.
+
+router.get("/escalation-recipients", handle(async (req, res) => {
+    const [on, staff] = await Promise.all([
+        recipients.listRecipients(),
+        // Everybody on the payroll, switch or no switch, for the same reason
+        // the team mapping picker uses this list: an admin who has just
+        // turned their own access on would otherwise see a list of one and
+        // no way to tell whether the rest of the company is missing or
+        // simply switched off.
+        dadmin.listActiveEmployees().catch((e) => {
+            console.error("the recipient picker could not read the directory:", e.message);
+            return [];
+        }),
+    ]);
+
+    const already = new Set(on.map((p) => p.emp_id));
+
+    res.json({
+        recipients: on,
+        // Who could be added. Name, id, what they do, and whether they still
+        // need the dChat switch, which is a sentence an admin can act on in
+        // Access Center. No email and nothing else.
+        candidates: staff
+            .filter((p) => !already.has(p.emp_id))
+            .map((p) => ({
+                emp_id: p.emp_id,
+                name: p.name,
+                position: p.position || null,
+                department: p.department || null,
+                has_app_access: Boolean(p.has_app_access),
+            })),
+    });
+}));
+
+router.post("/escalation-recipients", handle(async (req, res) => {
+    if (req.setupActor.tier !== "admin") {
+        return res.status(403).json({ message: "Only an Admin can change who escalations go to." });
+    }
+
+    const empId = text(req.body?.emp_id, 20);
+    if (!empId) return bad(res, "Pick who to add.");
+
+    // Checked against the directory rather than taken as given. An id typed
+    // into a box must not be a way to put a name on a list the whole company
+    // reads, and a leaver on this list is an escalation that reaches nobody.
+    const person = await dadmin.employeeForMapping(empId);
+    if (!person) return bad(res, "There is no active employee with that id.");
+
+    const always = Boolean(req.body?.always_included);
+    await recipients.addRecipient(person.emp_id, { alwaysIncluded: always }, req.setupActor.emp_id);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Escalation recipient added",
+        entity_type: "escalation_recipient",
+        entity_id: person.emp_id,
+        summary: `${person.name} (${person.emp_id}) can now be sent escalations`
+            + (always ? ", and is included on every one" : "")
+            + (person.has_app_access ? "" : ". They still need the dChat switch in Access Center"),
+    });
+
+    res.status(201).json({ added: person.emp_id, has_app_access: Boolean(person.has_app_access) });
+}));
+
+router.patch("/escalation-recipients/:empId", handle(async (req, res) => {
+    if (req.setupActor.tier !== "admin") {
+        return res.status(403).json({ message: "Only an Admin can change who escalations go to." });
+    }
+
+    const empId = text(req.params.empId, 20);
+    if (!empId) return notFound(res);
+    if (req.body?.always_included === undefined) return bad(res, "Nothing to change.");
+
+    const always = Boolean(req.body.always_included);
+    const done = await recipients.setAlwaysIncluded(empId, always, req.setupActor.emp_id);
+    if (!done) return notFound(res);
+
+    const person = await dadmin.employeeForMapping(empId);
+    const who = person ? `${person.name} (${empId})` : empId;
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Escalation recipient changed",
+        entity_type: "escalation_recipient",
+        entity_id: empId,
+        summary: always
+            ? `${who} is now included on every escalation`
+            : `${who} is no longer included on every escalation, and can still be chosen`,
+    });
+
+    res.json({ emp_id: empId, always_included: always });
+}));
+
+router.delete("/escalation-recipients/:empId", handle(async (req, res) => {
+    if (req.setupActor.tier !== "admin") {
+        return res.status(403).json({ message: "Only an Admin can change who escalations go to." });
+    }
+
+    const empId = text(req.params.empId, 20);
+    if (!empId) return notFound(res);
+
+    // A SOFT delete: taking somebody off the list must not take their name
+    // off the escalations they were already on. See the util.
+    const done = await recipients.removeRecipient(empId, req.setupActor.emp_id);
+    if (!done) return notFound(res);
+
+    const person = await dadmin.employeeForMapping(empId);
+    const who = person ? `${person.name} (${empId})` : empId;
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Escalation recipient removed",
+        entity_type: "escalation_recipient",
+        entity_id: empId,
+        summary: `${who} can no longer be sent new escalations. The ones they are already on are unchanged`,
+    });
+
+    res.json({ removed: empId });
 }));
 
 // ── The trail ────────────────────────────────────────────────────────────

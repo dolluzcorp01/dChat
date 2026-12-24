@@ -218,7 +218,8 @@ async function remove(page, message) {
     const answer = (d) => d.accept();
     page.on("dialog", answer);
     try {
-        await message.hover();
+        // The bubble, not the row: see the note in 02-messages.
+        await message.locator(".dz-message-main").hover();
         await message.getByRole("button", { name: "Delete", exact: true }).click();
         await expect(page.getByText("This message was deleted.").last()).toBeVisible();
     } finally {

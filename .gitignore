@@ -140,3 +140,8 @@ e2e/screens/
 
 # Working notes, not source. Paths and local details.
 PLAN.md
+
+# The handoff note between chat sessions. Private: it carries server
+# addresses, account names and who decides what. This repository is
+# public, so it never goes in it.
+dchat-handoff.md

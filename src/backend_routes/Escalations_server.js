@@ -52,7 +52,7 @@ const conv = require("./utils/conversations");
 const msg = require("./utils/messages");
 const { namerFor } = require("./utils/people");
 const { getSetting } = require("./utils/settings");
-const { alwaysInEmployees, ESCALATION_KEY } = require("./utils/always_in");
+const recipients = require("./utils/escalation_recipients");
 const dadmin = require("../../server/auth/dadmin");
 const { sendTemplate } = require("./utils/mailer");
 const auditLog = require("./utils/audit");
@@ -129,14 +129,50 @@ async function visibility(req) {
 
     if (!req.teams.length) return null;
 
+    const me = conv.memberKeyOf(actor);
+
     if (actor.kind === "employee") {
-        return { sql: "e.team_id IN (?)", params: [req.teams] };
+        // R3b. AN ESCALATION NOW GOES TO A NAMED AUDIENCE, and the audience
+        // is who may see it. Before R3b every employee in the team could see
+        // every escalation in it, which is how "raise it quietly with the two
+        // people who can fix it" was impossible.
+        //
+        // THREE CLAUSES, AND THE FIRST IS THE OLD RULE KEPT ON PURPOSE.
+        //
+        //   audience_set = 0 is a row raised BEFORE R3b. Handover 024
+        //   backfills nothing, so those rows keep exactly the visibility they
+        //   were raised under: the team sees them. Narrowing them now would
+        //   hide escalations from people who have been reading them for
+        //   weeks, on the strength of an audience nobody ever recorded.
+        //
+        //   The raiser always sees their own, whatever the audience says.
+        //   Recorded in escalation_audience too, with reason 'raiser', but
+        //   said here as well because the row the raise wrote is not worth
+        //   trusting with the one case that can never be wrong.
+        //
+        //   And the audience itself. THE PEOPLE A RESOURCE ESCALATION NAMES
+        //   ARE NOT IN IT: sir's answer 2. escalation_resource says who it is
+        //   about and grants nothing; escalation_audience says who it went
+        //   to. Two tables because they are two facts.
+        //
+        // An admin never reaches this line: they came back from the branch
+        // above with their own scope, which is how sir sees every escalation
+        // in the Command centre whether or not he was picked. Sir's answer 3.
+        return {
+            sql: `(
+                    (e.audience_set = 0 AND e.team_id IN (?))
+                    OR e.raised_by_key = ?
+                    OR EXISTS (SELECT 1 FROM escalation_audience ea
+                                WHERE ea.escalation_id = e.escalation_id
+                                  AND ea.member_key = ?)
+                  )`,
+            params: [req.teams, me, me],
+        };
     }
 
     // A client. Theirs, or raised in a room they are in. The team check is
     // kept as well as the membership one, so a membership left behind on a
     // team somebody was removed from cannot reach past the wall.
-    const me = conv.memberKeyOf(actor);
     return {
         sql: `e.team_id IN (?) AND (
                 e.raised_by_key = ?
@@ -215,47 +251,155 @@ async function logIt(req, row, action, detail = {}) {
 const minutesSince = (from) =>
     Math.max(0, Math.round((Date.now() - new Date(from).getTime()) / 60000));
 
-// ── Who is told ──────────────────────────────────────────────────────────
-// Shoban is always notified. Both frozen screens say so in their own words,
-// so it is a LIST in the settings rather than a rule in code, and the list
-// defaults to the one person the build is for.
+// ── Who is told, and who may act ────────────────────────────
 //
-// escalation_alerts_to decides whether every Admin is told as well, which is
-// what the Settings screen offers. escalation_email_copy decides whether the
-// email goes out at all; the in-app event always does, because that is the
-// thing the person is looking at.
-async function audienceFor() {
-    // alwaysInEmployees does the checking: it refuses a named id that is not
-    // a live dChat employee, and refuses one who is not an Admin, so the
-    // setting can narrow that tier and never widen it.
-    const always = await alwaysInEmployees(ESCALATION_KEY);
+// R3b. The audience is DECIDED WHEN THE ESCALATION IS RAISED and written
+// into escalation_audience, and from then on it is read rather than worked
+// out again. An audience recalculated later would answer with today's
+// recipient list and today's reporting lines, and an escalation would
+// silently change who it was for months after the fact.
+//
+// THE RULES, IN SIR'S WORDS AND IN THE ORDER HE GAVE THEM:
+//
+//   general    the always-included person, and nobody else. LOCKED.
+//   team       the always-included person, plus anybody the raiser picked
+//              from the company recipient list.
+//   resource   the same, plus the CURRENT MANAGER of each person the
+//              escalation names, read from dAdmin at raise time. Somebody
+//              with no manager recorded is skipped.
+//
+//   The raiser is on it, whoever they are, client or Dolluz.
+//
+//   THE NAMED RESOURCES ARE NOT ON IT. Sir's answer 2: the people a
+//   resource escalation is about do not see it.
+//
+// Returns [{ member_key, reason }], de-duplicated, first reason wins.
+async function planAudience({ scope, raiserKey, picked = [], resources = [] }) {
+    const out = new Map();
+    const add = (key, reason) => {
+        if (key && !out.has(key)) out.set(key, reason);
+    };
 
-    const mode = String(await getSetting("escalation_alerts_to") || "all_admins");
+    // The raiser first, so that if everything else below fails the
+    // escalation still belongs to somebody. A raise that recorded nobody
+    // would be an escalation its own author could not open.
+    add(raiserKey, "raiser");
 
-    let admins = [];
-    if (mode === "all_admins") {
-        try {
-            admins = (await dadmin.listLiveEmployees())
-                .filter((p) => p.role === "admin")
-                .map((p) => p.emp_id);
-        } catch (e) {
-            // A directory that cannot be read means the named list only,
-            // which is fewer people rather than none. Failing closed here
-            // would mean nobody is told about an escalation, which is the
-            // one outcome this whole feature exists to prevent.
-            console.error("escalation audience could not read the directory:", e.message);
+    const always = await recipients.alwaysIncludedIds();
+    for (const id of always) add(`e:${id}`, "always");
+
+    if (scope !== "general") {
+        // Checked against the live list rather than taken as given. An id in
+        // a request is an id somebody could change, and a name typed into
+        // this field must not be a way to put an arbitrary employee on an
+        // escalation and then read their name back off the detail screen.
+        const allowed = new Set(await recipients.recipientIds());
+        for (const id of picked) {
+            if (allowed.has(id)) add(`e:${id}`, "picked");
         }
     }
 
-    return [...new Set([...always, ...admins])];
+    if (scope === "resource" && resources.length) {
+        // The one thing dChat cannot work out from its own database. See
+        // handover 025 and server/auth/dadmin.js: SELECT only, one column,
+        // and a missing manager is an ordinary answer.
+        const bosses = await dadmin.managersOf(resources);
+        for (const boss of bosses.values()) add(`e:${boss}`, "manager");
+    }
+
+    // And never the people it is about, even if one of them is also a
+    // recipient or somebody else's manager. Said last, out loud, because it
+    // is the one rule a later change is most likely to break by accident.
+    for (const id of resources) out.delete(`e:${id}`);
+
+    // ... except the raiser, who may well have named themselves. Taking the
+    // author off their own escalation would be worse than the leak the line
+    // above prevents.
+    if (raiserKey && !out.has(raiserKey)) out.set(raiserKey, "raiser");
+
+    return [...out.entries()].map(([member_key, reason]) => ({ member_key, reason }));
+}
+
+// The audience of an escalation that already exists, as member keys.
+//
+// For a row raised BEFORE R3b there is nothing in escalation_audience, and
+// the answer is the old one: the always-included people. Not the whole Admin
+// tier, which is what escalation_alerts_to used to decide and what handover
+// 024 retires; one rule for who is told, not two.
+async function audienceKeysOf(row, { forActing = false } = {}) {
+    const keys = new Set();
+
+    if (Number(row.audience_set) === 1) {
+        try {
+            const rows = await q(
+                "SELECT member_key, reason FROM escalation_audience WHERE escalation_id = ?",
+                [row.escalation_id]
+            );
+            for (const r of rows) {
+                // THE RAISER IS TOLD AND DOES NOT ACT. They are on the
+                // audience so that they see it, get the event and read every
+                // update - that is the whole point of recording them - but
+                // acknowledging and resolving are what sir handed to the
+                // Escalate To people and the managers, and an escalation
+                // somebody can raise and close themselves is a form, not an
+                // escalation.
+                //
+                // An admin still can, and so can a raiser who is ALSO on it
+                // for another reason: being sent one does not stop counting
+                // because you raised it.
+                if (forActing && r.reason === "raiser") continue;
+                keys.add(r.member_key);
+            }
+        } catch (e) {
+            console.error("the escalation audience could not be read:", e.message);
+        }
+    }
+
+    // The always-included people are added whatever the row says. Somebody
+    // put on that list after an escalation was raised still answers for it,
+    // and this is also what keeps a pre-R3b row reaching anybody at all.
+    //
+    // alwaysIncludedIds never throws: a directory that cannot be read means
+    // fewer people told rather than none, which is far better than failing
+    // closed on the one feature that exists to stop things being missed.
+    for (const id of await recipients.alwaysIncludedIds()) keys.add(`e:${id}`);
+
+    return [...keys];
+}
+
+// May this person acknowledge or resolve? Sir's answer 5: the Escalate To
+// people and the managers can, not only a dChat Admin.
+//
+// A CLIENT NEVER CAN, whatever list they are on, and they cannot be on one:
+// escalation_recipient holds employee ids. The check is written against the
+// kind as well as the list, because "a client who raised it is on its
+// audience" is true and must not become "the client who raised it may
+// resolve it".
+function mayAct(row, actor, audienceKeys) {
+    if (isAdmin(actor)) return true;
+    if (!actor || actor.kind !== "employee") return false;
+    // A row raised before R3b stays admin-only. It never had an audience,
+    // so there is nobody to widen it to, and widening it to its team would
+    // hand six people a button they did not have yesterday.
+    if (Number(row.audience_set) !== 1) return false;
+    return audienceKeys.includes(conv.memberKeyOf(actor));
 }
 
 // The email, and what is NOT in it: no title, no message text, no file name,
 // no client name, no team name. "There is an escalation, open dChat." That
 // is the whole rule and this is the function it has to survive.
 async function tellThem(escalation, kinds) {
-    const empIds = await audienceFor();
-    if (!empIds.length) return [];
+    // R3b: the recorded audience of THIS escalation, not a list worked out
+    // from the settings. A client on it gets the socket event and no email:
+    // they have no employee record to read an address from, and the only
+    // mail a client gets about dChat comes from the invite and notification
+    // routes.
+    const keys = await audienceKeysOf(escalation);
+    if (!keys.length) return [];
+
+    const empIds = keys
+        .filter((k) => k.startsWith("e:"))
+        .map((k) => k.slice(2));
 
     // The socket first. It is what somebody with dChat open actually sees,
     // and it costs nothing when nobody is listening.
@@ -271,13 +415,21 @@ async function tellThem(escalation, kinds) {
         // So a tab does not pop a toast at the person who just raised it.
         raised_by_key: escalation.raised_by_key,
     };
-    bus.toTeam(escalation.team_id, kinds.team, payload);
-    bus.toMembers(empIds.map((id) => `e:${id}`), kinds.person, payload);
+    // R3b: NO MORE toTeam. Until now every escalation event went to the
+    // whole team, which was the right thing when the whole team could see
+    // every escalation and is a leak now that they cannot: a toast naming a
+    // reference is a toast about an escalation somebody is not on. The
+    // audience is told, and nobody else.
+    //
+    // The raiser is in the audience, so their own tab still learns the
+    // status changed; payload.raised_by_key is what stops it popping a
+    // toast at the person who pressed the button.
+    bus.toMembers(keys, kinds.person, payload);
 
-    if (!kinds.email) return empIds;
+    if (!kinds.email) return keys;
 
     const copy = String(await getSetting("escalation_email_copy") || "1");
-    if (copy !== "1") return empIds;
+    if (copy !== "1") return keys;
 
     let people = [];
     try {
@@ -285,7 +437,7 @@ async function tellThem(escalation, kinds) {
         people = (await dadmin.listLiveEmployees()).filter((p) => wanted.has(p.emp_id));
     } catch (e) {
         console.error("escalation email could not read the directory:", e.message);
-        return empIds;
+        return keys;
     }
 
     for (const person of people) {
@@ -304,7 +456,7 @@ async function tellThem(escalation, kinds) {
             console.error("escalation email could not be sent:", e.message);
         }
     }
-    return empIds;
+    return keys;
 }
 
 // ── Shaping a row for a screen ───────────────────────────────────────────
@@ -336,6 +488,14 @@ function present(row, actor, names) {
         // Only ever filled for scope 'resource'. Name and employee id, and
         // NO EMAIL: see peopleFor() below.
         resources: Array.isArray(row.resources) ? row.resources : [],
+        // R3b. Whether this row was raised under the audience rules at all.
+        // The screen says "the team can see this one" on an older
+        // escalation rather than claiming a list it does not have.
+        audience_set: Number(row.audience_set) === 1,
+        // WHO IT WENT TO. Employees only: see decorate(). A client reads
+        // their own escalation and never the internal recipient list, the
+        // same rule the internal notes follow.
+        sent_to: Array.isArray(row.sent_to) ? row.sent_to : [],
         conversation_id: row.conversation_id === null ? null : Number(row.conversation_id),
         conversation_name: row.conversation_name || null,
         conversation_kind: row.conversation_kind || null,
@@ -454,6 +614,48 @@ async function decorate(rows, actor) {
         }
     }
 
+    // WHO EACH ESCALATION WENT TO, for the people who may see that. One
+    // query for the whole page.
+    //
+    // EMPLOYEES ONLY. A client never learns who inside Dolluz was told, for
+    // the same reason they never learn an internal note exists: it is how
+    // the company organises itself and it is not theirs to read. Filtered
+    // here rather than in present(), so the names are never fetched for a
+    // client at all.
+    const told = actor && actor.kind === "employee"
+        ? rows.filter((r) => Number(r.audience_set) === 1).map((r) => Number(r.escalation_id))
+        : [];
+
+    if (told.length) {
+        try {
+            const sent = await q(
+                `SELECT escalation_id, member_key, reason
+                   FROM escalation_audience
+                  WHERE escalation_id IN (?)
+                  ORDER BY escalation_id, member_key`,
+                [told]
+            );
+            const whoTold = await namerFor([...new Set(sent.map((x) => x.member_key))]);
+            const byId = new Map();
+            for (const x of sent) {
+                const list = byId.get(Number(x.escalation_id)) || [];
+                list.push({
+                    // The key, not an employee id, because a client raiser
+                    // is on this list too and has no employee id. The screen
+                    // only ever draws the name and the reason.
+                    name: whoTold(x.member_key) || x.member_key,
+                    reason: x.reason,
+                });
+                byId.set(Number(x.escalation_id), list);
+            }
+            for (const r of rows) r.sent_to = byId.get(Number(r.escalation_id)) || [];
+        } catch (e) {
+            // A row that cannot list who it went to is still a row worth
+            // drawing, exactly like the resources above.
+            console.error("the escalation audience could not be read:", e.message);
+        }
+    }
+
     return names;
 }
 
@@ -472,27 +674,47 @@ async function decorate(rows, actor) {
 // Dolluz people who will work on it. Letting a client name another client
 // would be a way to find out who else is on a team.
 async function peopleFor(req, teamId) {
-    const id = Number(teamId);
-    if (!Number.isInteger(id) || id <= 0) return null;
+    // NO TEAM MEANS EVERY TEAM THIS PERSON IS IN. A resource escalation is
+    // about named people, not about a team, so the form does not ask which
+    // team first: it offers everybody this person may chat with. The wall
+    // is the same either way, because the list of teams is this request's
+    // own and never comes from the body.
+    let ids = req.teams;
+    const asked = String(teamId ?? "").trim();
+    if (asked) {
+        const id = Number(asked);
+        if (!Number.isInteger(id) || id <= 0) return null;
 
-    // THE TEAM IS CHECKED AGAINST THIS REQUEST, not taken on trust. A team
-    // id in a body is a team id somebody could change.
-    if (!req.teams.includes(id)) return null;
+        // THE TEAM IS CHECKED AGAINST THIS REQUEST, not taken on trust. A
+        // team id in a body is a team id somebody could change.
+        if (!req.teams.includes(id)) return null;
+        ids = [id];
+    }
+    if (!ids.length) return [];
 
     const rows = await q(
-        `SELECT emp_id
+        `SELECT emp_id, MIN(team_id) AS team_id
            FROM team_member
-          WHERE team_id = ?
+          WHERE team_id IN (?)
             AND member_type = 'employee'
             AND removed_time IS NULL
+          GROUP BY emp_id
           ORDER BY emp_id`,
-        [id]
+        [ids]
     );
     if (!rows.length) return [];
 
     const names = await namerFor(rows.map((r) => `e:${r.emp_id}`));
     return rows
-        .map((r) => ({ emp_id: r.emp_id, name: names(`e:${r.emp_id}`) || r.emp_id }))
+        .map((r) => ({
+            emp_id: r.emp_id,
+            name: names(`e:${r.emp_id}`) || r.emp_id,
+            // Which team the row is anchored to when this person is
+            // picked: see the raise route. Somebody in two of the
+            // caller's teams is anchored to the lower of them, so the
+            // answer does not change from one request to the next.
+            team_id: Number(r.team_id),
+        }))
         .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -596,11 +818,6 @@ router.post("/", handle(async (req, res) => {
     const conversationId = null;
     const messageId = null;
 
-    const teamId = Number(req.body?.team_id);
-    if (!Number.isInteger(teamId) || !req.teams.includes(teamId)) {
-        return bad(res, "Pick which team this is about.");
-    }
-
     // ── WHO IT IS FOR ────────────────────────────────────────────────────
     //
     //   general   Everyone mapped to that client's teams, plus admins.
@@ -611,10 +828,31 @@ router.post("/", handle(async (req, res) => {
     // has not been updated, and guessing on its behalf is how a resource
     // escalation quietly becomes a team one. The team id is still
     // required for all three: see handover 022 for why a general
-    // escalation still belongs to a team.
+    // escalation still carries a team.
     const scope = String(req.body?.scope || "").trim();
     if (!["general", "team", "resource"].includes(scope)) {
         return bad(res, "Say who this escalation is for.");
+    }
+
+    // ── WHICH TEAM ───────────────────────────────────────────────────────
+    //
+    // A GENERAL ESCALATION IS NOT ABOUT ONE TEAM, so the form does not ask
+    // for one and the body does not carry one. The row still gets a team,
+    // because every index and every scope check on this table starts with
+    // that column (handover 022). The server fills it with the raiser's
+    // own team rather than making somebody choose a team the escalation is
+    // not about. For the other two shapes it is a real answer and is
+    // checked against the teams this person is in.
+    let teamId = Number(req.body?.team_id);
+    const anchorsItself = scope === "general" || scope === "resource";
+    if (anchorsItself && !Number.isInteger(teamId)) {
+        teamId = req.teams.length ? Math.min(...req.teams) : NaN;
+        if (!Number.isInteger(teamId)) {
+            return bad(res, "You are not in a team yet, so there is nothing to raise this against.");
+        }
+    }
+    if (!Number.isInteger(teamId) || !req.teams.includes(teamId)) {
+        return bad(res, "Pick which team this is about.");
     }
 
     // The picked employees, checked against the team rather than taken as
@@ -632,7 +870,9 @@ router.post("/", handle(async (req, res) => {
             return bad(res, "Pick at least one person, or choose Team instead.");
         }
 
-        const allowed = await peopleFor(req, teamId);
+        // EVERYBODY THIS PERSON MAY CHAT WITH, across all of their teams,
+        // because a resource escalation names people rather than a team.
+        const allowed = await peopleFor(req);
         if (allowed === null) return bad(res, "Pick which team this is about.");
 
         const byId = new Set(allowed.map((p) => p.emp_id));
@@ -645,16 +885,49 @@ router.post("/", handle(async (req, res) => {
                 : `${unknown.length} of those people are not on that team. Pick from the list.`);
         }
         picked = wanted;
+
+        // The row is anchored to a team of the named people's own, when
+        // the body did not name one. Every index and every access check
+        // on this table starts with team_id (handover 022), so the row
+        // needs one; nobody is asked to choose it.
+        if (!Number.isInteger(Number(req.body?.team_id))) {
+            const first = allowed.find((p) => p.emp_id === picked[0]);
+            if (first && req.teams.includes(first.team_id)) teamId = first.team_id;
+        }
     }
+
+    // ── WHO IT GOES TO ───────────────────────────────────────
+    //
+    // R3b, and a different question from who it is ABOUT. Multi-select,
+    // which is sir's answer 1, and chosen from the one company-wide
+    // recipient list.
+    //
+    // A GENERAL ESCALATION IGNORES THIS FIELD rather than refusing it. It
+    // goes to the always-included person and nobody else, the screen locks
+    // the field, and a stale tab that still sends a list should not meet an
+    // error it cannot do anything about. planAudience is where that is
+    // enforced, so there is one place to read rather than two to keep in
+    // step.
+    const wantedTo = Array.isArray(req.body?.recipients) ? req.body.recipients : [];
+    const sendTo = [...new Set(
+        wantedTo.map((v) => String(v || "").trim().toUpperCase()).filter(Boolean)
+    )].slice(0, 50);
 
     const me = req.actor;
     const employee = me.kind === "employee";
 
+    const audience = await planAudience({
+        scope,
+        raiserKey: conv.memberKeyOf(me),
+        picked: sendTo,
+        resources: picked,
+    });
+
     const made = await q(
         `INSERT INTO escalation
-              (team_id, scope, conversation_id, message_id, title, urgency, status,
+              (team_id, scope, audience_set, conversation_id, message_id, title, urgency, status,
                raised_by_type, raised_by_emp_id, raised_by_client_user_id)
-         VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+         VALUES (?, ?, 1, ?, ?, ?, ?, 'open', ?, ?, ?)`,
         [
             teamId, scope, conversationId, messageId, title, urgency,
             employee ? "employee" : "client_user",
@@ -682,6 +955,20 @@ router.post("/", handle(async (req, res) => {
         );
     }
 
+    // The audience, written in one statement for the same reason the picks
+    // are: a half-written audience is an escalation half the people can see.
+    //
+    // IT IS WRITTEN EVEN WHEN IT HOLDS ONLY THE RAISER. audience_set is
+    // already 1 on the row above, and a row marked "raised under R3b" with
+    // no audience at all would be an escalation nobody including its author
+    // could open.
+    if (audience.length) {
+        await q(
+            "INSERT INTO escalation_audience (escalation_id, member_key, reason) VALUES ?",
+            [audience.map((a) => [id, a.member_key, a.reason])]
+        );
+    }
+
     // A COUNT, NOT THE NAMES. escalation_event is read by people reviewing
     // an incident and holds identifiers and counts, never anything that
     // reads as a detail about a person. The names are in
@@ -690,6 +977,11 @@ router.post("/", handle(async (req, res) => {
         from_message: false,
         scope,
         people: picked.length || undefined,
+        // How many it went to, and how many of those are a manager dChat
+        // worked out rather than somebody the raiser chose. Counts, never
+        // ids: see above.
+        told: audience.length,
+        managers: audience.filter((a) => a.reason === "manager").length || undefined,
     });
 
     const row = await load(req, id);
@@ -703,6 +995,8 @@ router.post("/", handle(async (req, res) => {
         urgency: row.urgency,
         scope,
         people: picked.length || undefined,
+        audience: audience.length,
+        managers: audience.filter((a) => a.reason === "manager").length || undefined,
         from_chat: Boolean(conversationId),
         notified: told.length,
     });
@@ -726,6 +1020,27 @@ router.get("/people", handle(async (req, res) => {
         return bad(res, "Pick one of your own teams first.");
     }
     res.json({ people });
+}));
+
+// ── GET /recipients ─────────────────────────────────────────
+// What the "Escalate to" checkboxes offer: the one company-wide list, with
+// the always-included people marked so the form can lock them on a general
+// escalation and pre-tick them on the other two.
+//
+// DECLARED BEFORE GET /:id, for the same reason /people is: Express matches
+// in order and "/recipients" would otherwise be read as an escalation id.
+//
+// NAME, EMPLOYEE ID AND POSITION. No email, ever. A client raises
+// escalations too and reads this list to choose who to send one to, and the
+// member list already refuses to send a client an address.
+router.get("/recipients", handle(async (req, res) => {
+    const people = await recipients.listRecipients();
+    res.json({
+        recipients: people,
+        // Said rather than left for the screen to work out from the flag,
+        // because "who is locked on" is a rule and not a property of a row.
+        always: people.filter((p) => p.always_included).map((p) => p.emp_id),
+    });
 }));
 
 // ── GET /:id ─────────────────────────────────────────────────────────────
@@ -816,6 +1131,13 @@ router.get("/:id", handle(async (req, res) => {
         notes,
         can: {
             administer: isAdmin(req.actor),
+            // R3b, sir's answer 5. Acknowledge and resolve are no longer
+            // the same button as owner, reopen and the internal notes: the
+            // people this escalation was sent to may do the first two and
+            // not the last three. The screen draws them from here rather
+            // than from the role, so a recipient who is not an admin sees
+            // the two buttons they actually have.
+            act: mayAct(row, req.actor, await audienceKeysOf(row, { forActing: true })),
             // Anything a user can create they can cancel. The person who
             // raised it may withdraw it while it is still open and nobody
             // has picked it up.
@@ -854,7 +1176,9 @@ router.delete("/:id", handle(async (req, res) => {
         minutes: minutesSince(row.raised_time),
     });
 
-    bus.toTeam(row.team_id, "escalation:updated", {
+    // The audience, not the team. R3b: see the note in tellThem. The people
+    // who were told it was raised are the people who are told it is gone.
+    bus.toMembers(await audienceKeysOf(row), "escalation:updated", {
         escalation_id: Number(row.escalation_id),
         reference: referenceOf(row.escalation_id),
         team_id: Number(row.team_id),
@@ -866,9 +1190,27 @@ router.delete("/:id", handle(async (req, res) => {
     res.json({ ok: true });
 }));
 
-// Everything below this line is an admin act. One middleware rather than a
-// check at the top of six routes, because the seventh is the one somebody
-// forgets.
+// Everything below this line is an act on somebody else's escalation. One
+// middleware rather than a check at the top of six routes, because the
+// seventh is the one somebody forgets.
+//
+// TWO MIDDLEWARES NOW, AND THE DIFFERENCE IS SIR'S ANSWER 5.
+//
+//   requireAdmin   setting an owner, reopening, and the internal notes.
+//                  Still a dChat Admin only. None of these was asked for
+//                  and a permission change that was not asked for is the
+//                  kind that hands somebody a button by accident.
+//
+//   requireActor   acknowledging and resolving. A dChat Admin, OR anybody
+//                  on this escalation's audience: the Escalate To people
+//                  and the managers dChat worked out. That is the whole
+//                  point of R3b, and an escalation sent to two people who
+//                  then cannot acknowledge it is an escalation sent to
+//                  nobody.
+//
+// requireActor has to LOAD THE ROW to answer, which requireAdmin does not,
+// so it leaves the loaded row on the request rather than making the route
+// read it a second time.
 function requireAdmin(req, res, next) {
     if (!isAdmin(req.actor)) {
         // 404 for a client, because the existence of the route is not their
@@ -880,10 +1222,48 @@ function requireAdmin(req, res, next) {
     next();
 }
 
-// ── POST /:id/acknowledge ────────────────────────────────────────────────
-router.post("/:id/acknowledge", requireAdmin, handle(async (req, res) => {
+// NOT wrapped in handle(): that helper takes (req, res) and would drop
+// next, and a middleware that never calls next is a route that hangs.
+const requireActor = (req, res, next) => {
+    Promise.resolve(gateActor(req, res, next)).catch((e) => {
+        console.error(`escalations gate ${req.method} ${req.path} failed:`, e.message);
+        if (!res.headersSent) {
+            res.status(503).json({ message: "Could not do that. Try again shortly." });
+        }
+    });
+};
+
+async function gateActor(req, res, next) {
+    // Through the wall first. Somebody who may not SEE it gets the same 404
+    // as somebody asking about an id that does not exist, before any
+    // question about what they may do to it is even asked.
     const row = await load(req, req.params.id);
     if (!row) return missing(res);
+
+    const audience = await audienceKeysOf(row, { forActing: true });
+    if (!mayAct(row, req.actor, audience)) {
+        // A CLIENT GETS A 404, EVEN FOR AN ESCALATION THEY CAN READ. The
+        // existence of this route is not their business, which is the rule
+        // the whole file follows, and acknowledging or resolving is Dolluz
+        // work: a client never sees either button. They lose nothing by the
+        // 404 and it keeps one answer for "may a client do this" rather than
+        // one per route.
+        if (req.actor.kind === "client") return missing(res);
+        return res.status(403).json({
+            message: row.audience_set
+                ? "This escalation was not sent to you. Only the people on it, or a dChat admin, can do that."
+                : "Only a dChat admin can do that.",
+        });
+    }
+
+    req.escalation = row;
+    req.escalationAudience = audience;
+    next();
+}
+
+// ── POST /:id/acknowledge ────────────────────────────────────────────────
+router.post("/:id/acknowledge", requireActor, handle(async (req, res) => {
+    const row = req.escalation;
     if (row.status !== "open") {
         return bad(res, "That escalation has already been picked up.");
     }
@@ -969,9 +1349,8 @@ router.post("/:id/owner", requireAdmin, handle(async (req, res) => {
 // conversation the escalation came from. That is the only thing on this
 // screen a client reads, and it is why it is required: closing somebody's
 // escalation without telling them what happened is closing it at them.
-router.post("/:id/resolve", requireAdmin, handle(async (req, res) => {
-    const row = await load(req, req.params.id);
-    if (!row) return missing(res);
+router.post("/:id/resolve", requireActor, handle(async (req, res) => {
+    const row = req.escalation;
     if (row.status === "resolved") return bad(res, "That escalation is already resolved.");
 
     const resolution = text(req.body?.resolution_note, MAX_RESOLUTION);
@@ -991,32 +1370,33 @@ router.post("/:id/resolve", requireAdmin, handle(async (req, res) => {
 
     await note(row.escalation_id, "resolved", req.actor);
 
-    // The system message. Posted only when the escalation came from a
-    // conversation: one raised from the Escalations page has no room to post
-    // it in, and inventing one would be a conversation nobody started.
-    if (row.conversation_id) {
-        const body = `${referenceOf(row.escalation_id)} resolved: ${resolution}`;
-        const made = await q(
-            `INSERT INTO message
-                  (conversation_id, sender_type, kind, body_html, body_text)
-             VALUES (?, 'system', 'system', ?, ?)`,
-            [row.conversation_id, msg.renderBody(body), body]
-        );
-        await q(
-            `UPDATE conversation SET last_message_id = ?, last_message_time = NOW(3)
-              WHERE conversation_id = ?`,
-            [made.insertId, row.conversation_id]
-        );
-        bus.toMembers(await msg.audienceOf(row.conversation_id), "message:new", {
-            conversation_id: Number(row.conversation_id),
-            message_id: Number(made.insertId),
-            parent_message_id: null,
-        });
-    }
+    // AN ESCALATION NO LONGER WRITES INTO A CHAT, and this is where it used
+    // to. R3b removes it.
+    //
+    // Until now, resolving an escalation that had been raised from a chat
+    // posted "ESC-062 resolved: <the resolution note>" into that chat as a
+    // system message. It was written for the frozen F2 screen's own label,
+    // "shared in the chat", and it was wrong in two ways that only showed up
+    // once somebody read a real one:
+    //
+    //   1. IT PUT THE RESOLUTION NOTE IN FRONT OF EVERYBODY IN THE ROOM.
+    //      A DM between two people would carry the words somebody typed into
+    //      an escalation about a third, and an escalation is now sent to a
+    //      named audience precisely so that it is not read by the room.
+    //
+    //   2. A room is not where an escalation lives. It has its own page,
+    //      its own timeline and its own notification; a line in a chat was
+    //      a fourth copy of the status, and the one nobody could correct.
+    //
+    // The resolution note is still REQUIRED, and the person who raised it
+    // still reads it: on the escalation, where the rest of it is.
+    //
+    // Nothing here posts a message, and the test in
+    // server/setup/__tests__/r3b.test.js asserts that this file writes no
+    // row into the message table at all, so it cannot quietly come back.
 
     await logIt(req, row, "escalation_resolved", {
         minutes: minutesSince(row.raised_time),
-        told_in_chat: Boolean(row.conversation_id),
     });
 
     const fresh = await load(req, row.escalation_id);

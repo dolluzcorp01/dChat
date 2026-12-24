@@ -122,7 +122,13 @@ test("dadmin.js never names a forbidden employee column", () => {
         "ctc", "dob", "gender", "nationality", "blood_group",
         "personal_email", "emp_mobile_no", "emp_alternate_mobile_no",
         "curr_addr_line1", "perm_addr_line1", "internal_notes",
-        "resume_file_path", "reporting_manager", "joining_date",
+        // reporting_manager CAME OUT of this list in the change that started
+        // reading it, which is handover 025 and R3b. One employee id, saying
+        // who this person reports to, read only when a resource escalation
+        // is raised so that it also reaches the manager of each person it
+        // names. SELECT only, and dChat cannot write a character of it. It
+        // is named in exactly one function, managersOf.
+        "resume_file_path", "joining_date",
         "ec1_phone", "ec2_phone", "ec3_phone",
     ];
 
@@ -227,7 +233,7 @@ test("every shared-table statement in dadmin.js is scoped to the dChat app key",
 // out of handover 005 and 009 and compares them with the module's own list.
 // It is the test that would have caught the Apps tile problem the day the
 // grant was written, rather than a step later.
-test("the granted column list matches handover 005, 009 and 010 exactly", () => {
+test("the granted column list matches handover 005, 009, 010 and 025 exactly", () => {
     const sqlDir = path.join(repoRoot, "sql", "handover");
     const columnsIn = (fileName) => {
         const text = fs.readFileSync(path.join(sqlDir, fileName), "utf8");
@@ -246,6 +252,7 @@ test("the granted column list matches handover 005, 009 and 010 exactly", () => 
         ...columnsIn("005_dadmin_grants.sql"),
         ...columnsIn("009_dadmin_app_columns_grant.sql"),
         ...columnsIn("010_dadmin_account_pass_grant.sql"),
+        ...columnsIn("025_dadmin_reporting_manager_grant.sql"),
     ].sort();
 
     assert.deepEqual(

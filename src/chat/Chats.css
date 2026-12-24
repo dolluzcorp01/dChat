@@ -733,10 +733,26 @@
     cursor: pointer;
 }
 
+/* R3b, BIG 3, item 1. THE BAR IS ANCHORED TO THE BUBBLE AND NOT TO THE ROW.
+   It used to be absolute inside .dz-message, which is the full width of the
+   message area and starts at the top of the row: top: -10px put the bar over
+   the message ABOVE, on top of its time and its "Seen by" line. .dz-message-main
+   wraps the bubble and this bar and nothing else, so -18px now lands in the
+   margin between the two messages, which is empty by design: see the
+   margin-top rules further down. */
+.dz-message-main {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    max-width: 100%;
+}
+
 .dz-message-tools {
     position: absolute;
-    top: -10px;
+    top: -18px;
     right: var(--dz-space-2);
+    /* Above the bubble and above the watermark, and below an open menu. */
+    z-index: 3;
     display: none;
     align-items: center;
     gap: 2px;
@@ -747,7 +763,11 @@
     box-shadow: var(--dz-shadow-1);
 }
 
-.dz-message:hover .dz-message-tools,
+/* THE ROW'S OWN :hover IS GONE FROM THIS RULE. Hovering anywhere on the line
+   - the empty space beside a short message, the name, the time - used to pop
+   the bar. is-tools-open is set by MessageList from the pointer entering the
+   bubble itself. :focus-within stays, because a keyboard reaching a button
+   inside a hidden bar has to be able to see where it got to. */
 .dz-message:focus-within .dz-message-tools,
 .dz-message.is-tools-open .dz-message-tools {
     display: flex;
@@ -1228,6 +1248,18 @@
     align-items: flex-end;
 }
 
+/* ROOM FOR THE HOVER BAR, which hangs 18px above the bubble. Every message
+   gets it, grouped ones included, because a grouped message has no header
+   above it and the bar would otherwise reach into the message before it.
+   An ungrouped message keeps its larger gap on top of this. */
+.dz-message {
+    margin-top: 20px;
+}
+
+.dz-message:first-child {
+    margin-top: 0;
+}
+
 .dz-message.has-mention {
     background: transparent;
     box-shadow: none;
@@ -1356,6 +1388,31 @@
     font-size: var(--dz-text-sm);
     color: var(--dz-muted);
     line-height: 1.4;
+}
+
+/* THE ROOM MENU, COMPACT. An icon and two or three words a line, the way
+   every chat app draws this menu. Narrow, because there is nothing in it
+   that needs 290 pixels any more. */
+.dz-menu--compact {
+    width: 208px;
+}
+
+.dz-menu--compact button {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    font-weight: 500;
+}
+
+.dz-menu--compact button svg {
+    flex: 0 0 auto;
+    width: 17px;
+    height: 17px;
+    color: var(--dz-muted);
+}
+
+.dz-menu--compact button.is-danger svg {
+    color: var(--dz-red);
 }
 
 /* ---- the composer, as the frozen screen draws it ----------------------- */
@@ -2323,6 +2380,29 @@
     height: 6px;
 }
 
+/* ROOM ABOVE EVERY MESSAGE FOR ITS OWN TOOLBAR, not just the first.
+   The bar is 32px tall and hangs 2px above the message, so it needs 34
+   pixels of empty space over the top edge. Messages were 12px apart when
+   they were from different people and 20px when they were grouped, so
+   the bar landed on the message above and over its time and Seen line.
+
+   THE SPACE IS RESERVED RATHER THAN TAKEN. Growing the gap only while
+   the bar is out would make the whole conversation jump every time the
+   pointer rested on a message, which is worse than the overlap it fixes.
+   Both selectors are written out because the grouped and ungrouped rules
+   further up are more specific than a bare .dz-message. */
+.dz-message,
+.dz-message:not(.is-grouped) {
+    margin-top: 36px;
+}
+
+/* The first one needs none of it: the scroller's own padding below
+   already holds the bar, and a gap at the very top of a conversation
+   reads as something missing. */
+.dz-message:first-child {
+    margin-top: 0;
+}
+
 /* Room above the first message for its own toolbar. Without it the bar
    on the top message is drawn off the top of the scroller and half of it
    cannot be clicked. */
@@ -2774,4 +2854,163 @@ body.dz-away .dz-shield > *:not(.dz-away-note) {
 
 body.dz-away .dz-away-note {
     display: block;
+}
+
+/* ===========================================================================
+   R3b, BIG 2: WHO IS IN THIS CHAT
+
+   The panel that lists the members and lets the right people change them.
+   It reuses .dz-people and .dz-person from the start-a-conversation dialog,
+   so a row of people looks the same wherever it is drawn; what is added here
+   is the row having a button on the end of it, and the two actions that sit
+   under the list.
+   =========================================================================== */
+
+.dz-people--in li {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding-right: var(--dz-space-2);
+    border-bottom: 1px solid var(--dz-line);
+}
+
+.dz-people--in li:last-child {
+    border-bottom: 0;
+}
+
+/* The row is a span here rather than a label, because there is nothing to
+   tick: it grows to fill the line so the Remove button stays on the right. */
+.dz-people--in .dz-person {
+    flex: 1 1 auto;
+    border-bottom: 0;
+}
+
+/* What the rules of this room are, in a sentence, above the list. */
+.dz-people-rule {
+    margin: 0 0 var(--dz-space-3);
+}
+
+/* Add people, and Rename. Full width and left aligned, so they read as two
+   things you can do to the list rather than as a pair of form buttons. */
+.dz-people-action {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    width: 100%;
+    margin-top: var(--dz-space-3);
+    justify-content: flex-start;
+}
+
+.dz-people-rename {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+}
+
+.dz-people-rename .dz-input {
+    flex: 1 1 auto;
+}
+
+
+/* ===========================================================================
+   R3b, BIG 3: dChat's OWN MESSAGE MENU
+
+   Opened by the three-dot button on the hover bar, or by a right click on a
+   bubble. position: fixed and placed where the pointer was, because the
+   message list is a scroller: an absolutely positioned menu inside it would
+   be clipped by the first message near either end.
+   =========================================================================== */
+
+.dz-msg-menu {
+    position: fixed;
+    z-index: 40;
+    min-width: 212px;
+    padding: var(--dz-space-1);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    box-shadow: var(--dz-shadow-2);
+    /* The watermark does not tile across a menu, and nor does the blur: the
+       menu is chrome, not message text. */
+    background-image: none;
+    user-select: none;
+}
+
+.dz-msg-menu button[role="menuitem"] {
+    display: block;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--dz-radius-sm);
+    background: none;
+    color: var(--dz-ink);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    text-align: left;
+    cursor: pointer;
+}
+
+.dz-msg-menu button[role="menuitem"]:hover,
+.dz-msg-menu button[role="menuitem"]:focus-visible {
+    background: var(--dz-surface-2);
+}
+
+.dz-msg-menu button[role="menuitem"].is-danger {
+    color: var(--dz-danger, #B3261E);
+}
+
+/* The one-press emoji row, at the top where a reaction is reached for most. */
+.dz-msg-menu-react {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px 4px var(--dz-space-1);
+    border-bottom: 1px solid var(--dz-line);
+    margin-bottom: var(--dz-space-1);
+}
+
+/* What "More" opens: the facts about this message. */
+.dz-msg-menu-info {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 2px var(--dz-space-2);
+    margin: var(--dz-space-1) 0 0;
+    padding: var(--dz-space-2) 10px 0;
+    border-top: 1px solid var(--dz-line);
+    font-size: var(--dz-text-xs);
+}
+
+.dz-msg-menu-info dt {
+    color: var(--dz-faint);
+}
+
+.dz-msg-menu-info dd {
+    margin: 0;
+    color: var(--dz-ink);
+}
+
+/* ===========================================================================
+   R3b add-on: THE AWAY NOTE STAYS READABLE
+
+   The note was already outside the blur - the rule blurs every child of the
+   shield EXCEPT this one - and it still looked blurred, because it had no
+   background of its own and nine pixels of smeared conversation showed
+   straight through the text. It is a card now: paper behind it, a border,
+   and a shadow to lift it off what is behind.
+   =========================================================================== */
+
+.dz-away-note {
+    width: fit-content;
+    max-width: 80%;
+    margin-left: auto;
+    margin-right: auto;
+    padding: var(--dz-space-3) var(--dz-space-4);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    box-shadow: var(--dz-shadow-2);
+    color: var(--dz-ink);
+    /* The watermark tiles across the message area behind it; it has no
+       business showing through the one thing that has to stay legible. */
+    background-image: none;
 }

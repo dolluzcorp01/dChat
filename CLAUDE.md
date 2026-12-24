@@ -59,6 +59,11 @@ They say nothing about how to do the work, and by the time you read one I have
 already done what it asks of me. Ignore the word and read the rest.
 
 ## Working rules
+- **IMPLEMENT ONLY. No smoke runs, no screenshots, no full test suites
+  unless I ask for them.** Lint and the build must pass, and that is the
+  bar before you report. I test by hand. One full smoke run only, before a
+  push at the end of a phase. This rule wins over the screenshot and smoke
+  rules further down.
 - Plan first, code second. Send the plan and wait for "OK" before coding.
 - Small commits on branch feature/dchat. No push to production, no deploy, until Shoban says so.
 - **Never push. Never open a pull request. Never merge.** Local work stays local. Commit only when asked.
@@ -72,8 +77,9 @@ already done what it asks of me. Ignore the word and read the rest.
 - My laptop is slow. Reuse a few browser tabs for testing instead of opening new ones.
 - After any change, report in this format: "I changed X on page Y (User side or Admin side). Log in as Z. Test it like this: 1, 2, 3."
 - Never claim something works because tests pass. Open the screen and check the real behaviour.
-- **Every UI change is reported with screenshots of the real screen, in the
-  state I will see it. A measurement is not proof.** Take them with
+- **Screenshots only when I ask for them** - see the implement-only rule at
+  the top of this section. When I do ask: they are of the real screen, in the
+  state I will see it, and a measurement is not proof. Take them with
   `npm run shots` or the same way, at 1920x1080, 1366x768 and 125% zoom, in
   every state the thing has: open, closed, hovered, empty, failed. Look at
   them yourself before reporting, and list the files. They go in
@@ -84,8 +90,10 @@ already done what it asks of me. Ignore the word and read the rest.
 
 ## Quality rules
 - There is a Playwright smoke test in the repo, `npm run test:smoke`. It drives the real app in a browser with two accounts, staff and client, whose logins come from a seed or fixture file and are never real passwords. It checks the basics: sign-in (empty form = button disabled, no error on load, autofill enables it, wrong password shows an error, sign-out ends the session), send/edit/delete a message with both sides seeing it live, hover a message and move to the toolbar to add and remove a reaction, upload/preview/download/delete a file, the unread badge on the Chats rail and in the tab title clearing when read, raise/acknowledge/resolve an escalation with its badges and toast, every disabled button saying what is missing, and a pointer cursor on everything clickable.
-- Run `npm run test:smoke` before every report. A report with a failing smoke test is not done.
+- Run `npm run test:smoke` when I ask, and once before a push at the end of
+  a phase. Not before every report: see the implement-only rule above.
 - Every new feature adds its own smoke step in the same round it is built.
+  The step is written then, even though it is not run then.
 - Keep rounds small: at most 3 BIG items per round unless I say otherwise.
 - **Small changes ride along with the next big round**, as add-ons on top of
   those 3 big items, rather than becoming a round of their own. A one line

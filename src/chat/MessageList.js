@@ -44,6 +44,13 @@ const QUICK = ["✅", "\u{1F44D}", "\u{1F64F}", "\u{1F440}"];
 // Short enough that it is gone by the time you have looked away, long
 // enough to cross two pixels of air and to come back from an overshoot.
 const TOOLS_LINGER_MS = 300;
+// AND HOW LONG THE POINTER HAS TO STAY before it appears. Reading a long
+// conversation means the pointer crosses a dozen messages on its way
+// somewhere, and a bar that flashed up on each of them turned reading
+// into a light show. A second of stillness says "I mean this message".
+// A right click and the three-dot button do not wait: those are asked
+// for, not passed over.
+const TOOLS_DWELL_MS = 1000;
 // A press this long on a touch screen means "I want to do something to
 // this message", the same as everywhere else on a phone.
 const LONG_PRESS_MS = 450;
@@ -100,8 +107,54 @@ export default function MessageList({
     // sir's answer 5. It costs something real: nobody can copy a
     // reference number out of a message either. The box you type in is
     // NOT covered, so a draft is still yours to copy.
-    const { viewer } = useSession();
+    const { viewer, messageEditWindowHours } = useSession();
     const shield = watermarkStyle(viewer);
+
+    // ── HOW LONG A MESSAGE MAY BE EDITED FOR ────────────────────
+    //
+    // R3b, BIG 3, item 4. The edit route has always refused a message older
+    // than this window; the screen did not know about it, so Edit was
+    // offered on every message of your own, the box opened, you typed, and
+    // Save said no. The button is now simply absent once the window has
+    // passed - in the hover bar, in the three-dot menu and in the right
+    // click menu, all three of which read this one function.
+    //
+    // NO ALERT AND NO DISABLED BUTTON. CLAUDE.md asks that a disabled button
+    // says what is missing, and nothing is missing here: the time has gone.
+    // A greyed-out Edit on a message from last week is a button explaining a
+    // rule nobody needs explained.
+    //
+    // 0 HOURS MEANS EDITING IS OFF, which is what the setting means to the
+    // server, so it is honoured here rather than read as "no limit".
+    const canEditNow = useCallback((message) => {
+        const hours = Number(messageEditWindowHours);
+        if (!Number.isFinite(hours) || hours <= 0) return false;
+        if (!message || !message.created_time) return false;
+        // A message still on its way has no server time to measure, and it
+        // is going to be the newest thing in the room anyway.
+        if (message.pending) return true;
+        const age = Date.now() - new Date(message.created_time).getTime();
+        return age <= hours * 60 * 60 * 1000;
+    }, [messageEditWindowHours]);
+
+    // ── dChat's OWN MESSAGE MENU ────────────────────────────
+    //
+    // R3b, BIG 3, items 2 and 3. The three-dot button on the hover bar used
+    // to be a decoration: a span with an icon in it and nothing behind it.
+    // It opens this. So does a RIGHT CLICK on the bubble, which until now
+    // did nothing at all except cancel the browser's own menu.
+    //
+    // ONE MENU, TWO WAYS IN, and that is the point: the three-dot and the
+    // right click show the same list, so there is nothing to discover twice.
+    //
+    // NO COPY IN IT. Copying is blocked over the messages for everybody,
+    // which is R6 and sir's answer 5, and a Copy item in the app's own menu
+    // would be the one place that rule was quietly lifted.
+    //
+    // { id, at: { x, y } } or null. The position is where the pointer was,
+    // because a menu that opens somewhere else is a menu you have to go and
+    // find.
+    const [menu, setMenu] = useState(null);
 
     const endRef = useRef(null);
     const scrollRef = useRef(null);
@@ -169,9 +222,17 @@ export default function MessageList({
     // keyboard.
     const [openTools, setOpenTools] = useState(null);
     const hideTimer = useRef(null);
+    const showTimer = useRef(null);
     const pressTimer = useRef(null);
+    // The open menu itself, so a press inside it is told apart from a
+    // press somewhere else on the page.
+    const menuRef = useRef(null);
 
     const showTools = useCallback((id) => {
+        if (showTimer.current) {
+            clearTimeout(showTimer.current);
+            showTimer.current = null;
+        }
         if (hideTimer.current) {
             clearTimeout(hideTimer.current);
             hideTimer.current = null;
@@ -179,7 +240,22 @@ export default function MessageList({
         setOpenTools(id);
     }, []);
 
+    // The waiting version, for a pointer that is only passing through.
+    // Whatever was counting down for another message is dropped, so
+    // sweeping across five bubbles starts the clock once, on the last.
+    const showToolsAfterDwell = useCallback((id) => {
+        if (showTimer.current) clearTimeout(showTimer.current);
+        showTimer.current = setTimeout(() => {
+            showTimer.current = null;
+            showTools(id);
+        }, TOOLS_DWELL_MS);
+    }, [showTools]);
+
     const hideToolsSoon = useCallback(() => {
+        if (showTimer.current) {
+            clearTimeout(showTimer.current);
+            showTimer.current = null;
+        }
         if (hideTimer.current) clearTimeout(hideTimer.current);
         hideTimer.current = setTimeout(() => {
             hideTimer.current = null;
@@ -224,17 +300,65 @@ export default function MessageList({
     // Nothing left running after the list goes away.
     useEffect(() => () => {
         if (hideTimer.current) clearTimeout(hideTimer.current);
+        if (showTimer.current) clearTimeout(showTimer.current);
         if (pressTimer.current) clearTimeout(pressTimer.current);
     }, []);
 
     // Escape puts the bar away, which is what Escape does everywhere else
     // in this app, and it is the only way out for somebody on a phone who
-    // opened it by accident.
+    // opened it by accident. The menu goes first if one is open, so one
+    // press closes one thing.
     const onToolsKeyDown = useCallback((e) => {
         if (e.key === "Escape") {
+            if (menu) { setMenu(null); return; }
             if (hideTimer.current) clearTimeout(hideTimer.current);
             setOpenTools(null);
         }
+    }, [menu]);
+
+    // A click anywhere else closes the menu, and so does Escape from
+    // wherever the focus is. Listened for on the document rather than on a
+    // backdrop element, because a backdrop over the messages would be a
+    // second thing swallowing clicks and would have to be undone for the
+    // scroll wheel.
+    useEffect(() => {
+        if (!menu) return undefined;
+        const shut = () => setMenu(null);
+        // A press ON the menu is the person using it, not leaving it, so it
+        // must not close it: "More" opens the facts about the message in
+        // place, and a closing press would shut the menu the same instant.
+        const shutIfOutside = (e) => {
+            const box = menuRef.current;
+            if (box && e.target instanceof Node && box.contains(e.target)) return;
+            setMenu(null);
+        };
+        const onKey = (e) => { if (e.key === "Escape") setMenu(null); };
+        // capture: true, so a click on something that stops propagation
+        // still closes it.
+        document.addEventListener("mousedown", shutIfOutside, true);
+        document.addEventListener("keydown", onKey);
+        window.addEventListener("resize", shut);
+        // Scrolling the list under an open menu would leave it pointing at
+        // a different message, so it closes.
+        const box = scrollRef.current;
+        if (box) box.addEventListener("scroll", shut);
+        return () => {
+            document.removeEventListener("mousedown", shutIfOutside, true);
+            document.removeEventListener("keydown", onKey);
+            window.removeEventListener("resize", shut);
+            if (box) box.removeEventListener("scroll", shut);
+        };
+    }, [menu]);
+
+    // Where a menu opens. Kept inside the window: a right click near the
+    // bottom of the screen would otherwise open a menu below the fold, and
+    // a menu you have to scroll to is a menu that is not there.
+    const openMenuAt = useCallback((id, e) => {
+        const width = 232;
+        const height = 268;
+        const x = Math.min(Math.max(8, e.clientX), Math.max(8, window.innerWidth - width - 8));
+        const y = Math.min(Math.max(8, e.clientY), Math.max(8, window.innerHeight - height - 8));
+        setMenu({ id, at: { x, y } });
     }, []);
 
     // The unread divider goes above the first message the reader has not
@@ -336,8 +460,16 @@ export default function MessageList({
                                button inside a hidden bar cannot be
                                focused into existence. */
                             tabIndex={message.deleted ? undefined : 0}
-                            onMouseEnter={() => showTools(message.message_id)}
-                            onMouseLeave={hideToolsSoon}
+                            /* THE HOVER MOVED OFF THE ROW AND ONTO THE
+                               BUBBLE, which is R3b BIG 3 item 1. It used to
+                               be onMouseEnter on this element: the row is
+                               the full width of the message area, so moving
+                               the pointer anywhere on that line - the empty
+                               space beside a short message, the name, the
+                               time - popped the toolbar of a message you
+                               were not pointing at. The handlers are on
+                               .dz-message-main below, which is exactly the
+                               bubble and the bar above it. */
                             onFocus={() => showTools(message.message_id)}
                             onBlur={(e) => {
                                 // Only when focus has actually left this
@@ -368,6 +500,26 @@ export default function MessageList({
                                 </div>
                             )}
 
+                            <div
+                                className="dz-message-main"
+                                onMouseEnter={() => showToolsAfterDwell(message.message_id)}
+                                onMouseLeave={hideToolsSoon}
+                                /* RIGHT CLICK OPENS dChat's OWN MENU.
+                                   R6 cancels the browser's menu over the
+                                   messages so that Copy image and Save as
+                                   are not offered; until now that left a
+                                   right click doing nothing at all, which
+                                   reads as the app being broken. It now
+                                   does what a right click does in every
+                                   other chat app: the same list as the
+                                   three-dot button. */
+                                onContextMenu={(e) => {
+                                    e.preventDefault();
+                                    if (message.deleted) return;
+                                    showTools(message.message_id);
+                                    openMenuAt(message.message_id, e);
+                                }}
+                            >
                             <div className="dz-message-body">
                                 {message.deleted ? (
                                     <p className="dz-message-gone">This message was deleted.</p>
@@ -458,7 +610,13 @@ export default function MessageList({
                                 </div>
                             )}
 
-                            {!message.deleted && (
+                            {/* ONE SET OF EMOJI AT A TIME. The hover bar
+                                and the menu both carry the quick reactions,
+                                so while the menu is open for this message
+                                the bar goes away: two rows of the same four
+                                faces, one on top of the other, read as the
+                                app having opened twice. */}
+                            {!message.deleted && !(menu && menu.id === message.message_id) && (
                                 <div className="dz-message-tools" role="group" aria-label="Message actions">
                                     {canPost && (
                                         <div className="dz-quick">
@@ -498,7 +656,9 @@ export default function MessageList({
                                         and nowhere else, so a message no
                                         longer carries one with it. */}
 
-                                    {mine && canPost && (
+                                    {/* Only while it can still be edited.
+                                        See canEditNow at the top. */}
+                                    {mine && canPost && canEditNow(message) && (
                                         <button
                                             type="button"
                                             className="dz-icon-button dz-icon-button--sm"
@@ -524,11 +684,115 @@ export default function MessageList({
                                         </button>
                                     )}
 
-                                    <span className="dz-icon-button dz-icon-button--sm is-static" aria-hidden="true">
-                                        <FiMoreHorizontal />
-                                    </span>
+                                    {/* NO LONGER A DECORATION. This was a
+                                        span with an icon in it and nothing
+                                        behind it, which is BIG 3 item 2. */}
+                                    <button
+                                        type="button"
+                                        className="dz-icon-button dz-icon-button--sm"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            openMenuAt(message.message_id, e);
+                                        }}
+                                        aria-haspopup="menu"
+                                        aria-expanded={menu && menu.id === message.message_id ? "true" : "false"}
+                                        title="More"
+                                    >
+                                        <FiMoreHorizontal aria-hidden="true" />
+                                        <span className="dz-visually-hidden">More</span>
+                                    </button>
                                 </div>
                             )}
+
+                            {/* dChat's OWN MESSAGE MENU. Opened by the
+                                three-dot button above or by a right click
+                                on the bubble, and the same list either way.
+                                position: fixed, placed where the pointer
+                                was, so it is not clipped by the scroller.
+
+                                NO COPY ITEM. See the note on `menu` at the
+                                top of this file. */}
+                            {menu && menu.id === message.message_id && !message.deleted && (
+                                <div
+                                    className="dz-msg-menu"
+                                    role="menu"
+                                    aria-label="Message actions"
+                                    ref={menuRef}
+                                    style={{ top: menu.at.y, left: menu.at.x }}
+                                >
+                                    {canPost && (
+                                        <div className="dz-msg-menu-react" role="group" aria-label="React">
+                                            {QUICK.map((emoji) => (
+                                                <button
+                                                    type="button"
+                                                    key={emoji}
+                                                    className="dz-icon-button dz-icon-button--sm"
+                                                    onClick={() => { setMenu(null); onReact(message, emoji); }}
+                                                    title={`React ${emoji}`}
+                                                >
+                                                    <span aria-hidden="true">{emoji}</span>
+                                                    <span className="dz-visually-hidden">React {emoji}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    )}
+
+                                    {!isThread && canPost && (
+                                        <button type="button" role="menuitem"
+                                            onClick={() => { setMenu(null); onReply(message); }}>
+                                            Reply in a thread
+                                        </button>
+                                    )}
+
+                                    {mine && canPost && canEditNow(message) && (
+                                        <button type="button" role="menuitem"
+                                            onClick={() => { setMenu(null); onEdit(message); }}>
+                                            Edit
+                                        </button>
+                                    )}
+
+                                    {(mine || onDelete.canAlways) && (
+                                        <button type="button" role="menuitem" className="is-danger"
+                                            onClick={() => { setMenu(null); onDelete(message); }}>
+                                            {mine ? "Delete" : "Delete as an admin"}
+                                        </button>
+                                    )}
+
+                                    {/* "More" is the one item that does not
+                                        close the menu: it opens the detail
+                                        underneath, which is what somebody
+                                        wanted to know. Sent, edited, seen -
+                                        the three facts the bubble has room
+                                        for only one of. */}
+                                    <button type="button" role="menuitem"
+                                        aria-expanded={menu.more ? "true" : "false"}
+                                        onClick={() => setMenu((was) => was && { ...was, more: !was.more })}>
+                                        {menu.more ? "Less" : "More"}
+                                    </button>
+
+                                    {menu.more && (
+                                        <dl className="dz-msg-menu-info">
+                                            <dt>Sent</dt>
+                                            <dd>{clockOf(message.created_time)}, {dayLabel(message.created_time)}</dd>
+                                            {message.edited && (<><dt>Edited</dt><dd>yes</dd></>)}
+                                            {mine && typeof message.seen_by === "number" && (
+                                                <><dt>Seen by</dt><dd>{message.seen_by}</dd></>
+                                            )}
+                                            {mine && !canEditNow(message) && (
+                                                <>
+                                                    <dt>Editing</dt>
+                                                    <dd>
+                                                        {Number(messageEditWindowHours) > 0
+                                                            ? "closed, it is older than the edit window"
+                                                            : "switched off for everybody"}
+                                                    </dd>
+                                                </>
+                                            )}
+                                        </dl>
+                                    )}
+                                </div>
+                            )}
+                            </div>
                         </article>
                     </React.Fragment>
                 );

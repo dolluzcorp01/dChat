@@ -27,7 +27,7 @@ const SIZES = [
 // looking for something that can only have come from this run.
 const mark = () => `R3 smoke ${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
 
-// EVERY CONTROL IS LOOKED FOR INSIDE THE FORM. "Everyone" is a chip on
+// EVERY CONTROL IS LOOKED FOR INSIDE THE FORM. "General" is a chip on
 // the form AND, once one has been raised, a badge inside a row button in
 // the list beside it. Searching the whole page found both and the test
 // failed on its own success.
@@ -99,10 +99,12 @@ test.describe("R3, who an escalation is for", () => {
             await openForm(page);
 
             await page.getByLabel("What needs attention?").fill(title);
-            await form(page).getByRole("button", { name: "Everyone" }).click();
+            await form(page).getByRole("button", { name: "General", exact: true }).click();
 
-            // The sentence under the chips says what that reaches.
-            await expect(form(page).getByText(/Everyone at Dolluz working with/)).toBeVisible();
+            // The sentence under the chips says what that reaches. R3b
+            // rewrote it: a general escalation reaches leadership, which
+            // is narrower than the old wording promised.
+            await expect(form(page).getByText(/goes to Dolluz leadership/)).toBeVisible();
 
             // Nothing is raised by pressing Raise: it asks first.
             await form(page).getByRole("button", { name: /Raise escalation/ }).click();
@@ -115,7 +117,7 @@ test.describe("R3, who an escalation is for", () => {
             // It lands in the list, badged with its shape.
             const row = page.locator(".dz-esc-item", { hasText: title }).first();
             await expect(row).toBeVisible({ timeout: 20000 });
-            await expect(row.locator(".dz-esc-scope")).toHaveText("Everyone");
+            await expect(row.locator(".dz-esc-scope")).toHaveText("General");
 
             await tidy(page, [title]);
         });
@@ -149,11 +151,11 @@ test.describe("R3, who an escalation is for", () => {
             await page.getByLabel("What needs attention?").fill("Something is wrong");
             await expect(raise).toBeEnabled();
 
-            // Named people with nobody named is refused, out loud.
-            await form(page).getByRole("button", { name: "Named people" }).click();
+            // Resource with nobody picked is refused, out loud.
+            await form(page).getByRole("button", { name: "Resource" }).click();
             await expect(raise).toBeDisabled();
             await expect(
-                page.getByText(/Pick at least one person|Nobody from Dolluz is on that team/)
+                page.getByText(/Pick at least one person|Nobody from Dolluz is on your teams/)
             ).toBeVisible();
         });
     });
@@ -163,22 +165,36 @@ test.describe("R3, who an escalation is for", () => {
 
         test("the people picker shows a name and an employee id and no email", async ({ page }) => {
             await openForm(page);
-            await form(page).getByRole("button", { name: "Named people" }).click();
+            await form(page).getByRole("button", { name: "Resource" }).click();
 
-            const people = page.locator(".dz-esc-people");
+            const people = page.locator(".dz-esc-people--about");
             await expect(people).toBeVisible();
 
-            // Whatever is in the list, none of it is an email address. The
-            // member list already refuses to send a client one and this
-            // list is read by clients too.
-            const text = (await people.innerText()).trim();
-            expect(text, "an email address reached the people picker").not.toMatch(/@/);
+            // The resources are offered in a dropdown now, so the list is
+            // read with it open.
+            const picker = page.locator("#dz-esc-resource");
+            if (await picker.count()) {
+                await picker.click();
+                const options = page.getByRole("option");
+                const n = await options.count();
+                console.log(`  people offered: ${n - 1}`);
 
-            const rows = people.locator(".dz-esc-person");
-            const n = await rows.count();
-            console.log(`  people offered: ${n}`);
-            if (n > 0) {
-                await expect(rows.first().locator(".dz-esc-person-id")).not.toBeEmpty();
+                // Whatever is in the list, none of it is an email address.
+                // The member list already refuses to send a client one and
+                // this list is read by clients too.
+                for (let i = 0; i < n; i += 1) {
+                    const said = (await options.nth(i).innerText()).trim();
+                    expect(said, "an email address reached the people picker").not.toMatch(/@/);
+                }
+
+                // Name AND employee id, so two people with one name can be
+                // told apart. The first option is the "pick a person" line.
+                if (n > 1) {
+                    expect((await options.nth(1).innerText()).trim()).toMatch(/ - \S+$/);
+                }
+                await page.keyboard.press("Escape");
+            } else {
+                console.log("  nobody is on this account's teams, so no picker was drawn");
             }
         });
 
@@ -196,7 +212,7 @@ test.describe("R3, who an escalation is for", () => {
 
         test("every clickable thing on the form shows a pointer", async ({ page }) => {
             await openForm(page);
-            await form(page).getByRole("button", { name: "Named people" }).click();
+            await form(page).getByRole("button", { name: "Resource" }).click();
             const wrong = await page.evaluate(() => {
                 // The CONTROLS, not every label on the card. A field
                 // label such as "What needs attention?" focuses its box
@@ -223,7 +239,7 @@ test.describe("R3, who an escalation is for", () => {
             const title = mark();
             await openForm(c);
             await c.getByLabel("What needs attention?").fill(title);
-            await form(c).getByRole("button", { name: "Everyone" }).click();
+            await form(c).getByRole("button", { name: "General", exact: true }).click();
             await form(c).getByRole("button", { name: /Raise escalation/ }).click();
             await c.getByRole("button", { name: /Yes, raise it/ }).click();
             await expect(c.locator(".dz-esc-item", { hasText: title }).first())

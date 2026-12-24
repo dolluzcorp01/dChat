@@ -108,8 +108,12 @@ test("the raise route refuses a request that does not say who it is for", () => 
 test("the picked people are checked against the team, not taken as given", () => {
     const src = read(ESC);
     const raise = src.slice(src.indexOf('router.post("/"'), src.indexOf('router.get("/people"'));
-    assert.ok(/await peopleFor\(req, teamId\)/.test(raise),
-        "the allowed list comes from the server, for that team");
+    // Every person this caller may chat with, from the server, rather
+    // than a team named in the body: R3b stopped asking for a team on a
+    // resource escalation, and peopleFor walks this request's own teams
+    // when it is given none.
+    assert.ok(/await peopleFor\(req\)/.test(raise),
+        "the allowed list comes from the server, not from the body");
     assert.ok(/unknown\.length/.test(raise), "anything not on it is refused");
 });
 
@@ -119,7 +123,8 @@ test("the people endpoint sends a name and an employee id and nothing else", () 
 
     // The columns are named one by one. Spreading a row would mean a new
     // field on the employee record silently appearing in a client's list.
-    assert.ok(/emp_id: r\.emp_id, name:/.test(fn));
+    assert.ok(/emp_id: r\.emp_id,/.test(fn) && /name: names\(/.test(fn),
+        "the columns are named one by one");
     assert.ok(!/email/i.test(fn), "an email address must never reach this list");
     assert.ok(!/\.\.\.r\b/.test(fn), "no spreading a row into the answer");
 

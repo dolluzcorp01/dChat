@@ -5,7 +5,9 @@
     "Use accounts made for testing, not anybody's real sign-in. The smoke suite signs in, sends messages, uploads a file and raises escalations with them, so point them at a throwaway client with a team of its own.",
     "Both accounts have to share at least one conversation, which is what the two-sided checks need.",
     "Leave a value empty and every check that needs it is skipped rather than failed.",
-    "team: the name of the team the suite is allowed to work in. The suite refuses to run if the shared room is not in it, so a wrong fixture cannot write into a real client's workspace."
+    "team: the name of the team the suite is allowed to work in. The suite refuses to run if the shared room is not in it, so a wrong fixture cannot write into a real client's workspace.",
+    "dadmin: a dAdmin sign-in, used only to screenshot and check the dChat pages inside dAdmin. It needs the Admin tier, because the dChat Settings page is Admin only. Leave it empty and every dAdmin check and screenshot is skipped rather than failed.",
+    "dadmin.url: where your local dAdmin front end is running, normally http://localhost:3001. Empty means the default."
   ],
   "staff": {
     "email": "",
@@ -16,6 +18,11 @@
     "email": "",
     "password": "",
     "name": ""
+  },
+  "dadmin": {
+    "email": "",
+    "password": "",
+    "url": ""
   },
   "team": "",
   "conversation": ""

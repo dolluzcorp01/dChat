@@ -684,6 +684,10 @@ router.get("/me", verifyJWT, async (req, res) => {
             // same length the server refuses. Sent to both sides from one
             // place so the box and the route cannot disagree.
             messageMaxChars: await settings.messageMaxChars(),
+            // And how long a message may be edited for, so the Edit button
+            // is not offered on a message the edit route will refuse. Same
+            // reason, same one place.
+            messageEditWindowHours: await settings.messageEditWindowHours(),
         });
     }
 
@@ -755,6 +759,7 @@ router.get("/me", verifyJWT, async (req, res) => {
         mailboxUrl: mailbox,
         portalUrl: String(process.env.PORTAL_URL || "").trim() || "https://inside.dolluzcorp.com",
         messageMaxChars: await settings.messageMaxChars(),
+        messageEditWindowHours: await settings.messageEditWindowHours(),
     });
 });
 

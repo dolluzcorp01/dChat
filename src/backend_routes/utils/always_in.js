@@ -35,16 +35,19 @@ const { getSetting } = require("./settings");
 
 const SETTING_KEY = "always_in_every_team";
 
-// TWO LISTS, ONE SHAPE, AND THAT IS WHY THE KEY IS AN ARGUMENT.
+// THERE USED TO BE TWO LISTS HERE, AND NOW THERE IS ONE.
 //
-// "Who is in every team" and "who is told about every escalation" are
-// different questions, and an admin should be able to answer them
-// differently even though both default to the same person. What they share
-// is the parsing, the narrowing to the Admin tier, and the refusal of a
-// named id that is not a live dChat employee - and that is the part worth
-// having exactly once. The caller names the setting; everything below treats
-// the two identically.
-const ESCALATION_KEY = "escalation_always_notify";
+// The second was escalation_always_notify, "who is told about every
+// escalation whatever else is set", and R3b retired it: that question is
+// now the "always included" flag on dchat.escalation_recipient, which is
+// the same answer in a shape an admin can manage. See handover 024.
+//
+// THE KEY IS STILL AN ARGUMENT. Not because there is a second list today,
+// but because the parsing, the narrowing to the Admin tier and the refusal
+// of a named id that is not a live dChat employee are the part worth having
+// exactly once, and a function that takes the key is the shape that stays
+// correct if a second list ever arrives. It defaults to the one list there
+// is, so no caller has to know.
 
 // The setting holds employee ids separated by commas, so more than one person
 // can be named without a second setting. Split, trimmed, uppercased and
@@ -108,4 +111,4 @@ async function alwaysInEmployees(key = SETTING_KEY) {
     return out;
 }
 
-module.exports = { SETTING_KEY, ESCALATION_KEY, parseList, alwaysInIds, alwaysInEmployees };
+module.exports = { SETTING_KEY, parseList, alwaysInIds, alwaysInEmployees };

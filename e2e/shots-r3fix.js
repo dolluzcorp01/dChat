@@ -228,7 +228,7 @@ async function run() {
                 const mine = page.locator("article.dz-message", { hasText: words }).last();
                 await mine.waitFor({ timeout: 20000 });
 
-                await mine.hover();
+                await mine.locator(".dz-message-main").hover();
                 await mine.getByRole("button", { name: "Edit" }).click();
                 await page.waitForSelector(".dz-composer.is-editing", { timeout: 10000 });
 
@@ -253,7 +253,7 @@ async function run() {
                 await box.press("Escape");
                 await page.waitForTimeout(400);
                 page.once("dialog", (d) => d.accept());
-                await mine.hover();
+                await mine.locator(".dz-message-main").hover();
                 await mine.getByRole("button", { name: "Delete", exact: true }).click();
                 await page.waitForTimeout(800);
                 const left = await page.locator("article.dz-message", { hasText: words }).count();

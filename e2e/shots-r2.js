@@ -114,7 +114,7 @@ async function run() {
                     .first();
                 if (await message.count()) {
                     await message.scrollIntoViewIfNeeded();
-                    await message.hover();
+                    await message.locator(".dz-message-main").hover();
                     await page.waitForTimeout(700);
                     await shot(page, `r2-${size.tag}-3-message-hovered-toolbar`);
 

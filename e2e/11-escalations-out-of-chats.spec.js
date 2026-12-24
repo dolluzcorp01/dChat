@@ -48,7 +48,7 @@ test.describe("escalations are out of the chats", () => {
             // is exactly why a plain count would have missed it.
             const message = page.locator(".dz-message").first();
             if (await message.count()) {
-                await message.hover();
+                await message.locator(".dz-message-main").hover();
                 await page.waitForTimeout(400);
                 await expect(page.getByRole("button", { name: /Escalate this message/i })).toHaveCount(0);
                 await expect(page.getByRole("button", { name: /^Escalate/i })).toHaveCount(0);
@@ -124,7 +124,8 @@ test.describe("escalations are out of the chats", () => {
             // after the title is typed, for an account in more than one,
             // and a test that filled the whole form to look at a cursor
             // would be a test about something else.
-            await expect(page.locator(".dz-esc-side").getByRole("button", { name: "Everyone" }))
+            await expect(page.locator(".dz-esc-side")
+                .getByRole("button", { name: "General", exact: true }))
                 .toHaveCSS("cursor", "pointer");
 
             // The card used to tell people to press Escalate in a chat.

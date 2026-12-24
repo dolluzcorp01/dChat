@@ -137,14 +137,14 @@ async function run() {
             await page.waitForTimeout(300);
             await shot(page, "r3-1920x1080-3-form-everyone", { clip: await cardBox(page) });
 
-            await page.click(".dz-esc-side button:has-text('Named people')");
+            await page.click(".dz-esc-side button:has-text('Resource')");
             await page.waitForTimeout(900);
             const people = await page.$$eval(".dz-esc-person", (n) => n.length);
             console.log(`  people offered by the picker: ${people}`);
             await shot(page, "r3-1920x1080-4-form-named-people", { clip: await cardBox(page) });
 
             // The confirm. Filled and opened, never sent.
-            await page.click(".dz-esc-side button:has-text('This team')");
+            await page.click(".dz-esc-side button:has-text('Team')");
             await page.waitForTimeout(300);
             await page.click(".dz-esc-side button:has-text('Raise escalation')");
             await page.waitForSelector(".dz-esc-confirm", { timeout: 10000 });

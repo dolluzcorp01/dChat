@@ -110,10 +110,20 @@ function mayRead(row) {
 //   archiving, and adding or removing members in a channel is employees
 //   only. Clients read, write and leave.
 //
-//   Groups are run by whoever started them. CLAUDE.md: anything a user can
-//   create, they can edit, remove or cancel. A client can start a group with
-//   people in their own team, and the person who started it is the one who
-//   can change who is in it. Any member can leave.
+//   Groups are run by whoever started them, in the shape everybody already
+//   knows from WhatsApp. CLAUDE.md: anything a user can create, they can
+//   edit, remove or cancel. A client can start a group with people in their
+//   own team, and the person who started it is its admin.
+//
+//   From R3b the group rights are FOUR and not one:
+//     add a member      any member, because the person added still has to
+//                       be in the team and introducing somebody your own
+//                       team already contains is not a widening
+//     remove a member   the admin only
+//     rename it         the admin only
+//     leave             anybody, and when the admin leaves the oldest
+//                       remaining member becomes the admin, so a group is
+//                       never left with nobody who can run it
 //
 //   DMs are run by nobody. There is no membership to manage, no name to
 //   change and no leaving: a DM with history is not a thing to make
@@ -131,6 +141,7 @@ function can(row, actor) {
                 rename: employee && member && !archived,
                 archive: employee && member,
                 manageMembers: employee && member && !archived,
+                addMembers: employee && member && !archived,
                 leave: member,
             };
         case "group":
@@ -138,7 +149,23 @@ function can(row, actor) {
                 post: member && !archived,
                 rename: owner && !archived,
                 archive: owner,
+                // Taking somebody OUT, and renaming, is the admin's. Putting
+                // somebody IN is any member's: see addMembers below.
                 manageMembers: owner && !archived,
+                // R3b, BIG 2, and the one right a group splits in two.
+                //
+                // WHATSAPP'S SHAPE, which is the one everybody already knows:
+                // whoever made the group runs it, any member may bring
+                // somebody in, only the admin may put somebody out or rename
+                // it, and anybody may leave.
+                //
+                // "Any member may add" is safe here and would not be in a
+                // channel, because the person being added still has to be in
+                // the team: that check is in the route and it is what stops a
+                // conversation being used as a door into a team. The widest
+                // thing a member can do is introduce somebody their own team
+                // already contains.
+                addMembers: member && !archived,
                 leave: member,
             };
         case "dm":
@@ -147,10 +174,14 @@ function can(row, actor) {
                 rename: false,
                 archive: false,
                 manageMembers: false,
+                addMembers: false,
                 leave: false,
             };
         default:
-            return { post: false, rename: false, archive: false, manageMembers: false, leave: false };
+            return {
+                post: false, rename: false, archive: false,
+                manageMembers: false, addMembers: false, leave: false,
+            };
     }
 }
 
@@ -333,11 +364,22 @@ async function memberKeysOfMany(conversationIds) {
     return out;
 }
 
+// OLDEST FIRST, AND THAT ORDER IS LOAD-BEARING. R3b: when the admin of a
+// group leaves, the oldest remaining member becomes the admin, and this list
+// is where "oldest" is read from. Without an ORDER BY the rows come back in
+// whatever order the storage engine happens to give, which is usually
+// insertion order and is not a promise - so the one place it matters would
+// have been right until the day it quietly was not.
+//
+// added_time first and conv_member_id second, because two people added in
+// the same statement share a timestamp to the millisecond and the id is then
+// the only thing that still says who came first.
 async function memberKeysOf(conversationId) {
     const rows = await q(
         `SELECT member_key, member_type, emp_id, client_user_id, role, auto_added
            FROM conversation_member
-          WHERE conversation_id = ? AND removed_time IS NULL`,
+          WHERE conversation_id = ? AND removed_time IS NULL
+          ORDER BY added_time, conv_member_id`,
         [Number(conversationId)]
     );
     return rows;
