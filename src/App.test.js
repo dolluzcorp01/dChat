@@ -582,15 +582,26 @@ describe("the account menu", () => {
 
 // ── The brand ───────────────────────────────────────────────────
 
-test("the sign-in title carries the orange dot, like the wordmark above it", async () => {
+test("the sign-in title carries the orange dot, and the panel carries the lockup", async () => {
     routes["/login/me"] = [401, { message: "Not signed in." }];
     const { container } = render(<App />);
 
     const title = await screen.findByRole("heading", { name: /^dChat\s*\.$/, level: 1 });
-    // The dot is its own element so it can be orange while the word is not,
-    // which is how the Dolluz Corp. wordmark is built two lines above it.
+    // The dot is its own element so it can be orange while the word is not.
     expect(title.querySelector(".dz-signin-dot")).toHaveTextContent(".");
-    expect(container.querySelectorAll(".dz-signin-dot").length).toBe(2);
+
+    // Exactly one. There used to be a second, in a "Dolluz Corp." built
+    // out of live text at the top of the panel. That is now the reversed
+    // lockup image, which draws its own lettering and its own dot, so a
+    // CSS dot there would be a duplicate nobody could keep in step.
+    expect(container.querySelectorAll(".dz-signin-dot").length).toBe(1);
+
+    const lockup = container.querySelector(".dz-signin-lockup");
+    expect(lockup).toBeInTheDocument();
+    expect(lockup.tagName).toBe("IMG");
+    // The words are in the picture, so they have to be in the alt text or
+    // a screen reader hears nothing at all where the brand should be.
+    expect(lockup).toHaveAttribute("alt", expect.stringContaining("Dolluz Corp"));
 });
 
 // ── The one minute cut-off, as the person sees it ───────────────────

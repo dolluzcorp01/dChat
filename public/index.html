@@ -3,12 +3,18 @@
 
 <head>
   <meta charset="utf-8" />
-  <!-- The "d." of the left rail, as shapes rather than text, so the icon
-       does not depend on a font. The .ico holds 16, 32, 48 and 64 for
-       Windows and for old browsers; the PNG is what everything modern
-       picks. -->
-  <link rel="icon" href="%PUBLIC_URL%/favicon.ico" sizes="any" />
-  <link rel="icon" type="image/png" sizes="32x32" href="%PUBLIC_URL%/favicon-32.png" />
+  <!-- The Dolluz eagle, the SAME FILE dAdmin puts in its tab, copied in
+       byte for byte, so a row of Dolluz tabs looks like a row of Dolluz
+       tabs. dAdmin points rel="icon" straight at logo_eagle.png, so this
+       does too: one link, one file, transparent, no tile behind it. Match
+       dAdmin's line if it ever changes.
+       Do not add a second rel="icon" here. A browser picks whichever of
+       them it likes best, and the tab would stop matching dAdmin.
+       favicon.ico stays in public as the bare-URL fallback some tools ask
+       for by hand, and is deliberately not linked.
+       The TAB TITLE stays "dChat": the icon says who, the title says
+       which app. -->
+  <link rel="icon" href="%PUBLIC_URL%/logo_eagle.png" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <!-- Matches the rail, so the browser chrome on a phone does not sit as a
        pale band above a dark app. -->

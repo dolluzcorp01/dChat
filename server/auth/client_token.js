@@ -19,8 +19,15 @@ const jwt = require("jsonwebtoken");
 const COOKIE = "dChat_client_token";
 const AUDIENCE = "dchat-client";
 
+// THE SHIPPED LENGTHS, and now only the fallback. How long a client stays
+// signed in is a setting, session_days_web and session_days_mobile, read
+// from the same helper the staff login uses so the two can never drift
+// apart. The range and the reasons for both ends of it are written down
+// beside the defaults in src/backend_routes/utils/settings.js.
 const WEB_DAYS = 7;
 const MOBILE_DAYS = 30;
+
+const { sessionDays } = require("../../src/backend_routes/utils/settings");
 
 const isProd = () => process.env.NODE_ENV === "production";
 
@@ -50,8 +57,17 @@ function cookieOptions(remember, days) {
     };
 }
 
-function issue(res, clientUserId, { remember = true, mobile = false } = {}) {
-    const days = mobile ? MOBILE_DAYS : WEB_DAYS;
+// ASYNC, because the length is asked for rather than known. A token
+// already issued is never reissued, so changing the setting applies to
+// new sign-ins and throws nobody out where they are sitting.
+async function issue(res, clientUserId, { remember = true, mobile = false } = {}) {
+    let days = mobile ? MOBILE_DAYS : WEB_DAYS;
+    try {
+        const set = await sessionDays();
+        days = mobile ? set.mobile : set.web;
+    } catch (e) {
+        console.error("session length read failed, using the shipped value:", e.message);
+    }
     const token = jwt.sign(
         { client_user_id: clientUserId, aud: AUDIENCE },
         secret(),

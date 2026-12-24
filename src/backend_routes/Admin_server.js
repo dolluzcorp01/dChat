@@ -539,10 +539,26 @@ function actorKeyOf(row) {
 // The bare employee id, for its own column in the Excel export. A reviewer
 // matching rows against another system wants the id; a person reading the
 // screen wants the name. Both, in their own places.
+// NEVER AN INTERNAL ID. This column exists for one reason: a reviewer
+// matching dChat's rows against another Dolluz system, which keys on the
+// employee id. Nothing else belongs in it.
+//
+// It used to end with "return key", which meant a client user's row
+// carried "c:1" into the spreadsheet: a database row number for a named
+// person, printed in a file that leaves the building. It said nothing a
+// reader could use and everything an outsider should not have.
+//
+// So an employee gets their id, a client gets the word "Client", and
+// anything else gets nothing. The word rather than a blank because a
+// blank cell reads as missing data, and this is not missing: there is no
+// employee id, because the person is not an employee. Who they are is in
+// the Who column either way.
 function actorIdOf(row) {
     const key = actorKeyOf(row);
     if (!key) return "";
-    return key.startsWith("e:") ? key.slice(2) : key;
+    if (key.startsWith("e:")) return key.slice(2);
+    if (key.startsWith("c:")) return "Client";
+    return "";
 }
 
 // Every member key a page of audit rows needs a name for: who did it, and

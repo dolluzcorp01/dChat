@@ -569,7 +569,7 @@ router.post("/code/verify", codeLimiter, async (req, res) => {
         }
 
         await finishSignIn(user, { purpose: decoded.purpose, activate: true });
-        issueClientSession(res, user.client_user_id, {
+        await issueClientSession(res, user.client_user_id, {
             remember: decoded.remember !== false,
             mobile: Boolean(decoded.mobile),
         });
@@ -633,7 +633,7 @@ router.post("/password/set", passwordLimiter, async (req, res) => {
 
         if (setup) {
             await finishSignIn({ ...user, password_hash: "set" }, { purpose: "first_sign_in", activate: true });
-            issueClientSession(res, user.client_user_id, {
+            await issueClientSession(res, user.client_user_id, {
                 remember: setup.remember !== false,
                 mobile: Boolean(setup.mobile),
             });
@@ -702,7 +702,7 @@ router.post("/password", passwordLimiter, async (req, res) => {
         }
 
         await finishSignIn(user, { purpose: "sign_in", activate: false });
-        issueClientSession(res, user.client_user_id, { remember, mobile });
+        await issueClientSession(res, user.client_user_id, { remember, mobile });
         res.json({ stage: "in" });
     } catch (e) {
         console.error("client password sign-in failed:", e.message);

@@ -29,6 +29,7 @@ import { FiEye, FiEyeOff, FiArrowLeft } from "react-icons/fi";
 import { api } from "./api";
 import { useSession } from "./session";
 import useAutofillSync from "./utils/useAutofillSync";
+import dolluzLockup from "./assets/img/dolluz-lockup-reversed.png";
 import SetPassword from "./SetPassword";
 import "./SignIn.css";
 
@@ -365,8 +366,27 @@ export default function SignIn() {
     return (
         <div className="dz-signin">
             <section className="dz-signin-brand">
+                {/* THE REVERSED LOCKUP, the same image dAdmin's login
+                    panel carries in the same corner, at the same 58px
+                    height, so the two sign-in screens read as one suite.
+                    Reversed means its lettering is white, which is why
+                    this one works on navy and DOLLUZ_CORP.png would not.
+
+                    It is one image, not an eagle beside live text: the
+                    spacing between the eagle, "DOLLUZ CORP" and the
+                    tagline is part of the artwork and must not be
+                    rebuilt in CSS.
+
+                    The big "dChat." below is untouched: that is the
+                    frozen F1 screen and it stays. */}
                 <div className="dz-signin-wordmark">
-                    Dolluz Corp<span className="dz-signin-dot">.</span>
+                    <img
+                        className="dz-signin-lockup"
+                        src={dolluzLockup}
+                        alt="Dolluz Corp. One Place. One Start. One Team."
+                        width="222"
+                        height="58"
+                    />
                 </div>
 
                 <div className="dz-signin-pitch">

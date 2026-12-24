@@ -40,11 +40,24 @@
 }
 
 .dz-signin-wordmark {
-    font-family: var(--dz-font-heading);
-    font-size: var(--dz-text-lg);
-    font-weight: 700;
-    letter-spacing: -0.02em;
+    display: flex;
+    align-items: center;
 }
+
+/* 58px tall, width whatever the artwork needs, which is the rule dAdmin's
+   login panel uses for the same image. Height is set and width is left
+   alone so the lockup can never be squashed: a logo that is 2px wrong in
+   one direction is the kind of thing nobody reports and everybody sees.
+   The original is 994px tall, so it stays sharp at 125% zoom and on a 2x
+   screen without a second file. */
+.dz-signin-lockup {
+    display: block;
+    height: 58px;
+    width: auto;
+    max-width: 100%;
+    flex: 0 0 auto;
+}
+
 
 .dz-signin-dot {
     color: var(--dz-orange);
@@ -460,6 +473,12 @@
 @media (max-width: 900px) {
     .dz-signin {
         flex-direction: column;
+    }
+
+    /* The panel is a short band above the form here, so the lockup
+       comes down with it rather than eating the band. */
+    .dz-signin-lockup {
+        height: 42px;
     }
 
     .dz-signin-brand {

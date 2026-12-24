@@ -71,6 +71,27 @@ const DEFAULTS = Object.freeze({
     escalation_always_notify: "DZIND002",
     away_after_minutes: "10",
 
+    // ── HOW LONG SOMEBODY STAYS SIGNED IN ───────────────────────────────
+    //
+    // The values CLAUDE.md fixed and the app has always used: 7 days on
+    // the web, 30 on a phone. They move out of a constant and into here
+    // so an admin can shorten them without a deploy, which is the only
+    // direction anybody ever needs in a hurry.
+    //
+    // CHANGES APPLY TO NEW SIGN-INS. A token already issued says its own
+    // expiry inside itself and is not reissued, so shortening this does
+    // not throw anybody out mid-afternoon. Cutting somebody off NOW is a
+    // revoke, which is a different button and takes a minute.
+    //
+    // THE RANGE HAS A FLOOR AS WELL AS A CEILING, and the floor is the
+    // unusual part. This is the first setting that decides how long a
+    // security token lives, and a one minute session is as much a bug as
+    // a one year one: too short and people are signed out mid sentence
+    // and start propping the door open some other way. See sessionDays()
+    // below for the two numbers and why they are where they are.
+    session_days_web: "7",
+    session_days_mobile: "30",
+
     // WHERE THE MAILBOX ITEM IN THE LEFT RAIL SENDS DOLLUZ STAFF.
     //
     // SEEDED, not empty, by Shoban's decision on 22 December. This address
@@ -204,6 +225,58 @@ async function getSetting(key) {
 
 const isOn = async (key) => (await getSetting(key)) === "1";
 
+// ── HOW LONG A SIGN-IN LASTS, IN DAYS, CLAMPED ───────────────────────────
+//
+// One place, read by the staff login and by the client login, so the two
+// cannot drift apart.
+//
+// THE FLOOR IS ONE DAY. Shorter than that and a token can expire while
+// somebody is still at their desk, which does not make dChat safer: it
+// makes people keep a second tab open, or write the password down, or ask
+// for the limit to be removed altogether. A session that ends while you
+// are using it is a door propped open somewhere else.
+//
+// THE CEILING IS NINETY DAYS, because a token is the one thing a revoke
+// cannot reach into: revoking cuts the open connection within a minute
+// and stops the next request, but a token that lives a year is a year of
+// something to steal. Ninety days is already generous for a phone.
+//
+// Anything outside the range, or anything that is not a number at all, is
+// pulled back to the nearest end rather than refused. A settings box with
+// a typo in it must not be able to stop everybody signing in.
+const SESSION_DAYS_MIN = 1;
+const SESSION_DAYS_MAX = 90;
+
+const clampDays = (raw, fallback) => {
+    // AN EMPTY BOX IS NOT A ZERO. Number("") and Number(null) are both 0,
+    // which would clamp to the floor, so an admin who cleared the field
+    // would silently get the SHORTEST session the app allows rather than
+    // the one it ships with. Cleared means "I have not set this", and
+    // that is the fallback. This was found by the test below, not in the
+    // browser, which is the only reason it is not in production.
+    const text = String(raw ?? "").trim();
+    if (!text) return fallback;
+
+    const n = Math.round(Number(text));
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(SESSION_DAYS_MAX, Math.max(SESSION_DAYS_MIN, n));
+};
+
+async function sessionDays() {
+    let web = Number(DEFAULTS.session_days_web);
+    let mobile = Number(DEFAULTS.session_days_mobile);
+    try {
+        web = clampDays(await getSetting("session_days_web"), web);
+        mobile = clampDays(await getSetting("session_days_mobile"), mobile);
+    } catch (e) {
+        // A setting that cannot be read falls back to the shipped value,
+        // which is the safe answer: sign-in keeps working on the length
+        // it has always had.
+        console.error("session length read failed:", e.message);
+    }
+    return { web, mobile };
+}
+
 // For tests and for the Settings screen, which must show a change at once
 // rather than up to ten seconds later.
 function clearSettingCache() {
@@ -237,6 +310,8 @@ const SETTING_LABELS = Object.freeze({
     escalation_email_copy: ["Email copy of every escalation", ON_OFF],
     escalation_always_notify: ["Always notified of every escalation", (v) => (v ? v : "nobody")],
     away_after_minutes: ["Show as away after idle", MINUTES],
+    session_days_web: ["Stay signed in on the web for", (v) => `${v} days`],
+    session_days_mobile: ["Stay signed in on a phone for", (v) => `${v} days`],
     mailbox_url: ["Mailbox URL", (v) => (v ? v : "cleared")],
     group_member_limit: ["Group member limit", (v) => `${v} people`],
     session_recheck_seconds: ["Session re-check", (v) => `every ${v} seconds`],
@@ -255,5 +330,6 @@ function describeSetting(key, value) {
 module.exports = {
     getSetting, isOn, clearSettingCache,
     DEFAULTS, NOT_YET_IN_FORCE,
+    sessionDays, clampDays, SESSION_DAYS_MIN, SESSION_DAYS_MAX,
     describeSetting, SETTING_LABELS,
 };

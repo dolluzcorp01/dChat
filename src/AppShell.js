@@ -31,6 +31,7 @@ import useUnread from "./chat/useUnread";
 import { setTabCount } from "./utils/tabTitle";
 import EscalationToasts from "./escalations/EscalationToasts";
 import { AppsPanel } from "./apps/Apps";
+import dolluzMark from "./assets/img/dolluz-mark-96.png";
 import "./AppShell.css";
 
 // The destinations, in the order CLAUDE.md lists them. `key` matches a field
@@ -344,13 +345,18 @@ export default function AppShell() {
             {/* ---- the rail, 760px and wider ---- */}
             <nav className="dz-rail" aria-label="Main">
                 <div className="dz-rail-brand">
-                    {/* Navy rounded square, white "d", orange dot. Built from
-                        type rather than an image so it stays crisp at any
-                        zoom and needs no extra request. */}
-                    <span className="dz-rail-mark" aria-hidden="true">
-                        d<span className="dz-rail-mark-dot">.</span>
+                    {/* THE DOLLUZ MARK, the same one every other dApp
+                        carries, on the navy rounded square this app has
+                        always used. It replaced a "d." built out of type.
+                        The type version was crisper at any zoom and cost
+                        no request, which is why it was built that way, but
+                        one company with one logo beats one app with a
+                        clever one. The file is 96px for a 44px slot, so it
+                        is still sharp on a 2x screen and at 125% zoom. */}
+                    <span className="dz-rail-mark">
+                        <img src={dolluzMark} alt="" width="30" height="30" />
                     </span>
-                    <span className="dz-visually-hidden">dChat</span>
+                    <span className="dz-visually-hidden">dChat, by Dolluz Corp</span>
                 </div>
 
                 <div className="dz-rail-links">

@@ -58,7 +58,7 @@ const sessionGate = require("../../server/auth/session");
 const clientToken = require("../../server/auth/client_token");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
-const { isOn, getSetting } = require("./utils/settings");
+const { isOn, getSetting, sessionDays } = require("./utils/settings");
 const conv = require("./utils/conversations");
 const launcher = require("./utils/launcher");
 const {
@@ -82,7 +82,15 @@ const OTP_TTL_MINUTES = 5;
 const OTP_MAX_ATTEMPTS = 5;
 const CHALLENGE_TTL = "15m";
 const RESEND_GAP_SECONDS = 30;
-const SESSION_DAYS = 7;          // web. Mobile gets 30 when mobile exists.
+// HOW LONG A STAFF SIGN-IN LASTS IS A SETTING NOW, not a constant: see
+// session_days_web in utils/settings.js, where the range and the reasons
+// for both ends of it are written down. This is the value the app shipped
+// with and what it falls back to if the setting cannot be read, and it is
+// the only thing left here.
+//
+// Mobile is read from the same place when the mobile apps exist. Nothing
+// in this file can issue a mobile token today.
+const SESSION_DAYS_FALLBACK = 7;
 
 // ── The one thing a failed sign-in ever says ─────────────────────────────
 // One message for every cause: no such address, deleted, deactivated, dChat
@@ -195,7 +203,10 @@ function portalCookieOptions() {
     };
 }
 
-function ownCookieOptions(remember) {
+// days matters only when remember is on, because that is the only branch
+// that sets a maxAge. It is defaulted so clearSession, which passes false,
+// does not have to know or care what the current setting is.
+function ownCookieOptions(remember, days = SESSION_DAYS_FALLBACK) {
     const prod = isProd();
     return {
         httpOnly: true,
@@ -203,15 +214,33 @@ function ownCookieOptions(remember) {
         sameSite: prod ? "None" : "Lax",
         ...(prod ? { domain: ".dchat.dolluzcorp.com" } : {}),
         // "Keep me signed in" decides whether the cookie outlives the browser,
-        // not how long the token is good for. The token is seven days either
-        // way, so unticking the box cannot be used to get a longer session.
-        ...(remember ? { maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000 } : {}),
+        // not how long the token is good for. The token lasts the same
+        // either way, so unticking the box cannot be used to get a longer
+        // session: it can only make the browser forget sooner.
+        ...(remember ? { maxAge: days * 24 * 60 * 60 * 1000 } : {}),
     };
 }
 
-function issueSession(res, emp_id, remember) {
-    const token = jwt.sign({ emp_id }, JWT_SECRET, { expiresIn: `${SESSION_DAYS}d` });
-    res.cookie("dChat_token", token, ownCookieOptions(remember));
+// ASYNC, BECAUSE THE LENGTH IS NOW ASKED FOR RATHER THAN KNOWN. The three
+// callers are all inside async handlers, so this costs one await each and
+// at most one query every ten seconds: the settings helper caches.
+//
+// A token already issued is never reissued, which is what makes "changes
+// apply to new sign-ins" true: the expiry is inside the token, so
+// shortening the setting cannot throw anybody out where they are sitting.
+// Cutting somebody off now is a revoke, which is a different thing and
+// bites within a minute.
+async function issueSession(res, emp_id, remember) {
+    let days = SESSION_DAYS_FALLBACK;
+    try {
+        days = (await sessionDays()).web;
+    } catch (e) {
+        console.error("session length read failed, using the shipped value:", e.message);
+    }
+    const token = jwt.sign({ emp_id }, JWT_SECRET, { expiresIn: `${days}d` });
+    res.cookie("dChat_token", token, ownCookieOptions(remember, days));
+    // The shared portal cookie carries no maxAge and never has: it lasts
+    // as long as the browser is open, whatever the token inside says.
     res.cookie("dolluzcorp_token", token, portalCookieOptions());
 }
 
@@ -413,7 +442,7 @@ router.post("/password", signInLimiter, async (req, res) => {
         const trusted = await dadmin.hasValidTrust(actor.emp_id);
 
         if (config.two_factor_enabled !== 1 || trusted) {
-            issueSession(res, actor.emp_id, remember);
+            await issueSession(res, actor.emp_id, remember);
             return res.json({ stage: "signed-in" });
         }
 
@@ -488,7 +517,7 @@ router.post("/code/verify", codeLimiter, async (req, res) => {
         }
 
         await attempts.clear(actor.email);
-        issueSession(res, actor.emp_id, decoded.remember);
+        await issueSession(res, actor.emp_id, decoded.remember);
         return res.json({ stage: "signed-in" });
     } catch (e) {
         console.error("code check failed:", e.message);

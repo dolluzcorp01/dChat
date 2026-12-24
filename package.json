@@ -44,7 +44,9 @@
     "shots:r1": "node e2e/shots-r1.js",
     "shots:r2": "node e2e/shots-r2.js",
     "shots:roundb": "node e2e/shots-roundb.js",
-    "shots:roundb-fixes": "node e2e/shots-roundb-fixes.js"
+    "shots:roundb-fixes": "node e2e/shots-roundb-fixes.js",
+    "brand": "node scripts/make-brand-assets.js",
+    "shots:r2b": "node e2e/shots-r2b.js"
   },
   "eslintConfig": {
     "extends": [
