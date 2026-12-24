@@ -122,6 +122,11 @@ test.describe("messages", () => {
 
         const sidebar = await staffPage.locator(".dz-room-when").allTextContents();
         for (const t of sidebar) {
+            // A room nobody has written in yet has no last message and so
+            // no time, and says "No messages yet" where the preview goes.
+            // An empty slot there is the room being new, not a time
+            // written the wrong way.
+            if (!t.trim()) continue;
             // F1 page 2 writes these as 11:02, 10:05, 09:50, then "Mon",
             // then "14 Dec". The hour is padded and there is no suffix.
             expect(t.trim(), `a chat list row reads "${t}"`)

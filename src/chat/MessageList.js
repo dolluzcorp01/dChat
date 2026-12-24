@@ -35,6 +35,8 @@ import {
 
 import Attachment from "./Attachment";
 import { clock, dayLong } from "../utils/when";
+import { watermarkStyle } from "./watermark";
+import { useSession } from "../session";
 
 const QUICK = ["✅", "\u{1F44D}", "\u{1F64F}", "\u{1F440}"];
 
@@ -83,6 +85,24 @@ export default function MessageList({
     isThread,
     highlightId,
 }) {
+    // R6, THE THREE WEB DETERRENTS, all on this one element.
+    //
+    //   - the watermark, carrying the name and id of whoever is looking
+    //   - the blur, when this window is not the one being used
+    //   - no copy and no right click over the messages
+    //
+    // They are worth what they are worth and no more: a phone camera and
+    // the developer tools go straight through all three. See
+    // chat/watermark.js, which says so at length. Real capture blocking
+    // needs the operating system and belongs to the apps.
+    //
+    // COPY IS BLOCKED FOR EVERYBODY, staff and clients alike, which is
+    // sir's answer 5. It costs something real: nobody can copy a
+    // reference number out of a message either. The box you type in is
+    // NOT covered, so a draft is still yours to copy.
+    const { viewer } = useSession();
+    const shield = watermarkStyle(viewer);
+
     const endRef = useRef(null);
     const scrollRef = useRef(null);
     const lastId = messages.length ? messages[messages.length - 1].message_id : null;
@@ -231,7 +251,21 @@ export default function MessageList({
     }, [messages, lastReadId, viewerKey]);
 
     return (
-        <div className="dz-messages" ref={scrollRef} onScroll={onScroll}>
+        <div
+            className="dz-messages dz-shield"
+            ref={scrollRef}
+            onScroll={onScroll}
+            style={shield}
+            onCopy={(e) => e.preventDefault()}
+            onCut={(e) => e.preventDefault()}
+            onContextMenu={(e) => e.preventDefault()}
+        >
+            {/* Said out loud rather than left as a blank grey panel,
+                because a screen that has simply stopped working looks
+                exactly the same. */}
+            <p className="dz-away-note" aria-hidden="true">
+                Hidden while dChat is not the window you are using.
+            </p>
             {hasOlder && (
                 <div className="dz-messages-older">
                     <button type="button" className="dz-linkish" onClick={onLoadOlder} disabled={loading}>

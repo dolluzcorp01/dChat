@@ -29,6 +29,7 @@ import { useSession } from "./session";
 import useEscalationAlerts from "./escalations/useEscalationAlerts";
 import useUnread from "./chat/useUnread";
 import { setTabCount } from "./utils/tabTitle";
+import useAwayBlur from "./utils/useAwayBlur";
 import EscalationToasts from "./escalations/EscalationToasts";
 import { AppsPanel } from "./apps/Apps";
 import dolluzMark from "./assets/img/dolluz-mark-96.png";
@@ -295,6 +296,11 @@ export default function AppShell() {
     // Who is signed in, and what they may see, both decided by the server.
     // The rail draws what it is given and works nothing out for itself.
     const { viewer, can, signOut, mailboxUrl } = useSession();
+
+    // R6: when this window is not the one being used, the message area
+    // goes unreadable. Installed here because it is one listener for the
+    // whole app, not one per screen. See utils/useAwayBlur.js.
+    useAwayBlur();
 
     // What an outward rail entry points at. One place, so the rail, the
     // phone tab bar and the overflow menu cannot drift apart.

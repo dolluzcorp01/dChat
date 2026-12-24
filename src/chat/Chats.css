@@ -2725,3 +2725,53 @@
 .dz-drop-option.is-cursor .dz-drop-option-hint {
     color: var(--dz-ink);
 }
+
+/* ---- R6: the three web deterrents --------------------------------------
+   The watermark, the away blur and no copy. What they are worth is written
+   at length in chat/watermark.js and is worth repeating in one line here:
+   they stop a careless screenshot and a casual copy and paste, and they
+   stop nothing else. The watermark's real job is that a leak can be traced
+   to whoever was looking at it. */
+
+.dz-shield {
+    /* The tile itself comes from JS, because it carries the viewer's own
+       name. This is only how it is laid out: fixed to the scroller, so
+       scrolling does not slide the pattern off the page. */
+    background-repeat: repeat;
+    background-attachment: local;
+
+    /* No copy, for everybody. The box you type in is a different element
+       and keeps its selection, so a draft is still yours. */
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+/* The note that replaces the conversation while the window is not yours.
+   Out of the way entirely until then: it must not take a line of height
+   above the first message. */
+.dz-away-note {
+    display: none;
+    position: sticky;
+    top: 40%;
+    z-index: 2;
+    margin: 0;
+    text-align: center;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    color: var(--dz-muted);
+}
+
+/* AWAY. Set on the body by utils/useAwayBlur when this window is not the
+   one being used, or the tab is hidden. Everything in the scroller goes
+   unreadable except the note saying why.
+
+   pointer-events stays on: blurring is not locking, and somebody coming
+   back to the window must not find a dead screen for a frame. */
+body.dz-away .dz-shield > *:not(.dz-away-note) {
+    filter: blur(9px);
+    transition: filter 60ms linear;
+}
+
+body.dz-away .dz-away-note {
+    display: block;
+}
