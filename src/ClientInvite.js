@@ -51,22 +51,32 @@ export default function ClientInvite({ token }) {
     const codeRef = useRef(null);
 
     // A phone or a password manager can drop the six digits in without an
-    // onChange, so the button would sit grey over a filled box.
-    useAutofillSync([
+    // onChange, so the button would sit grey over a filled box. Chrome also
+    // refuses to say WHAT it dropped in there until the page is touched,
+    // which is why the hook reports that a field was filled rather than
+    // only trying to read it. The real digits are read at submit.
+    const autofill = useAutofillSync([
         {
+            name: "code",
             ref: codeRef,
             value: code,
             set: (v) => setCode(String(v).replace(/\D/g, "").slice(0, 6)),
         },
     ]);
 
+    const liveCode = () => {
+        const el = codeRef.current;
+        const raw = typeof (el && el.value) === "string" ? el.value : code;
+        return String(raw).replace(/\D/g, "").slice(0, 6);
+    };
+
     // What the Continue button is waiting for. Grey until the six digits
     // are there, with the reason underneath, same as every other card.
-    const codeMissing = !code
-        ? "Type the six digit code from your email"
-        : code.length < 6
-            ? `${6 - code.length} more digit${6 - code.length === 1 ? "" : "s"}`
-            : "";
+    const codeMissing = (code.length === 6 || autofill.filled.code)
+        ? ""
+        : !code
+            ? "Type the six digit code from your email"
+            : `${6 - code.length} more digit${6 - code.length === 1 ? "" : "s"}`;
 
     useEffect(() => {
         let gone = false;
@@ -124,9 +134,15 @@ export default function ClientInvite({ token }) {
         e.preventDefault();
         if (busy) return;
 
+        // The click is the gesture that lets us read an autofilled box, so
+        // read it now and stop taking the browser's word for it.
+        const typedCode = liveCode();
+        if (typedCode !== code) setCode(typedCode);
+        autofill.clear();
+
         // A guard, not a message: the button is grey until the six digits
         // are there and the grey line under it already says so.
-        if (!/^\d{6}$/.test(code)) {
+        if (!/^\d{6}$/.test(typedCode)) {
             if (codeRef.current) codeRef.current.focus();
             return;
         }
@@ -134,7 +150,7 @@ export default function ClientInvite({ token }) {
         setBusy(true);
         setError("");
         try {
-            const answer = await api.post("/api/v1/client/code/verify", { challenge, code });
+            const answer = await api.post("/api/v1/client/code/verify", { challenge, code: typedCode });
             if (answer.stage === "set_password") {
                 setSetup(answer);
                 setState("set_password");

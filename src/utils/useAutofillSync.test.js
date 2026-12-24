@@ -24,17 +24,23 @@ function Harness() {
     const emailRef = useRef(null);
     const passRef = useRef(null);
 
-    useAutofillSync([
-        { ref: emailRef, value: email, set: setEmail },
-        { ref: passRef, value: password, set: setPassword },
+    const autofill = useAutofillSync([
+        { name: "email", ref: emailRef, value: email, set: setEmail },
+        { name: "password", ref: passRef, value: password, set: setPassword },
     ]);
+
+    // The real cards gate the button this way: a value we can see, OR the
+    // browser's word that it filled the box.
+    const emailFilled = Boolean(email) || Boolean(autofill.filled.email);
+    const passFilled = Boolean(password) || Boolean(autofill.filled.password);
 
     return (
         <form>
             <input aria-label="email" ref={emailRef} value={email} onChange={(e) => setEmail(e.target.value)} />
             <input aria-label="password" type="password" ref={passRef} value={password} onChange={(e) => setPassword(e.target.value)} />
             {/* Stands in for the real submit button, which is gated on state. */}
-            <button type="submit" disabled={!email || !password}>Sign in</button>
+            <button type="submit" disabled={!emailFilled || !passFilled}>Sign in</button>
+            <button type="button" onClick={autofill.clear}>Forget the fill</button>
             <output data-testid="state">{`${email}|${password}`}</output>
         </form>
     );
@@ -115,5 +121,123 @@ describe("useAutofillSync", () => {
         unmount();
         expect(removeSpy).toHaveBeenCalledWith("pointerdown", expect.any(Function), { capture: true });
         removeSpy.mockRestore();
+    });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
+//  CHROME'S SEALED AUTOFILL, which is the half this hook got wrong until
+//  24 December 2026 and which the tests above cannot catch.
+//
+//  Chrome fills the boxes and then REFUSES TO SAY WHAT IT PUT IN THEM until
+//  the person has interacted with the page: el.value reads back as the empty
+//  string while the email is plainly visible on screen and the password dots
+//  are drawn. Every test above hands the hook a readable value, so every one
+//  of them passed while the real Chrome sign-in sat there with a grey button.
+//
+//  This is what that actually looks like: a filled field that reads empty
+//  and answers to :-webkit-autofill. jsdom has never heard of that
+//  pseudo-class and throws on it, so matches is stubbed per element.
+// ─────────────────────────────────────────────────────────────────────────
+
+function chromeSealedFill(el) {
+    // Value stays "" to JavaScript, exactly as Chrome leaves it.
+    const realMatches = el.matches.bind(el);
+    el.matches = (sel) => (sel === ":-webkit-autofill" ? true : realMatches(sel));
+    return () => { el.matches = realMatches; };
+}
+
+function chromeUnseals(el, value) {
+    el.value = value;
+}
+
+describe("useAutofillSync and Chrome's sealed autofill", () => {
+    test("THE REPORTED BUG: a sealed fill leaves the button grey without this", () => {
+        render(<Harness />);
+        const email = screen.getByLabelText("email");
+        const pass = screen.getByLabelText("password");
+        chromeSealedFill(email);
+        chromeSealedFill(pass);
+
+        // Nothing readable anywhere. Reading values, which is all the old
+        // hook did, learns precisely nothing here.
+        expect(email.value).toBe("");
+        expect(pass.value).toBe("");
+        expect(screen.getByTestId("state")).toHaveTextContent("|");
+    });
+
+    test("the settle window enables the button on a sealed fill, with nothing clicked", () => {
+        render(<Harness />);
+        chromeSealedFill(screen.getByLabelText("email"));
+        chromeSealedFill(screen.getByLabelText("password"));
+
+        act(() => { jest.advanceTimersByTime(1300); });
+
+        // Still unreadable, and that is fine: the button is live anyway.
+        expect(screen.getByTestId("state")).toHaveTextContent("|");
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeEnabled();
+    });
+
+    test("animationstart alone is enough, with no readable value", () => {
+        render(<Harness />);
+        const email = screen.getByLabelText("email");
+        const pass = screen.getByLabelText("password");
+        act(() => { jest.advanceTimersByTime(1300); });
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeDisabled();
+
+        chromeSealedFill(email);
+        chromeSealedFill(pass);
+        act(() => { fireEvent.animationStart(email); });
+
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeEnabled();
+    });
+
+    test("the value wins the moment it can be read", () => {
+        render(<Harness />);
+        const email = screen.getByLabelText("email");
+        chromeSealedFill(email);
+        act(() => { jest.advanceTimersByTime(1300); });
+
+        // The gesture happens and Chrome starts telling the truth.
+        chromeUnseals(email, "saved@dolluzcorp.com");
+        act(() => { fireEvent.pointerDown(document.body); });
+
+        expect(screen.getByTestId("state")).toHaveTextContent("saved@dolluzcorp.com|");
+    });
+
+    test("emptying a sealed field turns the button grey again", () => {
+        render(<Harness />);
+        const email = screen.getByLabelText("email");
+        const pass = screen.getByLabelText("password");
+        const unsealEmail = chromeSealedFill(email);
+        chromeSealedFill(pass);
+        act(() => { jest.advanceTimersByTime(1300); });
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeEnabled();
+
+        // The person clears the email. Chrome drops the pseudo-class.
+        unsealEmail();
+        act(() => { fireEvent.input(email, { target: { value: "" } }); });
+
+        // A flag that could not be let go of would leave the button orange
+        // over an empty box, which is a worse bug than the one being fixed.
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeDisabled();
+    });
+
+    test("clear() drops the browser's word, for use once submit has read the real values", () => {
+        render(<Harness />);
+        chromeSealedFill(screen.getByLabelText("email"));
+        chromeSealedFill(screen.getByLabelText("password"));
+        act(() => { jest.advanceTimersByTime(1300); });
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeEnabled();
+
+        act(() => { fireEvent.click(screen.getByRole("button", { name: /forget the fill/i })); });
+
+        expect(screen.getByRole("button", { name: /sign in/i })).toBeDisabled();
+    });
+
+    test("an unknown pseudo-class never throws, for jsdom and old browsers", () => {
+        render(<Harness />);
+        const email = screen.getByLabelText("email");
+        email.matches = () => { throw new SyntaxError("unknown pseudo-class"); };
+        expect(() => act(() => { jest.advanceTimersByTime(1300); })).not.toThrow();
     });
 });

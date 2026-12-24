@@ -57,6 +57,85 @@ test("a browser autofill enables it with nothing clicked", async ({ page }) => {
     await expect(button).toBeEnabled();
 });
 
+// ── CHROME'S SEALED AUTOFILL ─────────────────────────────────────────────
+//
+// The test above writes a value and checks the button wakes up. Chrome does
+// not give us a value. It fills the boxes and then refuses to say what it
+// put in them until the page has been touched, so el.value reads "" over a
+// field that visibly holds an email. Every readable-value test passed while
+// the real thing sat there grey.
+//
+// Playwright cannot make Chrome's password manager fill a form, so this
+// reproduces the exact state Chrome leaves behind - empty to JavaScript,
+// answering to :-webkit-autofill - and checks the button anyway. The real
+// Chrome proof, with a credential saved in Chrome's own password store, is
+// a separate script that cannot run inside this suite.
+
+const sealFields = (page) => page.evaluate(() => {
+    for (const id of ["dz-email", "dz-password"]) {
+        const el = document.getElementById(id);
+        const real = el.matches.bind(el);
+        el.matches = (sel) => (sel === ":-webkit-autofill" ? true : real(sel));
+    }
+});
+
+test("a sealed Chrome autofill enables it, with nothing readable and nothing clicked", async ({ page }) => {
+    await page.goto("/");
+    const button = page.getByRole("button", { name: "Sign in" });
+    await expect(button).toBeDisabled();
+
+    await sealFields(page);
+
+    // Nothing to read anywhere. This is the whole difficulty.
+    const readable = await page.evaluate(() => [
+        document.getElementById("dz-email").value,
+        document.getElementById("dz-password").value,
+    ]);
+    expect(readable).toEqual(["", ""]);
+
+    await expect(button).toBeEnabled();
+});
+
+test("Chrome re-sealing a field a few seconds later does not turn the button grey", async ({ page }) => {
+    // The regression that cost an afternoon: Chrome fires an input event
+    // carrying the real value and re-seals five milliseconds later. Read as
+    // "somebody is editing", that put the button back to grey after it had
+    // already gone live.
+    await page.goto("/");
+    await sealFields(page);
+    const button = page.getByRole("button", { name: "Sign in" });
+    await expect(button).toBeEnabled();
+
+    await page.evaluate(() => {
+        const el = document.getElementById("dz-email");
+        el.value = "saved@example.com";
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.value = "";                       // Chrome re-seals it
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    await page.waitForTimeout(800);
+    await expect(button).toBeEnabled();
+});
+
+test("emptying a filled field turns the button grey again, with the reason", async ({ page }) => {
+    // A flag that cannot be let go of would be a worse bug than the one
+    // being fixed: an orange button over an empty box.
+    await page.goto("/");
+    await sealFields(page);
+    const button = page.getByRole("button", { name: "Sign in" });
+    await expect(button).toBeEnabled();
+
+    await page.evaluate(() => {
+        const el = document.getElementById("dz-email");
+        el.matches = Element.prototype.matches.bind(el);   // Chrome drops it
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    await expect(button).toBeDisabled();
+    await expect(page.getByText("Enter your work email")).toBeVisible();
+});
+
 test("every clickable thing on the card shows a pointer", async ({ page }) => {
     await page.goto("/");
     const cursors = await page.evaluate(() =>

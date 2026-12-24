@@ -29,8 +29,8 @@ import { FiEye, FiEyeOff, FiArrowLeft } from "react-icons/fi";
 import { api } from "./api";
 import { useSession } from "./session";
 import useAutofillSync from "./utils/useAutofillSync";
-import dolluzLockup from "./assets/img/dolluz-lockup-reversed.png";
 import SetPassword from "./SetPassword";
+import dolluzLockup from "./assets/img/dolluz-lockup-reversed.png";
 import "./SignIn.css";
 
 const RESEND_SECONDS = 30;
@@ -87,10 +87,16 @@ export default function SignIn() {
     //
     // The code field is in the list too. A browser that can read a one time
     // code out of the mailbox fills it the same silent way.
-    useAutofillSync([
-        { ref: emailRef, value: email, set: setEmail },
-        { ref: passwordRef, value: password, set: setPassword },
-        { ref: codeRef, value: code, set: (v) => setCode(String(v).replace(/\D/g, "").slice(0, 6)) },
+    //
+    // What comes back is which fields the browser filled, NOT what it put in
+    // them. Chrome will not say what it put in them until the person touches
+    // the page. That is enough: a field the browser filled counts as filled
+    // for the button, and the real values are read in submit, below, where
+    // the click has already unsealed them.
+    const autofill = useAutofillSync([
+        { name: "email", ref: emailRef, value: email, set: setEmail },
+        { name: "password", ref: passwordRef, value: password, set: setPassword },
+        { name: "code", ref: codeRef, value: code, set: (v) => setCode(String(v).replace(/\D/g, "").slice(0, 6)) },
     ]);
 
     // A problem the session provider already knows about, such as being
@@ -135,38 +141,44 @@ export default function SignIn() {
 
     // What is still missing, in the words that go under the button. Empty
     // means ready.
+    // A field counts as filled when we can see a value in it OR when the
+    // browser has told us it filled it and is not yet letting us look. The
+    // second half is the whole point: without it the button is grey over a
+    // form that is visibly complete.
+    const emailFilled = Boolean(email.trim()) || Boolean(autofill.filled.email);
+    const passwordFilled = Boolean(password) || Boolean(autofill.filled.password);
+    const codeFilled = code.length === 6 || Boolean(autofill.filled.code);
+
     const missing = step === "code"
-        ? (code.length === 0
-            ? "Type the six digit code from your email"
-            : code.length < 6
-                ? `${6 - code.length} more digit${6 - code.length === 1 ? "" : "s"}`
-                : "")
-        : !email.trim()
+        ? (codeFilled
+            ? ""
+            : code.length === 0
+                ? "Type the six digit code from your email"
+                : `${6 - code.length} more digit${6 - code.length === 1 ? "" : "s"}`)
+        : !emailFilled
             ? (tab === "code" ? "Enter your email" : "Enter your work email")
-            : !looksLikeEmail(email)
+            // Only judge the shape of an address we can actually read. A
+            // sealed autofilled one gets the benefit of the doubt here and
+            // is checked properly at submit, a moment later.
+            : (email.trim() && !looksLikeEmail(email))
                 ? "That does not look like an email address"
-                : (tab === "password" && !password)
+                : (tab === "password" && !passwordFilled)
                     ? "Enter your password"
                     : "";
 
     const ready = !missing;
 
-    // The late sweep. Only while something is missing, only while this tab
-    // is in front, and it stops the moment the form is ready, so it costs
-    // nothing once somebody is typing.
+    // The late sweep, the fifth net. Only while something is still missing,
+    // and it stops the moment the form is ready, so it costs nothing once
+    // somebody is typing. It asks the hook to look again rather than reading
+    // values itself: reading values is the thing Chrome refuses to answer,
+    // and asking it on a timer would be refused on a timer.
+    const recheck = autofill.recheck;
     useEffect(() => {
         if (ready || busy) return undefined;
-        const sweep = () => {
-            const e1 = liveValue(emailRef, email);
-            if (e1 !== email) setEmail(e1);
-            const p1 = liveValue(passwordRef, password);
-            if (p1 !== password) setPassword(p1);
-            const c1 = String(liveValue(codeRef, code)).replace(/\D/g, "").slice(0, 6);
-            if (c1 !== code) setCode(c1);
-        };
-        const timer = setInterval(sweep, 300);
+        const timer = setInterval(recheck, 300);
         return () => clearInterval(timer);
-    }, [ready, busy, email, password, code]);
+    }, [ready, busy, recheck]);
 
     async function submitPassword(e) {
         e.preventDefault();
@@ -180,11 +192,18 @@ export default function SignIn() {
         if (typedEmail !== email) setEmail(typedEmail);
         if (typedPassword !== password) setPassword(typedPassword);
 
-        // A guard, not a message. The button is grey until all three are
-        // right, so getting here means Enter was pressed in a browser that
-        // submits past a disabled button. The grey line under the button
-        // already says what is missing; a red box would be shouting about
-        // a form nobody has finished filling in.
+        // THE CLICK IS THE GESTURE. Until it happened, Chrome would not say
+        // what it had put in these fields and the button was trusting its
+        // word that it had put something. Now the values can be read, they
+        // are the only truth worth having, so the browser's word is dropped
+        // and the checks below run on what is actually there.
+        autofill.clear();
+
+        // A guard, not a message. The grey line under the button already
+        // says what is missing; a red box would be shouting about a form
+        // nobody has finished filling in. Dropping the flags a moment ago
+        // is what puts that line back, so a sealed field that turns out to
+        // be empty explains itself instead of doing nothing.
         if (!typedEmail || !looksLikeEmail(typedEmail)) {
             if (emailRef.current) emailRef.current.focus();
             return;
@@ -254,6 +273,10 @@ export default function SignIn() {
         const typedEmail = liveValue(emailRef, email).trim();
         if (typedEmail !== email) setEmail(typedEmail);
 
+        // The click unsealed the field, so stop taking the browser's word
+        // for it and go by what is in there.
+        autofill.clear();
+
         if (!typedEmail || !looksLikeEmail(typedEmail)) {
             if (emailRef.current) emailRef.current.focus();
             return;
@@ -287,6 +310,8 @@ export default function SignIn() {
         // the mailbox fills it the same silent way.
         const typedCode = liveValue(codeRef, code).replace(/\D/g, "").slice(0, 6);
         if (typedCode !== code) setCode(typedCode);
+
+        autofill.clear();
 
         if (!/^\d{6}$/.test(typedCode)) {
             if (codeRef.current) codeRef.current.focus();
