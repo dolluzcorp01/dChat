@@ -47,7 +47,9 @@
     "shots:roundb": "node e2e/shots-roundb.js",
     "shots:roundb-fixes": "node e2e/shots-roundb-fixes.js",
     "shots:r2b": "node e2e/shots-r2b.js",
-    "prove:autofill": "node scripts/prove-chrome-autofill.js"
+    "prove:autofill": "node scripts/prove-chrome-autofill.js",
+    "shots:r3": "node e2e/shots-r3.js",
+    "shots:r3fix": "node e2e/shots-r3fix.js"
   },
   "eslintConfig": {
     "extends": [

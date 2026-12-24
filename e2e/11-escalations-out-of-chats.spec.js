@@ -105,9 +105,27 @@ test.describe("escalations are out of the chats", () => {
 
         test("the Escalations page still raises one, and says it is the only place", async ({ page }) => {
             await page.goto("/escalations");
-            const start = page.getByRole("button", { name: /Raise an escalation/i }).first();
-            await expect(start).toBeVisible();
-            await expect(start).toHaveCSS("cursor", "pointer");
+            // The form is open where it stands: there is no button that
+            // opens it any more, so what is checked is the form itself
+            // and the button that sends it.
+            await expect(page.getByLabel("What needs attention?")).toBeVisible();
+            const raise = page.locator(".dz-esc-side")
+                .getByRole("button", { name: /Raise escalation/ });
+            await expect(raise).toBeVisible();
+
+            // An empty form means a grey button, and a grey button says
+            // what it is waiting for rather than offering a pointer.
+            await expect(raise).toBeDisabled();
+            await expect(raise).toHaveAttribute("title", /Say what the problem is/);
+            await expect(raise).toHaveCSS("cursor", "not-allowed");
+
+            // The pointer rule is checked on a control that is live from
+            // the start. Raise escalation goes on waiting for the team
+            // after the title is typed, for an account in more than one,
+            // and a test that filled the whole form to look at a cursor
+            // would be a test about something else.
+            await expect(page.locator(".dz-esc-side").getByRole("button", { name: "Everyone" }))
+                .toHaveCSS("cursor", "pointer");
 
             // The card used to tell people to press Escalate in a chat.
             await expect(page.getByText(/press Escalate on any message/i)).toHaveCount(0);
@@ -152,7 +170,9 @@ test.describe("escalations are out of the chats", () => {
 
             // The page is still theirs to use: any user may raise one.
             await page.goto("/escalations");
-            await expect(page.getByRole("button", { name: /Raise an escalation/i }).first()).toBeVisible();
+            await expect(page.getByLabel("What needs attention?")).toBeVisible();
+            await expect(page.locator(".dz-esc-side")
+                .getByRole("button", { name: /Raise escalation/ })).toBeVisible();
         });
     });
 });

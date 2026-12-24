@@ -6,9 +6,24 @@
    for "done", so a status chip here and a status chip anywhere else in the
    suite read the same. */
 
+/* FORM LEFT, LIST RIGHT. The form is first in the markup as well, so the
+   tab key and a screen reader meet them in the order they are drawn.
+   360px rather than the 320 it was: the form grew a shape picker and a
+   list of checkboxes, and a column that makes every label wrap is a
+   column that is too narrow. */
+/* THIS PAGE USES THE WHOLE WIDTH. The shared .dz-page caps every screen
+   at 1100px, which suits a page of prose and suited this one while it was
+   a single column. With the form taking 360px of it the list was left
+   reading in about seven hundred pixels with a third of a 1920 screen
+   empty beside it. Overridden here only: every other page keeps its cap,
+   which is why this is a rule on .dz-esc rather than an edit to .dz-page. */
+.dz-page.dz-esc {
+    max-width: none;
+}
+
 .dz-esc-layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: 360px minmax(0, 1fr);
     gap: 24px;
     align-items: start;
 }
@@ -504,7 +519,10 @@
 
     .dz-esc-side {
         position: static;
-        order: -1;
+        /* order is not needed any more: the form is first in the markup
+           now, so one column stacks it on top without being told to. Kept
+           at its natural place rather than reordered, because a visual
+           order that disagrees with the tab order is a trap. */
     }
 
     .dz-esc-detail-grid {
@@ -573,4 +591,175 @@
 .dz-esc-dialog-close:hover {
     background: var(--dz-surface-2);
     color: var(--dz-ink);
+}
+
+/* ── Raising one: the shape, the people, the confirm (R3) ─────────────── */
+
+/* One team, shown rather than hidden. It reads as a fact about this
+   escalation, not as a control, so it is not drawn as a disabled
+   dropdown: a greyed out box invites people to try to change it. */
+.dz-esc-one-team {
+    margin: 0;
+}
+
+.dz-esc-one-team-name {
+    margin: var(--dz-space-2) 0 0;
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+/* ONE LABEL STYLE FOR THE WHOLE RAISE FORM.
+   Four questions were asked four ways: two plain labels above their
+   control, one label sitting beside the Team dropdown in grey, and the
+   chips with no space above them at all. The shared Dropdown puts its
+   label on the same line because that is right in a filter bar; in a
+   form it is the odd one out, so it is turned into a label above here
+   and nowhere else. Every label on this form now carries the same
+   weight, colour and the same gap above it, and the Team control is as
+   wide as the box above it. */
+.dz-esc-side .dz-drop {
+    display: block;
+}
+
+.dz-esc-side .dz-drop-label,
+.dz-esc-side .dz-label {
+    display: block;
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    color: var(--dz-ink);
+    margin: var(--dz-space-5) 0 var(--dz-space-2);
+}
+
+.dz-esc-side .dz-drop-button {
+    width: 100%;
+}
+
+/* The first label in the card sits under the heading, which already has
+   a gap of its own. */
+.dz-esc-side .dz-esc-card-title + .dz-label {
+    margin-top: var(--dz-space-4);
+}
+
+/* The chip rows are controls, not text, so they line up with the boxes
+   rather than hugging the label above them. */
+.dz-esc-side .dz-chips {
+    margin: 0;
+}
+
+/* The sentence under the three shape chips. It changes with the choice,
+   so it has a fixed two line height: without one the whole form jumps up
+   and down as somebody compares the options. */
+.dz-esc-scope-note {
+    min-height: 2.6em;
+}
+
+.dz-esc-people {
+    margin-top: var(--dz-space-3);
+    border: 1px solid var(--dz-line);
+    border-radius: 10px;
+    /* Tall enough for five or six names, then it scrolls. A team of forty
+       must not push the Raise button off the bottom of the card. */
+    max-height: 220px;
+    overflow-y: auto;
+}
+
+.dz-esc-person {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    cursor: pointer;
+}
+
+.dz-esc-person:hover {
+    background: var(--dz-hover);
+}
+
+.dz-esc-person + .dz-esc-person {
+    border-top: 1px solid var(--dz-line);
+}
+
+.dz-esc-person input {
+    cursor: pointer;
+    flex: 0 0 auto;
+}
+
+.dz-esc-person-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The employee id, so two people with the same name can be told apart.
+   Quiet, because it is a tie breaker and not the thing being read. */
+.dz-esc-person-id {
+    flex: 0 0 auto;
+    color: var(--dz-muted);
+    font-size: var(--dz-text-sm);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── The confirm ──────────────────────────────────────────────────────── */
+
+/* It replaces the form in place rather than floating over the page. A
+   dialog over a page this narrow covers the thing it is asking about, and
+   the one question worth answering here is "is that really what I typed".
+   So the words being sent are the biggest thing on it. */
+.dz-esc-confirm-what {
+    margin: 0 0 var(--dz-space-4);
+    padding: 12px 14px;
+    border-left: 3px solid var(--dz-orange);
+    background: var(--dz-paper);
+    border-radius: 0 8px 8px 0;
+    font-weight: 600;
+    color: var(--dz-ink);
+    /* A 200 character sentence has to be readable, not clipped: this is
+       the last chance anybody has to notice a mistake in it. */
+    overflow-wrap: anywhere;
+}
+
+.dz-esc-confirm-list {
+    margin: 0 0 var(--dz-space-4);
+    display: grid;
+    gap: 6px;
+    font-size: var(--dz-text-sm);
+}
+
+.dz-esc-confirm-list > div {
+    display: grid;
+    grid-template-columns: 84px minmax(0, 1fr);
+    gap: 10px;
+}
+
+.dz-esc-confirm-list dt {
+    color: var(--dz-muted);
+}
+
+.dz-esc-confirm-list dd {
+    margin: 0;
+    color: var(--dz-ink);
+}
+
+.dz-esc-confirm-people {
+    margin: -8px 0 var(--dz-space-4);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+/* The shape, on a row. Quieter than Urgent, which is the one badge on
+   this page that should catch an eye, and navy rather than orange so the
+   two are never confused at a glance. Team is not badged at all: it is
+   the ordinary case and badging it would badge everything. */
+.dz-esc-scope {
+    flex: 0 0 auto;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--dz-line);
+    background: var(--dz-paper);
+    color: var(--dz-muted);
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    white-space: nowrap;
 }

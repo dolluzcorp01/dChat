@@ -21,7 +21,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
     FiAlertTriangle, FiCheck, FiCheckCircle, FiClock, FiCornerUpLeft,
-    FiMessageSquare, FiPlus, FiRotateCcw, FiTrash2, FiUser, FiX,
+    FiMessageSquare, FiRotateCcw, FiTrash2, FiUser, FiX,
 } from "react-icons/fi";
 import { api } from "../api";
 import { useSession } from "../session";
@@ -75,7 +75,6 @@ export default function Escalations() {
     const [loading, setLoading] = useState(true);
     const [trouble, setTrouble] = useState("");
 
-    const [raising, setRaising] = useState(false);
 
     // THE OPEN CARD HAS TO MOVE AS WELL. The socket used to reload only the
     // list, so a client sitting on an open escalation watched its header
@@ -130,14 +129,38 @@ export default function Escalations() {
         <div className="dz-page dz-esc">
             <header className="dz-page-head">
                 <h1 className="dz-page-title">Escalations</h1>
+                {/* SAID ONCE ON THE PAGE. "Dolluz leadership is told" used
+                    to appear here, again in the card, and again under the
+                    form. Three times is not three reassurances, it is
+                    noise, and the one that counts is the one next to the
+                    button that does it. */}
                 <p className="dz-page-summary">
                     Raise an issue straight to Dolluz leadership and follow it to
-                    closure. Dolluz leadership is told about every one, and every
-                    update appears here.
+                    closure. Every update appears here.
                 </p>
             </header>
 
+            {/* THE FORM IS ON THE LEFT AND THE LIST ON THE RIGHT, which is
+                the other way round from how this page shipped. Raising one
+                is what somebody comes here to do when something is wrong,
+                and on a page people reach in a hurry the thing they came
+                for should not be the thing they have to look for. The list
+                keeps the wider half, because it is the half you read.
+
+                In the markup the form comes FIRST, so it is also what a
+                screen reader and the tab key reach first. Ordering this
+                with CSS alone would put them out of step. */}
             <div className="dz-esc-layout">
+                <aside className="dz-esc-side">
+                    <RaiseForm
+                        viewer={data && data.viewer}
+                        onDone={(made) => {
+                            change("open", made.escalation_id);
+                            load();
+                        }}
+                    />
+                </aside>
+
                 <div className="dz-esc-main">
                     <div className="dz-chips" role="group" aria-label="Status">
                         {FILTERS.map((f) => (
@@ -164,7 +187,7 @@ export default function Escalations() {
                     {!loading && list.length === 0 && (
                         <p className="dz-esc-empty">
                             {status === "all"
-                                ? "Nothing has been escalated. Raise one on the right, or press Escalate on any message in a chat."
+                                ? "Nothing has been escalated yet. Raise the first one with the form on the left."
                                 : `Nothing is ${STATUS_WORD[status].toLowerCase()} right now.`}
                         </p>
                     )}
@@ -191,40 +214,6 @@ export default function Escalations() {
                         ))}
                     </ul>
                 </div>
-
-                <aside className="dz-esc-side">
-                    {raising ? (
-                        <RaiseForm
-                            onCancel={() => setRaising(false)}
-                            onDone={(made) => {
-                                setRaising(false);
-                                change("open", made.escalation_id);
-                                load();
-                            }}
-                        />
-                    ) : (
-                        <div className="dz-esc-card">
-                            <h2 className="dz-esc-card-title">Raise an escalation</h2>
-                            <p className="dz-esc-card-note">
-                                This is the one place an escalation is raised. Anybody can
-                                raise one, client or Dolluz, and Dolluz leadership is told
-                                about every single one.
-                            </p>
-                            <button
-                                type="button"
-                                className="dz-esc-primary"
-                                onClick={() => setRaising(true)}
-                            >
-                                <FiPlus aria-hidden="true" /> Raise an escalation
-                            </button>
-                            <p className="dz-esc-card-foot">
-                                {data && data.viewer && data.viewer.kind === "client"
-                                    ? "Dolluz leadership is always told. You will see every update here."
-                                    : "Dolluz leadership is always told, whoever raises it."}
-                            </p>
-                        </div>
-                    )}
-                </aside>
             </div>
         </div>
     );
@@ -246,6 +235,25 @@ function Item({ item, open, administer, pulse, onToggle, onChanged, onOpenChat }
                 </span>
                 {item.urgency === "urgent" && item.status !== "resolved" && (
                     <span className="dz-esc-urgent">Urgent</span>
+                )}
+                {/* WHO IT IS FOR, on the row. Team is left unmarked on
+                    purpose: it is what nearly every escalation is, and a
+                    badge on the ordinary case is a badge nobody reads.
+                    The two that change the reach say so. */}
+                {item.scope === "general" && (
+                    <span className="dz-esc-scope">Everyone</span>
+                )}
+                {item.scope === "resource" && (
+                    <span
+                        className="dz-esc-scope"
+                        title={item.resources && item.resources.length
+                            ? item.resources.map((r) => r.name).join(", ")
+                            : undefined}
+                    >
+                        {item.resources && item.resources.length
+                            ? `${item.resources.length} named`
+                            : "Named people"}
+                    </span>
                 )}
             </button>
 
@@ -590,12 +598,13 @@ export function whereFrom(item) {
     const who = mine ? "You" : item.raised_by;
 
     if (!item.conversation_id) {
-        // From the form on this page. There is no chat, so the team is the
-        // answer to "where", and it is said in full.
-        const place = item.client_name && item.team_name
-            ? `${item.client_name} - ${item.team_name}`
-            : (item.team_name || "");
-        return place ? `${who} raised it in ${place}` : `${who} raised it`;
+        // From the form on this page, so there is no chat to name. The
+        // team used to be repeated here, and the row already carries it
+        // as a chip directly underneath: the same two words twice, one
+        // line apart, read as a mistake rather than as emphasis. The
+        // chip is the one that stays, because it is also the thing you
+        // scan a list by.
+        return `${who} raised it`;
     }
 
     const dm = item.conversation_kind === "dm";
@@ -643,14 +652,47 @@ function wordFor(line) {
 // No conversation, so a team has to be picked. The list is the teams the
 // server told us this person is in, and the server checks it again.
 
-function RaiseForm({ onCancel, onDone }) {
+// ── Raising one ──────────────────────────────────────────────────────────
+//
+// WHO IT IS FOR is the question this form grew in R3. Three answers, and
+// they are about reach, so the form says what each one reaches rather than
+// making somebody learn three words:
+//
+//   General    everyone at Dolluz working with this client
+//   Team       one team
+//   Resource   named people on that team
+//
+// The scope is recorded and shown. It does not yet change who may
+// acknowledge or resolve: that is R4, with its own tests. Saying so here
+// so nobody reads this form and assumes the buttons already follow it.
+//
+// THE FORM IS ALWAYS OPEN. It used to sit behind a "Raise an escalation"
+// button that opened the same form in the same place. One click to reach
+// a form that was already the first thing on the page is a click that
+// bought nothing, and on a page people come to in a hurry it bought it at
+// the worst moment. Clear empties the form instead, because anything
+// somebody can fill in they must be able to abandon.
+function RaiseForm({ viewer, onDone }) {
     const [teams, setTeams] = useState([]);
     const [teamId, setTeamId] = useState("");
     const [title, setTitle] = useState("");
     const [urgency, setUrgency] = useState("normal");
+    const [scope, setScope] = useState("team");
+
+    // The people a Resource escalation may name, for the team above.
+    const [people, setPeople] = useState([]);
+    const [peopleState, setPeopleState] = useState("idle");
+    const [picked, setPicked] = useState([]);
+
+    // The last thing before it is raised. An escalation tells Dolluz
+    // leadership at once and cannot be unsent, which is the one thing on
+    // this page that cannot be undone quietly.
+    const [confirming, setConfirming] = useState(false);
+
     const [busy, setBusy] = useState(false);
     const [trouble, setTrouble] = useState("");
     const titleRef = useRef(null);
+    const confirmRef = useRef(null);
 
     useEffect(() => {
         api.get("/api/v1/workspaces")
@@ -663,14 +705,59 @@ function RaiseForm({ onCancel, onDone }) {
         if (titleRef.current) titleRef.current.focus();
     }, []);
 
+    // The picker's list follows the team. Changing team throws away the
+    // picks rather than keeping names that may not be on the new team:
+    // the server would refuse them anyway, and a checkbox that is ticked
+    // but no longer offered is a checkbox nobody can untick.
+    useEffect(() => {
+        setPicked([]);
+        if (scope !== "resource" || !teamId) { setPeople([]); setPeopleState("idle"); return undefined; }
+
+        let gone = false;
+        setPeopleState("loading");
+        api.get(`/api/v1/escalations/people?team=${encodeURIComponent(teamId)}`)
+            .then((answer) => {
+                if (gone) return;
+                setPeople(answer.people || []);
+                setPeopleState("ready");
+            })
+            .catch(() => { if (!gone) setPeopleState("failed"); });
+        return () => { gone = true; };
+    }, [scope, teamId]);
+
+    // Focus the confirm when it appears, so Enter does not fall through to
+    // whatever was focused before it.
+    useEffect(() => {
+        if (confirming && confirmRef.current) confirmRef.current.focus();
+    }, [confirming]);
+
+    const toggle = (empId) => setPicked((was) =>
+        was.includes(empId) ? was.filter((e) => e !== empId) : [...was, empId]);
+
+    // What is still missing, in the words that go under the button. Every
+    // disabled button on this page says what it is waiting for.
     const missing = !title.trim()
         ? "Say what the problem is"
         : !teamId
             ? "Pick which team this is about"
-            : "";
+            : scope === "resource" && peopleState === "failed"
+                ? "That team's people could not be loaded. Try Team instead."
+                : scope === "resource" && peopleState === "ready" && people.length === 0
+                    ? "Nobody from Dolluz is on that team yet. Choose General or Team."
+                    : scope === "resource" && picked.length === 0
+                        ? "Pick at least one person, or choose Team"
+                        : "";
 
-    async function submit(e) {
-        e.preventDefault();
+    const team = teams.find((t) => String(t.team_id) === String(teamId));
+    const teamLabel = team ? `${team.client_name} - ${team.name}` : "";
+
+    const reach = scope === "general"
+        ? `everyone at Dolluz working with ${team ? team.client_name : "this client"}`
+        : scope === "team"
+            ? `the ${team ? team.name : "chosen"} team`
+            : `${picked.length} named ${picked.length === 1 ? "person" : "people"}`;
+
+    async function raise() {
         if (busy || missing) return;
         setBusy(true);
         setTrouble("");
@@ -679,18 +766,98 @@ function RaiseForm({ onCancel, onDone }) {
                 title: title.trim(),
                 urgency,
                 team_id: Number(teamId),
+                scope,
+                resources: scope === "resource" ? picked : undefined,
             });
             onDone(answer.escalation);
         } catch (err) {
+            // Back to the form with the reason showing. Staying on the
+            // confirm would leave somebody pressing a button that has
+            // already failed once.
+            setConfirming(false);
             setTrouble(err.message);
         } finally {
             setBusy(false);
         }
     }
 
+    function submit(e) {
+        e.preventDefault();
+        if (busy || missing) return;
+        setConfirming(true);
+    }
+
+    // Nothing to close any more, so Clear empties what was typed. The team
+    // is put back the way the form starts: the one team when there is one,
+    // and nothing chosen when there are several.
+    const anything = Boolean(title.trim()) || scope !== "team" || urgency !== "normal" || picked.length > 0;
+    function clearForm() {
+        setTitle("");
+        setScope("team");
+        setUrgency("normal");
+        setPicked([]);
+        setTrouble("");
+        setTeamId(teams.length === 1 ? String(teams[0].team_id) : "");
+        if (titleRef.current) titleRef.current.focus();
+    }
+
+    if (confirming) {
+        return (
+            <div className="dz-esc-card dz-esc-confirm" role="alertdialog" aria-labelledby="dz-esc-confirm-title">
+                <h2 className="dz-esc-card-title" id="dz-esc-confirm-title">Raise this escalation?</h2>
+                <p className="dz-esc-confirm-what">{title.trim()}</p>
+                <dl className="dz-esc-confirm-list">
+                    <div><dt>Team</dt><dd>{teamLabel}</dd></div>
+                    <div><dt>Goes to</dt><dd>{reach}</dd></div>
+                    <div><dt>Urgency</dt><dd>{urgency === "urgent" ? "Urgent, today" : "Normal"}</dd></div>
+                </dl>
+                {scope === "resource" && picked.length > 0 && (
+                    <p className="dz-esc-confirm-people">
+                        {people.filter((p) => picked.includes(p.emp_id)).map((p) => p.name).join(", ")}
+                    </p>
+                )}
+                <p className="dz-esc-card-note">
+                    Dolluz leadership is told straight away and this cannot be
+                    unsent. You can withdraw it afterwards, but the email will
+                    already have gone.
+                </p>
+                {trouble && <p className="dz-esc-trouble" role="alert">{trouble}</p>}
+                <div className="dz-esc-card-buttons">
+                    <button
+                        type="button"
+                        className="dz-esc-ghost"
+                        onClick={() => setConfirming(false)}
+                        disabled={busy}
+                    >
+                        Back
+                    </button>
+                    <button
+                        type="button"
+                        className="dz-esc-primary"
+                        ref={confirmRef}
+                        onClick={raise}
+                        disabled={busy}
+                    >
+                        <FiAlertTriangle aria-hidden="true" />
+                        {busy ? "Raising..." : "Yes, raise it"}
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <form className="dz-esc-card" onSubmit={submit} noValidate>
             <h2 className="dz-esc-card-title">Raise an escalation</h2>
+            {/* THE ONE SENTENCE WORTH KEEPING from the card that used to
+                sit in front of this form. It is not a reassurance, it is
+                the rule: there is no Escalate button in a chat any more,
+                and somebody looking for one needs to be told where it
+                went. */}
+            <p className="dz-esc-card-note">
+                This is the one place an escalation is raised, by anybody,
+                client or Dolluz.
+            </p>
 
             <label className="dz-label" htmlFor="dz-esc-what">What needs attention?</label>
             <textarea
@@ -704,7 +871,18 @@ function RaiseForm({ onCancel, onDone }) {
                 placeholder="One sentence. Dolluz leadership reads this."
             />
 
-            {teams.length > 1 && (
+            {/* ONE TEAM IS SHOWN, NOT HIDDEN. The form used to leave the
+                dropdown out entirely when somebody was in a single team.
+                It picked the right one, but it also meant the person
+                never saw which team they were escalating against, and on
+                a page about something going wrong that is exactly the
+                fact they want confirmed. */}
+            {teams.length === 1 ? (
+                <div className="dz-esc-one-team">
+                    <span className="dz-label">Team</span>
+                    <p className="dz-esc-one-team-name">{teamLabel}</p>
+                </div>
+            ) : (
                 <Dropdown
                     id="dz-esc-team"
                     label="Team"
@@ -720,8 +898,65 @@ function RaiseForm({ onCancel, onDone }) {
                 />
             )}
 
-            <span className="dz-label">Urgency</span>
-            <div className="dz-chips" role="group" aria-label="Urgency">
+            <span className="dz-label" id="dz-esc-for">Escalation for</span>
+            <div className="dz-chips" role="group" aria-labelledby="dz-esc-for">
+                {[
+                    ["general", "Everyone"],
+                    ["team", "This team"],
+                    ["resource", "Named people"],
+                ].map(([value, label]) => (
+                    <button
+                        key={value}
+                        type="button"
+                        className={`dz-chip${scope === value ? " is-on" : ""}`}
+                        aria-pressed={scope === value}
+                        onClick={() => setScope(value)}
+                    >
+                        {label}
+                    </button>
+                ))}
+            </div>
+            <p className="dz-esc-card-note dz-esc-scope-note">
+                {scope === "general"
+                    ? `Everyone at Dolluz working with ${team ? team.client_name : "this client"} sees it.`
+                    : scope === "team"
+                        ? `Only the ${team ? team.name : "chosen"} team sees it.`
+                        : "Only the people you name see it."}
+            </p>
+
+            {scope === "resource" && (
+                <div className="dz-esc-people">
+                    {!teamId && <p className="dz-esc-empty">Pick a team first.</p>}
+                    {teamId && peopleState === "loading" && <p className="dz-esc-empty">Loading people.</p>}
+                    {teamId && peopleState === "failed" && (
+                        <p className="dz-esc-trouble" role="status">
+                            That team&apos;s people could not be loaded.
+                        </p>
+                    )}
+                    {teamId && peopleState === "ready" && people.length === 0 && (
+                        <p className="dz-esc-empty">
+                            Nobody from Dolluz is on that team yet.
+                        </p>
+                    )}
+                    {people.map((p) => (
+                        <label key={p.emp_id} className="dz-esc-person">
+                            <input
+                                type="checkbox"
+                                checked={picked.includes(p.emp_id)}
+                                onChange={() => toggle(p.emp_id)}
+                            />
+                            <span className="dz-esc-person-name">{p.name}</span>
+                            {/* Name and employee id, and no email. The member
+                                list already refuses to send a client an email
+                                address and this list is read by clients too. */}
+                            <span className="dz-esc-person-id">{p.emp_id}</span>
+                        </label>
+                    ))}
+                </div>
+            )}
+
+            <span className="dz-label" id="dz-esc-urgency">Urgency</span>
+            <div className="dz-chips" role="group" aria-labelledby="dz-esc-urgency">
                 <button
                     type="button"
                     className={`dz-chip${urgency === "normal" ? " is-on" : ""}`}
@@ -743,22 +978,30 @@ function RaiseForm({ onCancel, onDone }) {
             {trouble && <p className="dz-esc-trouble" role="alert">{trouble}</p>}
 
             <div className="dz-esc-card-buttons">
-                <button type="button" className="dz-esc-ghost" onClick={onCancel}>
-                    Cancel
+                <button
+                    type="button"
+                    className="dz-esc-ghost"
+                    onClick={clearForm}
+                    disabled={!anything}
+                    title={anything ? "Empty the form" : "Nothing to clear yet"}
+                >
+                    Clear
                 </button>
                 <button
                     type="submit"
                     className="dz-esc-primary"
                     disabled={Boolean(busy) || Boolean(missing)}
+                    title={missing || "Check it, then raise it"}
                 >
                     <FiUser aria-hidden="true" />
-                    {busy ? "Raising..." : "Raise escalation"}
+                    Raise escalation
                 </button>
             </div>
             {missing && !trouble && <p className="dz-esc-missing">{missing}</p>}
             <p className="dz-esc-card-foot">
-                Dolluz leadership is always told. The email says only that there is
-                an escalation, never what it says.
+                {viewer && viewer.kind === "client"
+                    ? "Dolluz leadership is always told, and you see every update here. The email says only that there is an escalation, never what it says."
+                    : "Dolluz leadership is always told, whoever raises it. The email says only that there is an escalation, never what it says."}
             </p>
         </form>
     );

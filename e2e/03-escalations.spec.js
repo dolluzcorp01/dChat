@@ -21,6 +21,16 @@ settleBeforeFile(test);
 // the row, give the panel under it a moment to arrive, then act.
 const SETTLE = 2500;
 
+// Raising is two steps since R3: the form asks "Raise this escalation?"
+// and nothing is sent until that is answered. An escalation cannot be
+// unsent, so the second step is the point of it, not a formality, and
+// the test goes through it the way a person does.
+async function confirmRaise(page) {
+    const yes = page.getByRole("button", { name: /Yes, raise it/i }).first();
+    await expect(yes).toBeVisible({ timeout: 15000 });
+    await yes.click();
+}
+
 test.describe("escalations", () => {
     test.skip(!staff.ready || !client.ready, MISSING);
 
@@ -62,6 +72,7 @@ test.describe("escalations", () => {
             const raise = clientPage.getByRole("button", { name: /Raise escalation/i });
             await expect(raise).toBeEnabled();
             await raise.click();
+            await confirmRaise(clientPage);
 
             // the other side hears about it, without a reload
             const toast = staffPage.locator(".dz-toast, .dz-esc-toast").first();
@@ -123,6 +134,7 @@ test.describe("escalations", () => {
                 if (values.length) await team.selectOption(values[0]);
             }
             await page.getByRole("button", { name: /Raise escalation/i }).click();
+            await confirmRaise(page);
 
             const item = page.locator(".dz-esc-item", { hasText: what }).first();
             await expect(item).toBeVisible({ timeout: 25000 });

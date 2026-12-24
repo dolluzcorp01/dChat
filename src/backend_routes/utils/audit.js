@@ -273,6 +273,15 @@ function describe(row, nameOf) {
 
         case "escalation_raised":
             add(d.urgency === "urgent" ? "Urgent" : "Normal urgency");
+            // Who it is for, in the words the screen uses. An old row has
+            // no scope at all and simply says nothing here, which is
+            // right: it was raised before the question existed.
+            add(d.scope === "general" ? "for everyone on the client"
+                : d.scope === "resource" ? "for named people"
+                    : d.scope === "team" ? "for one team"
+                        : null);
+            add(d.scope === "resource" && d.people
+                ? COUNT(d.people, "person named", "people named") : null);
             add(d.from_chat ? "raised from a chat" : "raised from the Escalations page");
             add(d.notified ? COUNT(d.notified, "person told", "people told") : null);
             break;

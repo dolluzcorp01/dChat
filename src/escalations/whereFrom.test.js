@@ -20,14 +20,19 @@ const base = {
 };
 
 describe("where an escalation was raised", () => {
-    test("from the form, it was raised IN the team, said in full", () => {
-        expect(whereFrom({ ...base, raised_by_me: true }))
-            .toBe("You raised it in Al-Futtaim - Team meeting");
+    // THE TEAM IS NOT IN THIS LINE ANY MORE. The row carries it as a chip
+    // one line below, and the same two words twice in two lines read as a
+    // mistake. The chip won because it is also what you scan the list by.
+    test("from the form, the line says who, and leaves the team to the chip", () => {
+        expect(whereFrom({ ...base, raised_by_me: true })).toBe("You raised it");
     });
 
     test("from the form, by somebody else", () => {
-        expect(whereFrom(base))
-            .toBe("Pavithran V V raised it in Al-Futtaim - Team meeting");
+        expect(whereFrom(base)).toBe("Pavithran V V raised it");
+    });
+
+    test("and it does not repeat the team the row already shows", () => {
+        expect(whereFrom(base)).not.toMatch(/Team meeting|Al-Futtaim/);
     });
 
     test("from my own one to one chat, it was raised FROM the chat", () => {

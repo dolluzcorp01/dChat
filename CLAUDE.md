@@ -86,5 +86,10 @@ already done what it asks of me. Ignore the word and read the rest.
 - There is a Playwright smoke test in the repo, `npm run test:smoke`. It drives the real app in a browser with two accounts, staff and client, whose logins come from a seed or fixture file and are never real passwords. It checks the basics: sign-in (empty form = button disabled, no error on load, autofill enables it, wrong password shows an error, sign-out ends the session), send/edit/delete a message with both sides seeing it live, hover a message and move to the toolbar to add and remove a reaction, upload/preview/download/delete a file, the unread badge on the Chats rail and in the tab title clearing when read, raise/acknowledge/resolve an escalation with its badges and toast, every disabled button saying what is missing, and a pointer cursor on everything clickable.
 - Run `npm run test:smoke` before every report. A report with a failing smoke test is not done.
 - Every new feature adds its own smoke step in the same round it is built.
-- Keep rounds small: at most 3 fixes per round unless I say otherwise.
+- Keep rounds small: at most 3 BIG items per round unless I say otherwise.
+- **Small changes ride along with the next big round**, as add-ons on top of
+  those 3 big items, rather than becoming a round of their own. A one line
+  fix does not earn its own build, report and test sitting. Riding along
+  means each sitting tests more at once. A small add-on is still reported
+  and still gets its own smoke step; it just does not get its own round.
 - Before reporting, use the changed screens like a basic user, not a developer: can I create, edit, delete, undo, cancel? Does anything look or behave differently from the F1 and F2 designs?

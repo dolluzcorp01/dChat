@@ -323,6 +323,19 @@ function present(row, actor, names) {
         team_id: Number(row.team_id),
         team_name: row.team_name,
         client_name: row.client_name,
+        // WHO IT IS FOR. One of general, team, resource. Every row has one
+        // from handover 022; the old rows are 'team', which is what they
+        // always were.
+        //
+        // This says who it is ABOUT, not yet who may act on it. The scope
+        // aware permission check is R4 and comes with its own tests. Until
+        // then this is shown and recorded and changes nobody's buttons,
+        // which is deliberate: a permission change is not riding in on a
+        // screen that only had to learn a new word.
+        scope: row.scope || "team",
+        // Only ever filled for scope 'resource'. Name and employee id, and
+        // NO EMAIL: see peopleFor() below.
+        resources: Array.isArray(row.resources) ? row.resources : [],
         conversation_id: row.conversation_id === null ? null : Number(row.conversation_id),
         conversation_name: row.conversation_name || null,
         conversation_kind: row.conversation_kind || null,
@@ -407,7 +420,80 @@ async function decorate(rows, actor) {
             .filter(Boolean);
         r.conversation_with = others.length ? others.join(" and ") : null;
     }
+
+    // The people a resource escalation names. One query for the whole
+    // page, and none at all when nothing on it is a resource escalation,
+    // which is the common case.
+    const resourceIds = rows
+        .filter((r) => r.scope === "resource")
+        .map((r) => Number(r.escalation_id));
+
+    if (resourceIds.length) {
+        try {
+            const picks = await q(
+                `SELECT escalation_id, emp_id
+                   FROM escalation_resource
+                  WHERE escalation_id IN (?)
+                  ORDER BY emp_id`,
+                [resourceIds]
+            );
+            const whoElse = await namerFor(picks.map((p) => `e:${p.emp_id}`));
+            const byId = new Map();
+            for (const p of picks) {
+                const list = byId.get(Number(p.escalation_id)) || [];
+                // Name and employee id. NO EMAIL, ever: see peopleFor().
+                list.push({ emp_id: p.emp_id, name: whoElse(`e:${p.emp_id}`) || p.emp_id });
+                byId.set(Number(p.escalation_id), list);
+            }
+            for (const r of rows) r.resources = byId.get(Number(r.escalation_id)) || [];
+        } catch (e) {
+            // A row that cannot list its people is still a row worth
+            // drawing. The screen says "named people" without them rather
+            // than failing the page.
+            console.error("escalation resources could not be read:", e.message);
+        }
+    }
+
     return names;
+}
+
+// ── Who a raiser may name ────────────────────────────────────────────────
+//
+// The Dolluz employees in a team, for the Resource checkboxes.
+//
+// NAME AND EMPLOYEE ID AND NOTHING ELSE. Not an email, not a phone number,
+// not a role. A client uses this list, and the member list already refuses
+// to send a client an email address; a second endpoint that leaked one
+// would make that refusal pointless. The columns are listed one by one
+// below rather than spread from a row, so adding a field to the employee
+// record cannot quietly add it here too.
+//
+// CLIENT USERS ARE NOT IN THIS LIST. A resource escalation names the
+// Dolluz people who will work on it. Letting a client name another client
+// would be a way to find out who else is on a team.
+async function peopleFor(req, teamId) {
+    const id = Number(teamId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+
+    // THE TEAM IS CHECKED AGAINST THIS REQUEST, not taken on trust. A team
+    // id in a body is a team id somebody could change.
+    if (!req.teams.includes(id)) return null;
+
+    const rows = await q(
+        `SELECT emp_id
+           FROM team_member
+          WHERE team_id = ?
+            AND member_type = 'employee'
+            AND removed_time IS NULL
+          ORDER BY emp_id`,
+        [id]
+    );
+    if (!rows.length) return [];
+
+    const names = await namerFor(rows.map((r) => `e:${r.emp_id}`));
+    return rows
+        .map((r) => ({ emp_id: r.emp_id, name: names(`e:${r.emp_id}`) || r.emp_id }))
+        .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 // ── GET / ────────────────────────────────────────────────────────────────
@@ -515,16 +601,62 @@ router.post("/", handle(async (req, res) => {
         return bad(res, "Pick which team this is about.");
     }
 
+    // ── WHO IT IS FOR ────────────────────────────────────────────────────
+    //
+    //   general   Everyone mapped to that client's teams, plus admins.
+    //   team      One team, the one above.
+    //   resource  Named employees, picked from that team.
+    //
+    // Not defaulted. A body with no scope is a body from something that
+    // has not been updated, and guessing on its behalf is how a resource
+    // escalation quietly becomes a team one. The team id is still
+    // required for all three: see handover 022 for why a general
+    // escalation still belongs to a team.
+    const scope = String(req.body?.scope || "").trim();
+    if (!["general", "team", "resource"].includes(scope)) {
+        return bad(res, "Say who this escalation is for.");
+    }
+
+    // The picked employees, checked against the team rather than taken as
+    // given. Somebody editing the request could otherwise name an employee
+    // from a client they have nothing to do with, and that name would then
+    // be read back to them by the detail screen: a way to discover who
+    // works where.
+    let picked = [];
+    if (scope === "resource") {
+        const asked = Array.isArray(req.body?.resources) ? req.body.resources : [];
+        const wanted = [...new Set(
+            asked.map((v) => String(v || "").trim()).filter(Boolean)
+        )];
+        if (!wanted.length) {
+            return bad(res, "Pick at least one person, or choose Team instead.");
+        }
+
+        const allowed = await peopleFor(req, teamId);
+        if (allowed === null) return bad(res, "Pick which team this is about.");
+
+        const byId = new Set(allowed.map((p) => p.emp_id));
+        const unknown = wanted.filter((e) => !byId.has(e));
+        if (unknown.length) {
+            // Said as a count, not as a list of ids. Naming them back
+            // would confirm which of a guessed set exist.
+            return bad(res, unknown.length === wanted.length
+                ? "Those people are not on that team. Pick from the list."
+                : `${unknown.length} of those people are not on that team. Pick from the list.`);
+        }
+        picked = wanted;
+    }
+
     const me = req.actor;
     const employee = me.kind === "employee";
 
     const made = await q(
         `INSERT INTO escalation
-              (team_id, conversation_id, message_id, title, urgency, status,
+              (team_id, scope, conversation_id, message_id, title, urgency, status,
                raised_by_type, raised_by_emp_id, raised_by_client_user_id)
-         VALUES (?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
         [
-            teamId, conversationId, messageId, title, urgency,
+            teamId, scope, conversationId, messageId, title, urgency,
             employee ? "employee" : "client_user",
             employee ? me.emp_id : null,
             employee ? null : me.client_user_id,
@@ -532,7 +664,33 @@ router.post("/", handle(async (req, res) => {
     );
 
     const id = Number(made.insertId);
-    await note(id, "raised", me, { from_message: false });
+
+    if (picked.length) {
+        // One statement, so a half-written set of picks is not possible.
+        //
+        // mysql2's bulk form: one ? bound to an array of rows. Building
+        // "(?, ?, ?), (?, ?, ?)" from the list would be just as safe, but
+        // it puts a template into the SQL string, and the guard in
+        // server/setup/__tests__/escalations.test.js cannot tell that
+        // apart from pasting a value in. A rule that has to be argued with
+        // every time it fires is a rule that gets switched off, so the
+        // query is written the way the rule can read.
+        const by = conv.memberKeyOf(me);
+        await q(
+            "INSERT INTO escalation_resource (escalation_id, emp_id, added_by) VALUES ?",
+            [picked.map((e) => [id, e, by])]
+        );
+    }
+
+    // A COUNT, NOT THE NAMES. escalation_event is read by people reviewing
+    // an incident and holds identifiers and counts, never anything that
+    // reads as a detail about a person. The names are in
+    // escalation_resource, where the screen reads them through the wall.
+    await note(id, "raised", me, {
+        from_message: false,
+        scope,
+        people: picked.length || undefined,
+    });
 
     const row = await load(req, id);
     const told = await tellThem(row, {
@@ -543,12 +701,31 @@ router.post("/", handle(async (req, res) => {
     await note(id, "notified", "system", { people: told.length });
     await logIt(req, row, "escalation_raised", {
         urgency: row.urgency,
+        scope,
+        people: picked.length || undefined,
         from_chat: Boolean(conversationId),
         notified: told.length,
     });
 
     const names = await decorate([row], req.actor);
     res.status(201).json({ escalation: present(row, req.actor, names) });
+}));
+
+// ── GET /people ──────────────────────────────────────────────────────────
+// Who the Resource checkboxes offer.
+//
+// DECLARED BEFORE GET /:id ON PURPOSE. Express matches in order, and
+// "/people" would otherwise be read as an escalation whose id is the word
+// people. That is a 404 rather than a leak, but it is the kind of 404
+// nobody can explain for an hour.
+router.get("/people", handle(async (req, res) => {
+    const people = await peopleFor(req, req.query.team);
+    if (people === null) {
+        // The same answer for "no such team" and "not your team", because
+        // telling them apart is a way to find out which teams exist.
+        return bad(res, "Pick one of your own teams first.");
+    }
+    res.json({ people });
 }));
 
 // ── GET /:id ─────────────────────────────────────────────────────────────

@@ -320,7 +320,14 @@ test("R2b adds no handover file", () => {
             `${f} should not exist: these are defaults in code`
         );
     }
-    // The last file is still the one that has been run.
+    // R2b's own subject matter adds nothing: the logo is files on disk and
+    // the two session lengths are rows in the settings table that already
+    // exists, written by the Settings screen like every other setting.
+    //
+    // This deliberately does NOT assert that 021 is the highest file in
+    // the folder. It was written when it was, and R3 then added 022 for
+    // the escalation scope, which has nothing to do with R2b. A test that
+    // fails because a later round did its own unrelated work is a test
+    // that teaches people to edit tests.
     assert.ok(files.includes("021_dchat_drop_review.sql"));
-    assert.equal(files.filter((f) => /^02[2-9]/.test(f)).length, 0);
 });
