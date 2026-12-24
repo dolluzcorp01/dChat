@@ -709,7 +709,14 @@ test("only the named admin is put in a new channel, not every dAdmin Admin", asy
         "an Admin who is not on the always-in list was added anyway");
 });
 
-test("a group chat follows the same list", async () => {
+// R5 TURNED THIS ONE AROUND, and it is worth saying why rather than
+// quietly editing the numbers. A group chat used to follow the same
+// always-in list as a channel. It no longer does: a channel is the
+// workspace talking and leadership belongs in it, while a group is a few
+// people who chose each other, and software putting somebody into that is
+// software deciding who is in a private conversation. They are in a dChat
+// group if a member adds them, and not otherwise.
+test("a group chat adds nobody automatically, unlike a channel", async () => {
     const r = await withServer(async (base) =>
         as(base, "TEST_EMP1")("POST", "/conversations", {
             team_id: 11, kind: "group", members: ["c:101"],
@@ -719,9 +726,9 @@ test("a group chat follows the same list", async () => {
 
     const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
         .map((m) => m.member_key).sort();
-    assert.deepEqual(keys, ["c:101", "e:TEST_ADMIN", "e:TEST_EMP1"]);
-    assert.ok(!keys.includes("e:TEST_ADMIN2"),
-        "an Admin who is not on the always-in list joined a group chat anyway");
+    assert.deepEqual(keys, ["c:101", "e:TEST_EMP1"]);
+    assert.ok(!keys.includes("e:TEST_ADMIN"),
+        "the always-in list reached into a group chat");
 });
 
 test("naming somebody who is not an Admin on the list does not let them in", async () => {

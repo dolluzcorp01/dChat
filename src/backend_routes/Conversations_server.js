@@ -106,10 +106,17 @@ function present(row, actor) {
 const audienceOf = (conversationId) =>
     conv.memberKeysOf(conversationId).then((rows) => rows.map((r) => r.member_key));
 
-// The people who are in every channel and every group chat without anybody
-// adding them. NEVER IN A DM: a one to one chat is between its two people
-// and nobody else, with no exception at all. There used to be one, the
-// private chat review, and phase 5 removed it.
+// The people who are in every CHANNEL without anybody adding them.
+//
+// NOT IN A GROUP, from R5. A channel is the workspace talking, and
+// leadership belongs in it. A group is a few people who chose each other,
+// and somebody being put into that by the software is the software
+// deciding who is in a private conversation. They are in a dChat group if
+// a member adds them, and not otherwise.
+//
+// NEVER IN A DM: a one to one chat is between its two people and nobody
+// else, with no exception at all. There used to be one, the private chat
+// review, and phase 5 removed it.
 //
 // NAMED IN A SETTING, NOT THE WHOLE ADMIN TIER. See utils/always_in.js.
 //
@@ -513,7 +520,8 @@ router.post("/", writeLimiter, async (req, res) => {
             }
         }
 
-        const extras = await autoAddKeys(teamId, me);
+        // Channels only. See autoAddKeys: a group is not topped up.
+        const extras = kind === "channel" ? await autoAddKeys(teamId, me) : [];
         const everyone = [...new Set([me, ...invited, ...extras])];
 
         // The limit counts everybody in the room, employees and client users
@@ -836,13 +844,19 @@ router.delete("/:id/members/:key", writeLimiter, async (req, res) => {
         const target = members.find((m) => m.member_key === key);
         if (!target) return res.status(404).json({ message: "They are not in this conversation." });
 
-        // An admin who is in by the rule cannot be taken out by hand, the way
-        // the frozen screen says "Always in" for a team. Removing them would
-        // last until the next time the rule was applied and would read as a
-        // bug both times.
-        if (target.auto_added) {
+        // In a CHANNEL, somebody who is in by the rule cannot be taken out
+        // by hand, the way the frozen screen says "Always in" for a team.
+        // Removing them would last until the next time the rule ran and
+        // would read as a bug both times.
+        //
+        // IN A GROUP THEY CAN, from R5. Nothing tops a group up any more,
+        // so the removal sticks, and a group whose members cannot choose
+        // who is in it is not a group. Old groups still carry auto_added
+        // rows from before the change, and this is what lets somebody
+        // clear them.
+        if (target.auto_added && row.kind === "channel") {
             return res.status(409).json({
-                message: "Dolluz admins are in every channel and group chat and cannot be removed here.",
+                message: "Dolluz admins are in every channel and cannot be removed here.",
             });
         }
 
@@ -883,9 +897,12 @@ router.post("/:id/leave", writeLimiter, async (req, res) => {
         const members = await conv.memberKeysOf(row.conversation_id);
         const mine = members.find((m) => m.member_key === me);
 
-        if (mine && mine.auto_added) {
+        // The same rule as removing somebody: a channel holds them, a
+        // group does not. Being unable to leave anything at all was the
+        // complaint that started R5.
+        if (mine && mine.auto_added && row.kind === "channel") {
             return res.status(409).json({
-                message: "You are in this conversation as a Dolluz admin and cannot leave it.",
+                message: "You are in this channel as a Dolluz admin and cannot leave it.",
             });
         }
 

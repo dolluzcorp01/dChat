@@ -684,7 +684,8 @@ async function teamInScope(req, team_id) {
     const id = idOf(team_id);
     if (!id) return null;
     const rows = await q(
-        `SELECT t.team_id, t.client_id, t.name, t.lead_emp_id, t.status, c.name AS client_name
+        `SELECT t.team_id, t.client_id, t.name, t.lead_emp_id, t.status,
+                t.include_always_in, c.name AS client_name
            FROM team t
            JOIN client c ON c.client_id = t.client_id
           WHERE t.team_id = ? AND t.deleted_time IS NULL AND c.deleted_time IS NULL
@@ -696,15 +697,41 @@ async function teamInScope(req, team_id) {
     return rows[0];
 }
 
-// Every live Admin gets a member row in this team. Runs when a team is made
-// and again whenever its members are listed, so somebody promoted to Admin
-// last week is in the team today without anybody remembering to add them.
+// Everybody on the always-in list gets a member row in this workspace. Runs
+// when a workspace is made and again whenever its members are listed, so
+// somebody added to that list last week is in the workspace today without
+// anybody remembering to put them there.
 //
-// ON DUPLICATE KEY UPDATE is safe here, unlike the domain case: the unique
-// key is (team_id, member_key), so the row it would collide with is this
-// same person in this same team and there is no other owner to overwrite.
-// It clears removed_time, which is the point: an Admin cannot stay removed.
-async function topUpAdmins(team_id, actingEmpId) {
+// TWO THINGS IT USED TO DO AND NO LONGER DOES, both R5, both bugs.
+//
+// 1. IT UNDID A REMOVAL. The ON DUPLICATE KEY UPDATE cleared removed_time,
+//    so taking one of these people out of a workspace worked right up until
+//    somebody opened the member list, and then they were back. Nobody was
+//    told, nothing was logged, and the person doing the removing had no way
+//    to know it had not stuck. The clause is now a no-op on a row that
+//    already exists: an explicit removal stands, and the insert still adds
+//    anybody who has no row at all.
+//
+// 2. IT IGNORED THE WORKSPACE'S OWN ANSWER. `team.include_always_in`, from
+//    handover 023, says whether this workspace wants them. Off means nobody
+//    is added and nothing is topped up. It does NOT mean they stop hearing
+//    about escalations: that audience is read from the setting and never
+//    from membership, which is checked by a test of its own.
+//
+// It still adds nobody to the CLIENT and gives nobody any access they did
+// not have: these are Admins, and the list is narrowed to Admins in
+// utils/always_in.js.
+// The switch, read from a row that has already been loaded. A row from
+// before handover 023 has no column at all, and that reads as on, which is
+// what the column's default says and what every workspace did before it
+// existed.
+const includeOn = (v) => !(Number(v) === 0 || v === false);
+
+async function topUpAdmins(team_id, actingEmpId, include = true) {
+    // The workspace's own answer, first, because when it is off there is
+    // nothing to ask the directory about.
+    if (!includeOn(include)) return;
+
     // The named list, not the tier. alwaysInEmployees never throws: an
     // unreachable directory gives an empty list, and a member list that
     // loads with the rows already in place is better than one that will not
@@ -715,11 +742,31 @@ async function topUpAdmins(team_id, actingEmpId) {
         await q(
             `INSERT INTO team_member (team_id, member_type, emp_id, can_invite, auto_added, added_by)
              VALUES (?, 'employee', ?, 1, 1, ?)
-             ON DUPLICATE KEY UPDATE auto_added = 1, can_invite = 1,
-                                     removed_time = NULL, removed_by = NULL`,
+             ON DUPLICATE KEY UPDATE team_member_id = team_member_id`,
             [team_id, emp_id, actingEmpId]
         );
     }
+}
+
+// Switching "Include me" off takes those people out of the workspace, and
+// only the rows this top-up put there: auto_added = 1 and nobody has since
+// re-added them by hand. Somebody added on purpose stays, because a switch
+// about automatic membership has no business undoing a human decision.
+//
+// A removal here is a removal like any other: removed_time and removed_by
+// are set, the row stays for the record, and nothing is deleted.
+async function dropAutoAdded(team_id, actingEmpId) {
+    const named = await alwaysInEmployees();
+    if (!named.length) return 0;
+
+    const done = await q(
+        `UPDATE team_member
+            SET removed_time = NOW(3), removed_by = ?
+          WHERE team_id = ? AND member_type = 'employee'
+            AND emp_id IN (?) AND auto_added = 1 AND removed_time IS NULL`,
+        [actingEmpId, team_id, named]
+    );
+    return done.affectedRows || 0;
 }
 
 router.get("/teams", handle(async (req, res) => {
@@ -747,7 +794,7 @@ router.get("/teams", handle(async (req, res) => {
 
     const rows = await q(
         `SELECT t.team_id, t.client_id, t.name, t.lead_emp_id, t.status, t.created_time,
-                c.name AS client_name,
+                t.include_always_in, c.name AS client_name,
                 (SELECT COUNT(*) FROM team_member tm
                   WHERE tm.team_id = t.team_id AND tm.removed_time IS NULL) AS members,
                 (SELECT COUNT(*) FROM client_invite ci
@@ -772,6 +819,9 @@ router.get("/teams", handle(async (req, res) => {
             ...t,
             members: Number(t.members),
             pending_invites: Number(t.pending_invites),
+            // A real true or false, not MySQL's 1 and 0, because the switch
+            // in dAdmin is a checkbox and "0" is true in a browser.
+            include_always_in: Number(t.include_always_in) === 1,
             lead_name: t.lead_emp_id ? (names.get(t.lead_emp_id) || t.lead_emp_id) : null,
         })),
     });
@@ -817,7 +867,8 @@ router.post("/teams", handle(async (req, res) => {
     );
     const team_id = result.insertId;
 
-    await topUpAdmins(team_id, req.setupActor.emp_id);
+    // A brand new workspace: the column defaults to on, so this tops it up.
+    await topUpAdmins(team_id, req.setupActor.emp_id, true);
 
     await history.record(req, {
         actor: req.setupActor,
@@ -877,11 +928,32 @@ router.patch("/teams/:id", handle(async (req, res) => {
         }
     }
 
+    // "Include me", from handover 023. Switching it ON tops the workspace
+    // up straight away; switching it OFF takes out the rows the top-up put
+    // there and leaves anybody somebody added by hand. Both happen after
+    // the UPDATE below, so the switch is already saved when they run.
+    let include = null;
+    if (req.body?.include_always_in !== undefined) {
+        include = req.body.include_always_in ? 1 : 0;
+        if (include !== Number(team.include_always_in)) {
+            sets.push("include_always_in = ?"); params.push(include);
+            said.push(include
+                ? "leadership included again"
+                : "leadership no longer added automatically");
+        } else {
+            include = null;
+        }
+    }
+
     if (!sets.length) return res.json({ team_id: team.team_id, changed: false });
 
     sets.push("updated_by = ?"); params.push(req.setupActor.emp_id);
     params.push(team.team_id);
     await q(`UPDATE team SET ${sets.join(", ")} WHERE team_id = ?`, params);
+
+    let moved = 0;
+    if (include === 1) await topUpAdmins(team.team_id, req.setupActor.emp_id, true);
+    if (include === 0) moved = await dropAutoAdded(team.team_id, req.setupActor.emp_id);
 
     await history.record(req, {
         actor: req.setupActor,
@@ -890,7 +962,8 @@ router.patch("/teams/:id", handle(async (req, res) => {
         entity_id: String(team.team_id),
         client_id: team.client_id,
         team_id: team.team_id,
-        summary: `${team.name}: ${said.join(", ")}`,
+        summary: `${team.name}: ${said.join(", ")}`
+            + (moved ? ` (${moved} automatic member${moved === 1 ? "" : "s"} taken out)` : ""),
     });
 
     res.json({ team_id: team.team_id, changed: true });
@@ -949,7 +1022,8 @@ router.get("/teams/:id/members", handle(async (req, res) => {
     const team = await teamInScope(req, req.params.id);
     if (!team) return notFound(res);
 
-    await topUpAdmins(team.team_id, req.setupActor.emp_id);
+    // Only when this workspace wants them. See handover 023.
+    await topUpAdmins(team.team_id, req.setupActor.emp_id, team.include_always_in);
 
     const rows = await q(
         `SELECT tm.team_member_id, tm.member_type, tm.emp_id, tm.client_user_id,
@@ -1024,7 +1098,13 @@ router.get("/teams/:id/members", handle(async (req, res) => {
     });
 
     res.json({
-        team: { team_id: team.team_id, name: team.name, client_id: team.client_id, client_name: team.client_name, status: team.status },
+        team: {
+            team_id: team.team_id, name: team.name, client_id: team.client_id,
+            client_name: team.client_name, status: team.status,
+            // A real true or false: the switch on the dAdmin page is a
+            // checkbox, and "0" is true in a browser.
+            include_always_in: includeOn(team.include_always_in),
+        },
         members,
     });
 }));
@@ -1176,9 +1256,11 @@ router.delete("/teams/:id/members/:memberId", handle(async (req, res) => {
     if (!member || member.team_id !== team.team_id) return notFound(res);
 
     if (Number(member.auto_added)) {
+        // Not "cannot be removed" any more: there is a switch for it, and
+        // a refusal that does not say where the door is is a dead end.
         return res.status(409).json({
-            message: "Admins are in every team and cannot be removed from one. "
-                + "Change their role in dAdmin instead.",
+            message: "They are in this team because \"Include Dolluz leadership\" is on for it. "
+                + "Switch that off to take them out, which takes out everybody who is here that way.",
         });
     }
 

@@ -244,7 +244,14 @@ test("a helper that writes either records the change or says why it does not", (
     // writes nothing a person chose, and runs on a plain page load, so a
     // trail entry every time somebody opens a team would bury the entries
     // that matter.
-    const EXPECTED_SILENT = ["topUpAdmins"];
+    //
+    // dropAutoAdded is the second, and it is silent for a different
+    // reason: its one caller, the PATCH route that turns "Include me"
+    // off, records the change AND the number of people it took out, in
+    // the same trail entry as the switch itself. A second entry saying
+    // the same thing from inside the helper would be the same event
+    // written twice.
+    const EXPECTED_SILENT = ["topUpAdmins", "dropAutoAdded"];
     const helpers = helperSource();
 
     const names = [...helpers.matchAll(/\basync function (\w+)\s*\(/g)].map((m) => m[1]);
