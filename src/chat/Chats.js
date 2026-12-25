@@ -1148,7 +1148,7 @@ export default function Chats() {
                                                 <button type="button" role="menuitem"
                                                     onClick={() => { setShowMenu(false); setShowPeople(true); }}>
                                                     <FiUsers aria-hidden="true" />
-                                                    Group info
+                                                    {open.kind === "channel" ? "Channel info" : "Group info"}
                                                 </button>
                                             )}
 
@@ -1332,6 +1332,7 @@ export default function Chats() {
                 <NewConversation
                     workspaces={workspaces}
                     viewer={viewer}
+                    presence={presence}
                     onClose={() => setStarting(false)}
                     onCreated={(created) => {
                         setStarting(false);

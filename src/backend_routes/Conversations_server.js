@@ -27,7 +27,6 @@ const getDBConnection = require("../../config/db");
 const { verifyJWT } = require("./Login_server");
 const dadmin = require("../../server/auth/dadmin");
 const bus = require("../../server/realtime/bus");
-const { getSetting } = require("./utils/settings");
 const conv = require("./utils/conversations");
 const { prefsFor } = require("./utils/person_pref");
 const presence = require("../../server/realtime/presence");
@@ -474,7 +473,18 @@ router.get("/", async (req, res) => {
 });
 
 // ── POST / ───────────────────────────────────────────────────────────────
-// Create a channel, a group chat or a DM.
+// Create a group chat or a DM. NOT A CHANNEL.
+//
+// Sir's screens show channels in the chat list, in Files, in search, in the
+// audit log, on the workspace cards and in Settings, and they show no way
+// anywhere for a person to make one. The New chat dialog (F1 page 3) offers
+// Direct message and Group, and that is the whole list. So a channel is born
+// in dAdmin, on the Create workspace form with its Starter channels, and
+// every member of the workspace is in it. See Setup_server.js.
+//
+// The request is still ANSWERED rather than ignored if it names a channel,
+// because an old tab with the old dialog open is a thing that happens and
+// "Choose a group chat or a direct message" would leave somebody guessing.
 //
 // A DM IS IDEMPOTENT AND THE OTHER TWO ARE NOT. Asking for a DM that already
 // exists returns the existing one rather than refusing, because "message this
@@ -488,8 +498,14 @@ router.post("/", writeLimiter, async (req, res) => {
     const wantPrivate = Boolean(req.body?.is_private);
     const asked = Array.isArray(req.body?.members) ? req.body.members : [];
 
-    if (!["channel", "group", "dm"].includes(kind)) {
-        return res.status(400).json({ message: "Choose a channel, a group chat or a direct message." });
+    if (kind === "channel") {
+        return res.status(403).json({
+            message: "Channels are set up in dAdmin, with the workspace. "
+                + "Start a group chat instead, or ask your Dolluz admin for a channel.",
+        });
+    }
+    if (!["group", "dm"].includes(kind)) {
+        return res.status(400).json({ message: "Choose a group chat or a direct message." });
     }
     if (!Number.isInteger(teamId) || !req.teams.includes(teamId)) {
         // Same answer as a team that does not exist. A team id is a thing
@@ -499,11 +515,6 @@ router.post("/", writeLimiter, async (req, res) => {
 
     const me = conv.memberKeyOf(req.actor);
     if (!me) return res.status(401).json({ message: "Not signed in." });
-
-    // Clients do not run channels. See the rule in utils/conversations.js.
-    if (kind === "channel" && req.actor.kind !== "employee") {
-        return res.status(403).json({ message: "Only Dolluz staff can create a channel." });
-    }
 
     try {
         // Everybody named has to already be in the team. This is the check
@@ -568,50 +579,27 @@ router.post("/", writeLimiter, async (req, res) => {
             return res.status(existing[0] ? 200 : 201).json({ conversation: present(row, req.actor) });
         }
 
-        // ── Channel and group ────────────────────────────────────────────
-        let name = null;
-        if (kind === "channel") {
-            name = cleanName(req.body?.name);
-            if (!name) return res.status(400).json({ message: "Give the channel a name." });
-
-            // Two channels with the same name in one team is a thing people
-            // ask about rather than a thing they want. Checked here rather
-            // than by a unique key, because the table also holds groups and
-            // DMs, which have no name and must not be constrained by one.
-            const clash = await q(
-                `SELECT conversation_id FROM conversation
-                  WHERE team_id = ? AND kind = 'channel' AND name = ?
-                    AND deleted_time IS NULL
-                  LIMIT 1`,
-                [teamId, name]
-            );
-            if (clash.length) {
-                return res.status(409).json({ message: "A channel with that name already exists in this team." });
-            }
-        } else {
-            // A group may be named, and usually is not. Its name on screen is
-            // whoever is in it.
-            name = req.body?.name ? cleanName(req.body.name) : null;
-            if (invited.length < 1) {
-                return res.status(400).json({ message: "Pick at least one person for the group." });
-            }
+        // ── Group ────────────────────────────────────────────────────────
+        // A GROUP IS NAMED NOW, and the name is required. F1 page 3 draws
+        // "Group name" as a filled field above the people, and a group of
+        // four people called "Neeha, Rajinesh, Shoban and you" is the thing
+        // the screen is replacing. The dialog keeps Create group grey until
+        // there is one; this is the same rule on the server.
+        const name = cleanName(req.body?.name);
+        if (!name) return res.status(400).json({ message: "Give the group a name." });
+        if (invited.length < 1) {
+            return res.status(400).json({ message: "Pick at least one person for the group." });
         }
 
         // NOBODY IS ADDED WHO WAS NOT ASKED FOR. See the long note above
-        // where autoAddKeys used to be: not for a group, and from R3b not
-        // for a channel either.
-        const everyone = [...new Set([me, ...invited])];
-
-        // The limit counts everybody in the room, employees and client users
-        // alike, which is what the setting's own comment promises.
-        if (kind === "group") {
-            const limit = Number(await getSetting("group_member_limit")) || 12;
-            if (everyone.length > limit) {
-                return res.status(400).json({
-                    message: `A group chat holds up to ${limit} people, and this one would have ${everyone.length}.`,
-                });
-            }
-        }
+        // where autoAddKeys used to be: not for a group, and not for a
+        // channel either, which is now made in dAdmin anyway.
+        //
+        // THERE IS NO MEMBER LIMIT. F1 page 3 says "Up to 12 people per
+        // group" and sir overruled it in writing: a group works like one in
+        // Teams and holds as many people as the workspace does. The limit
+        // check that stood here is gone rather than raised to a big number,
+        // because a limit nobody can reach is still a thing to maintain.
 
         const made = await q(
             `INSERT INTO conversation (team_id, kind, name, topic, is_private, created_by)
@@ -629,13 +617,10 @@ router.post("/", writeLimiter, async (req, res) => {
 
         const row = await conv.loadConversation(id, req.actor, req.teams);
 
-        // A public channel is news to the whole team. Anything else is news
-        // only to the people in it.
-        if (kind === "channel" && !row.is_private) {
-            bus.toTeam(teamId, "conversation:new", { conversation_id: id, team_id: teamId });
-        } else {
-            bus.toMembers(await audienceOf(id), "conversation:new", { conversation_id: id, team_id: teamId });
-        }
+        // A group and a DM are news only to the people in them. A channel
+        // is news to the whole team, and dAdmin sends that one when it
+        // makes the channel.
+        bus.toMembers(await audienceOf(id), "conversation:new", { conversation_id: id, team_id: teamId });
 
         res.status(201).json({ conversation: present(row, req.actor) });
     } catch (e) {
@@ -755,23 +740,12 @@ router.patch("/:id", writeLimiter, async (req, res) => {
         const sets = [];
         const params = [];
 
+        // Only a group reaches this: can() grants rename to a group admin
+        // and to nobody else, and a channel is renamed in dAdmin. The
+        // channel name-clash check that stood here went with it.
         if (req.body?.name !== undefined) {
             const name = cleanName(req.body.name);
-            if (row.kind === "channel" && !name) {
-                return res.status(400).json({ message: "Give the channel a name." });
-            }
-            if (name && row.kind === "channel") {
-                const clash = await q(
-                    `SELECT conversation_id FROM conversation
-                      WHERE team_id = ? AND kind = 'channel' AND name = ?
-                        AND conversation_id <> ? AND deleted_time IS NULL
-                      LIMIT 1`,
-                    [row.team_id, name, row.conversation_id]
-                );
-                if (clash.length) {
-                    return res.status(409).json({ message: "A channel with that name already exists in this team." });
-                }
-            }
+            if (!name) return res.status(400).json({ message: "Give the group a name." });
             sets.push("name = ?");
             params.push(name);
         }
@@ -891,16 +865,8 @@ router.post("/:id/members", writeLimiter, async (req, res) => {
             }
         }
 
-        if (row.kind === "group") {
-            const already = await conv.memberKeysOf(row.conversation_id);
-            const after = new Set([...already.map((m) => m.member_key), ...keys]);
-            const limit = Number(await getSetting("group_member_limit")) || 12;
-            if (after.size > limit) {
-                return res.status(400).json({
-                    message: `A group chat holds up to ${limit} people, and this one would have ${after.size}.`,
-                });
-            }
-        }
+        // No member limit here either: sir overruled the screen's "Up to 12
+        // people per group". See the note on the create route.
 
         for (const key of keys) {
             await addMember(row.conversation_id, key, { addedBy: conv.memberKeyOf(req.actor) });
@@ -938,7 +904,13 @@ router.delete("/:id/members/:key", writeLimiter, async (req, res) => {
         if (!row) return res.status(404).json({ message: NOT_FOUND });
 
         if (!conv.can(row, req.actor).manageMembers) {
-            return res.status(403).json({ message: "You cannot change who is in this conversation." });
+            return res.status(403).json({
+                message: row.kind === "channel"
+                    // Say where the door is rather than just closing it.
+                    ? "Everybody in this workspace is in its channels. "
+                      + "Who is in the workspace is decided in dAdmin."
+                    : "You cannot change who is in this conversation.",
+            });
         }
 
         const key = trim(req.params.key, 40);
@@ -1000,7 +972,14 @@ router.post("/:id/leave", writeLimiter, async (req, res) => {
             return res.status(403).json({
                 message: row.kind === "dm"
                     ? "A direct message cannot be left. Mute it instead."
-                    : "You are not in this conversation.",
+                    : row.kind === "channel"
+                        // Not a refusal with nothing behind it: say where
+                        // the door is. You are in this channel because you
+                        // are in the workspace, so the way out is the
+                        // workspace, and that is a dAdmin decision.
+                        ? "A channel belongs to the whole workspace, so it cannot be left. "
+                          + "Mute it instead, or ask your Dolluz admin to take you off the workspace."
+                        : "You are not in this conversation.",
             });
         }
 

@@ -255,6 +255,13 @@ function answer(sql, params) {
     if (/COUNT\(\*\) AS n FROM client_invite/.test(s)) return [{ n: 0 }];
     if (/COUNT\(\*\) AS n FROM team_member/.test(s)) return [{ n: 0 }];
 
+    // Channels. This fake has none, which is the honest answer for a
+    // workspace nobody has given one: syncChannelMembers finds no rooms
+    // and stops, and the channel count on a workspace card is 0. The
+    // isolation tests are about who may reach which workspace, and a
+    // channel does not change that answer.
+    if (/FROM conversation/.test(s) && /kind = 'channel'/.test(s)) return [];
+
     if (/FROM admin_page_visit/.test(s)) return [];
     if (/FROM setting/.test(s)) return [];
     if (/FROM setup_history/.test(s)) return [];

@@ -32,6 +32,7 @@ const depr = require("../../server/auth/depr");
 const dadmin = require("../../server/auth/dadmin");
 const mailer = require("./utils/mailer");
 const { alwaysInEmployees } = require("./utils/always_in");
+const channels = require("./utils/channels");
 const recipients = require("./utils/escalation_recipients");
 const {
     DEFAULTS, NOT_YET_IN_FORCE, clearSettingCache, describeSetting, getSetting,
@@ -671,6 +672,40 @@ router.patch("/users/:id", handle(async (req, res) => {
 //  WHICH admins is the `always_in_every_team` setting, NOT the whole Admin
 //  tier. This was every live Admin and is no longer: see the header of
 //  utils/always_in.js for why that was too wide a door to leave open.
+//
+//  THREE THINGS ASK "IS THIS PERSON ALWAYS IN", AND THEY ALL ASK THE LIST.
+//  The badge on the member row, the switch that takes them out and puts
+//  them back, and the refusal to remove them by hand. They used to disagree:
+//  the switch asked the named list while the badge and the refusal asked
+//  `auto_added` on the row, which means "the top-up put this row here at
+//  some point" and is a fact about the past, not about the list today.
+//
+//  The two drifted apart the day the list was narrowed. Phase 1 put every
+//  dAdmin Admin into every team, so people who are not on the list still
+//  carry `auto_added = 1`. The screen called them "Always in", the refusal
+//  would not let anybody remove them, and the switch never touched them
+//  because it reads the list: stuck in every workspace, by a decision taken
+//  weeks ago and since reversed.
+//
+//  So all three now ask `isAlwaysIn`, below: on the list AND the row was
+//  auto-added. A stale `auto_added` row for somebody off the list is an
+//  ordinary membership, removable like any other, and the screen says so.
+
+// ONE ANSWER TO "IS THIS PERSON ALWAYS IN THIS TEAM", for the badge, the
+// remove-refusal and nothing else to invent its own.
+//
+// Both halves are needed. The list alone would call somebody always-in
+// before the top-up had given them a row. `auto_added` alone is the stale
+// flag described above. Together they mean: this row is here because of the
+// always-in rule, and that rule still names this person.
+//
+// `named` is the list from alwaysInEmployees(), read once by the caller
+// rather than per row, because it asks the directory.
+function isAlwaysIn(row, named) {
+    if (row.member_type !== "employee") return false;
+    if (!Number(row.auto_added)) return false;
+    return named.includes(String(row.emp_id));
+}
 
 // Which dChat role to show beside an employee. The tier comes from dAdmin
 // and nothing here can change it; the screen says as much under the table.
@@ -728,7 +763,25 @@ async function teamInScope(req, team_id) {
 // existed.
 const includeOn = (v) => !(Number(v) === 0 || v === false);
 
-async function topUpAdmins(team_id, actingEmpId, include = true) {
+// 3. AND THE THING IT MUST DO AGAIN, which cost sir every chat he had.
+//
+//    Fix 1 above and the "Include me" switch fought each other. Switching
+//    the switch OFF sets removed_time on these rows. Switching it back ON
+//    calls this, whose insert collides with the row that is already there
+//    and, because of fix 1, does nothing at all. removed_time was never
+//    cleared, so the switch worked one way only: off took sir out of a
+//    workspace and on did not put him back. A DM is filed under a team, so
+//    his one to one chats went with the workspace.
+//
+//    `restore` is how the two are told apart. It is true ONLY when the
+//    switch has just been turned on, never on the routine top-up that runs
+//    every time somebody opens a member list, and it puts back only the
+//    rows the switch itself removed: auto_removed = 1, set by
+//    dropAutoAdded and by nothing else. A removal somebody made by hand
+//    has auto_removed = 0 and stays removed, which is fix 1, still working.
+//
+//    See handover 026 for the column.
+async function topUpAdmins(team_id, actingEmpId, include = true, restore = false) {
     // The workspace's own answer, first, because when it is off there is
     // nothing to ask the directory about.
     if (!includeOn(include)) return;
@@ -738,6 +791,23 @@ async function topUpAdmins(team_id, actingEmpId, include = true) {
     // loads with the rows already in place is better than one that will not
     // load at all.
     const admins = await alwaysInEmployees();
+    if (!admins.length) return;
+
+    // Put back what the switch took out, before adding anybody new, so a
+    // person who has both a removed row and a place on the list ends up
+    // with one live row rather than a collision.
+    if (restore) {
+        await q(
+            `UPDATE team_member
+                SET removed_time = NULL, removed_by = NULL,
+                    auto_removed = 0, auto_added = 1, can_invite = 1
+              WHERE team_id = ? AND member_type = 'employee'
+                AND emp_id IN (?)
+                AND auto_removed = 1
+                AND removed_time IS NOT NULL`,
+            [team_id, admins]
+        );
+    }
 
     for (const emp_id of admins) {
         await q(
@@ -747,6 +817,10 @@ async function topUpAdmins(team_id, actingEmpId, include = true) {
             [team_id, emp_id, actingEmpId]
         );
     }
+
+    // A channel is the workspace talking to itself, so anybody now in the
+    // workspace is in its channels. See utils/channels.js.
+    await channels.syncChannelMembers(team_id, `e:${actingEmpId}`);
 }
 
 // Switching "Include me" off takes those people out of the workspace, and
@@ -756,17 +830,29 @@ async function topUpAdmins(team_id, actingEmpId, include = true) {
 //
 // A removal here is a removal like any other: removed_time and removed_by
 // are set, the row stays for the record, and nothing is deleted.
+//
+// IT ALSO LEAVES A MARK NOW, auto_removed = 1, and that mark is the whole
+// of how switching the switch back on knows what to put back. Without it a
+// switch removal and a removal somebody meant look identical, which is how
+// the switch ended up being one way only. See handover 026 and the note on
+// topUpAdmins.
 async function dropAutoAdded(team_id, actingEmpId) {
     const named = await alwaysInEmployees();
     if (!named.length) return 0;
 
     const done = await q(
         `UPDATE team_member
-            SET removed_time = NOW(3), removed_by = ?
+            SET removed_time = NOW(3), removed_by = ?, auto_removed = 1
           WHERE team_id = ? AND member_type = 'employee'
             AND emp_id IN (?) AND auto_added = 1 AND removed_time IS NULL`,
         [actingEmpId, team_id, named]
     );
+
+    // Out of the workspace is out of its channels, in the same breath. The
+    // half of syncChannelMembers that removes is the one carrying the
+    // privacy promise: see the header of utils/channels.js.
+    await channels.syncChannelMembers(team_id, `e:${actingEmpId}`);
+
     return done.affectedRows || 0;
 }
 
@@ -799,7 +885,13 @@ router.get("/teams", handle(async (req, res) => {
                 (SELECT COUNT(*) FROM team_member tm
                   WHERE tm.team_id = t.team_id AND tm.removed_time IS NULL) AS members,
                 (SELECT COUNT(*) FROM client_invite ci
-                  WHERE ci.team_id = t.team_id AND ci.status = 'sent') AS pending_invites
+                  WHERE ci.team_id = t.team_id AND ci.status = 'sent') AS pending_invites,
+                -- The second number on the workspace card, F2 page 6: "3
+                -- channels". Archived ones are not counted, because an
+                -- archived room is not one anybody is talking in.
+                (SELECT COUNT(*) FROM conversation cv
+                  WHERE cv.team_id = t.team_id AND cv.kind = 'channel'
+                    AND cv.deleted_time IS NULL AND cv.archived_time IS NULL) AS channels
            FROM team t
            JOIN client c ON c.client_id = t.client_id
           WHERE ${where.join(" AND ")}
@@ -819,6 +911,7 @@ router.get("/teams", handle(async (req, res) => {
         teams: rows.map((t) => ({
             ...t,
             members: Number(t.members),
+            channels: Number(t.channels),
             pending_invites: Number(t.pending_invites),
             // A real true or false, not MySQL's 1 and 0, because the switch
             // in dAdmin is a checkbox and "0" is true in a browser.
@@ -871,6 +964,28 @@ router.post("/teams", handle(async (req, res) => {
     // A brand new workspace: the column defaults to on, so this tops it up.
     await topUpAdmins(team_id, req.setupActor.emp_id, true);
 
+    // ── Starter channels, as F2 page 6 draws them ────────────────────────
+    //
+    // "# general" and "# daily-updates", both already ticked on the form.
+    // The request says which of the two survived the tick, and a request
+    // that says nothing gets both, which is what the form sends when
+    // nobody touches it.
+    //
+    // A CLASH DOES NOT STOP THE WORKSPACE. createChannel reports rather
+    // than throws, and a starter channel that could not be made is noted
+    // and passed over: a workspace half created because of the name of a
+    // room is a far worse outcome than a workspace with one room instead
+    // of two.
+    const starters = Array.isArray(req.body?.starter_channels)
+        ? req.body.starter_channels
+        : channels.STARTER_CHANNELS;
+    const made = [];
+    for (const wanted of starters.slice(0, 10)) {
+        const r = await channels.createChannel(team_id, wanted, `e:${req.setupActor.emp_id}`);
+        if (r.ok) made.push(r.name);
+        else console.warn(`setup: starter channel skipped in team ${team_id}: ${r.message}`);
+    }
+
     await history.record(req, {
         actor: req.setupActor,
         action: "Team created",
@@ -878,10 +993,12 @@ router.post("/teams", handle(async (req, res) => {
         entity_id: String(team_id),
         client_id: client.client_id,
         team_id,
-        summary: `${name} created in ${client.name}`,
+        summary: made.length
+            ? `${name} created in ${client.name}, with ${made.map((n) => `#${n}`).join(" and ")}`
+            : `${name} created in ${client.name}`,
     });
 
-    res.status(201).json({ team_id, name, client_id: client.client_id });
+    res.status(201).json({ team_id, name, client_id: client.client_id, channels: made });
 }));
 
 router.patch("/teams/:id", handle(async (req, res) => {
@@ -953,7 +1070,9 @@ router.patch("/teams/:id", handle(async (req, res) => {
     await q(`UPDATE team SET ${sets.join(", ")} WHERE team_id = ?`, params);
 
     let moved = 0;
-    if (include === 1) await topUpAdmins(team.team_id, req.setupActor.emp_id, true);
+    // restore = true: the switch has just been turned ON, so put back the
+    // rows the switch itself took out. Nothing else in the app passes it.
+    if (include === 1) await topUpAdmins(team.team_id, req.setupActor.emp_id, true, true);
     if (include === 0) moved = await dropAutoAdded(team.team_id, req.setupActor.emp_id);
 
     await history.record(req, {
@@ -1026,6 +1145,12 @@ router.get("/teams/:id/members", handle(async (req, res) => {
     // Only when this workspace wants them. See handover 023.
     await topUpAdmins(team.team_id, req.setupActor.emp_id, team.include_always_in);
 
+    // Read once for the whole list rather than once per row: it asks the
+    // dAdmin directory. An unreachable directory gives an empty list, so no
+    // row claims to be always-in, which is the safe way round - the screen
+    // under-promises instead of refusing a removal it cannot justify.
+    const namedAlwaysIn = await alwaysInEmployees();
+
     const rows = await q(
         `SELECT tm.team_member_id, tm.member_type, tm.emp_id, tm.client_user_id,
                 tm.can_invite, tm.auto_added, tm.added_time,
@@ -1085,9 +1210,11 @@ router.get("/teams/:id/members", handle(async (req, res) => {
             side: employee ? "Dolluz" : "Client",
             dchat_role: employee ? (who ? ROLE_LABEL[who.role] : "dChat User") : "Client",
             can_invite: Boolean(Number(r.can_invite)),
-            // An auto-added Admin is in every team by rule, so the screen
-            // says "Always in" and Remove is refused for them.
-            always_in: Boolean(Number(r.auto_added)),
+            // On the named list AND auto-added, which is the same question
+            // the switch and the remove-refusal ask. A row left over from
+            // the old whole-tier rule is an ordinary membership and the
+            // screen no longer claims otherwise.
+            always_in: isAlwaysIn(r, namedAlwaysIn),
             other_teams: others.get(key) || [],
             // Three different things, and an admin fixes each one somewhere
             // else: switch the column on in Access Center, or take the row
@@ -1181,6 +1308,11 @@ router.post("/teams/:id/members", handle(async (req, res) => {
         [team.team_id, kind, empId, clientUserId, canInvite, req.setupActor.emp_id]
     );
 
+    // Straight into the workspace's channels, now rather than whenever
+    // somebody next opens this page. A new member who had to wait for a
+    // channel to appear would reasonably think they had been left out.
+    await channels.syncChannelMembers(team.team_id, `e:${req.setupActor.emp_id}`);
+
     await history.record(req, {
         actor: req.setupActor,
         action: kind === "employee" ? "Employee mapped" : "Client user added",
@@ -1256,7 +1388,10 @@ router.delete("/teams/:id/members/:memberId", handle(async (req, res) => {
     const member = rows[0];
     if (!member || member.team_id !== team.team_id) return notFound(res);
 
-    if (Number(member.auto_added)) {
+    // The same question the badge asks. A row carrying a stale auto_added
+    // from the old whole-tier rule is an ordinary membership now, and this
+    // no longer stands in the way of removing it.
+    if (isAlwaysIn(member, await alwaysInEmployees())) {
         // Not "cannot be removed" any more: there is a switch for it, and
         // a refusal that does not say where the door is is a dead end.
         return res.status(409).json({
@@ -1269,6 +1404,9 @@ router.delete("/teams/:id/members/:memberId", handle(async (req, res) => {
         `UPDATE team_member SET removed_time = NOW(3), removed_by = ? WHERE team_member_id = ?`,
         [req.setupActor.emp_id, memberId]
     );
+
+    // And out of the workspace's channels with them.
+    await channels.syncChannelMembers(team.team_id, `e:${req.setupActor.emp_id}`);
 
     const who = member.member_type === "employee"
         ? member.emp_id
@@ -1285,6 +1423,107 @@ router.delete("/teams/:id/members/:memberId", handle(async (req, res) => {
     });
 
     res.json({ team_member_id: memberId, removed: true });
+}));
+
+// ── CHANNELS IN A WORKSPACE THAT ALREADY EXISTS ──────────────────────────
+//
+//  THIS IS THE ONE THING HERE THAT IS NOT ON A SCREEN, AND IT IS DELIBERATE.
+//  F2 page 6 creates channels with the workspace and shows no way to add one
+//  to a workspace already running, which would mean a workspace is stuck
+//  with the two rooms it was born with for ever. It would also break
+//  CLAUDE.md's plainest rule - anything that can be created can be removed -
+//  because a starter channel named by mistake would have no undo.
+//
+//  So: the smallest thing that fixes both. A list of the workspace's
+//  channels on the Teams and Mapping page, a name box that adds one, and
+//  Archive on each row. No renaming, no topics, no private channels, no
+//  per-channel membership: all of those would be inventing screens sir has
+//  not drawn, and membership has one answer already.
+//
+//  WHO MAY DO IT is the "Who can create channels" setting from F2 page 9,
+//  which until now was drawn and not read.
+async function mayCreateChannels(req) {
+    // Super admin always may. The setting chooses whether a Sub Admin who
+    // already runs this workspace's membership may name a room as well.
+    if (req.setupScope.all) return true;
+    return (await getSetting("channel_creators")) === "admins";
+}
+
+router.get("/teams/:id/channels", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+
+    const rows = await channels.listChannels(team.team_id);
+    res.json({
+        can_create: await mayCreateChannels(req),
+        channels: rows.map((r) => ({
+            conversation_id: Number(r.conversation_id),
+            name: r.name,
+            archived: Boolean(r.archived_time),
+        })),
+    });
+}));
+
+router.post("/teams/:id/channels", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+    if (team.status !== "active") {
+        return bad(res, "This workspace is archived. Reopen it before adding a channel.");
+    }
+    if (!(await mayCreateChannels(req))) {
+        return res.status(403).json({
+            message: "\"Who can create channels\" is set to Super admin only. "
+                + "Ask a Super admin, or change it on the dChat Settings page.",
+        });
+    }
+
+    const made = await channels.createChannel(
+        team.team_id, req.body?.name, `e:${req.setupActor.emp_id}`
+    );
+    if (!made.ok) return bad(res, made.message);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Channel created",
+        entity_type: "conversation",
+        entity_id: String(made.conversation_id),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `#${made.name} added to ${team.name}, with everybody in the workspace`,
+    });
+
+    res.status(201).json({ conversation_id: made.conversation_id, name: made.name });
+}));
+
+router.delete("/teams/:id/channels/:conversationId", handle(async (req, res) => {
+    const team = await teamInScope(req, req.params.id);
+    if (!team) return notFound(res);
+    if (!(await mayCreateChannels(req))) {
+        return res.status(403).json({
+            message: "\"Who can create channels\" is set to Super admin only. "
+                + "Ask a Super admin, or change it on the dChat Settings page.",
+        });
+    }
+
+    const convId = idOf(req.params.conversationId);
+    if (!convId) return notFound(res);
+
+    // Archive, never delete. Every message stays and the room goes
+    // read-only, which is what archiving means everywhere else in dChat.
+    const done = await channels.archiveChannel(team.team_id, convId, `e:${req.setupActor.emp_id}`);
+    if (!done) return notFound(res);
+
+    await history.record(req, {
+        actor: req.setupActor,
+        action: "Channel archived",
+        entity_type: "conversation",
+        entity_id: String(convId),
+        client_id: team.client_id,
+        team_id: team.team_id,
+        summary: `A channel in ${team.name} was archived. Its messages are kept, read-only.`,
+    });
+
+    res.json({ conversation_id: convId, archived: true });
 }));
 
 // Who could still be added to this team: the client's own people who are not

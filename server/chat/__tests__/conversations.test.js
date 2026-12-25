@@ -79,6 +79,10 @@ const CONVERSATIONS = [
     { conversation_id: 1001, team_id: 11, kind: "channel", name: "alpha-general", topic: null, is_private: 0, dm_key: null, created_by: "e:TEST_EMP1", archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null },
     { conversation_id: 1002, team_id: 11, kind: "channel", name: "alpha-escalations", topic: null, is_private: 1, dm_key: null, created_by: "e:TEST_EMP1", archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null },
     { conversation_id: 1003, team_id: 11, kind: "dm", name: null, topic: null, is_private: 1, dm_key: "c:101|e:TEST_EMP1", created_by: "e:TEST_EMP1", archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null },
+    // A public channel with nobody in it. See the prefs test below: the
+    // sync in dAdmin means this does not arise on its own any more, but a
+    // room from before the rule still has to behave.
+    { conversation_id: 1004, team_id: 11, kind: "channel", name: "alpha-empty", topic: null, is_private: 0, dm_key: null, created_by: "e:TEST_EMP1", archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null },
     { conversation_id: 2001, team_id: 21, kind: "channel", name: "beta-general", topic: null, is_private: 0, dm_key: null, created_by: "e:TEST_EMP2", archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null },
     { conversation_id: 2002, team_id: 21, kind: "dm", name: null, topic: null, is_private: 1, dm_key: "c:201|e:TEST_EMP2", created_by: "e:TEST_EMP2", archived_time: null, deleted_time: null, last_message_id: null, last_message_time: null },
 ];
@@ -498,9 +502,12 @@ test("a client's conversation list holds their own rooms only", async () => {
     const rows = await conv.listConversations(ALPHA_CLIENT, [11]);
     const ids = rows.map((r) => Number(r.conversation_id)).sort((a, b) => a - b);
 
-    // The public channel in their team, and their own DM. Not the private
-    // channel they were never put in, and nothing from team 21 at all.
-    assert.deepEqual(ids, [1001, 1003]);
+    // The two public channels in their team, and their own DM. Not the
+    // private channel they were never put in, and nothing from team 21 at
+    // all. 1004 is the empty public channel: a public channel is open to
+    // its workspace whether or not there is a row yet, which is exactly
+    // the state the sync in dAdmin is there to clear up.
+    assert.deepEqual(ids, [1001, 1003, 1004]);
     assert.ok(!ids.includes(1002), "a client saw a private channel they are not in");
     assert.ok(!ids.includes(2001), "a client saw another team's channel");
     assert.ok(!ids.includes(2002), "a client saw another team's private chat");
@@ -536,14 +543,23 @@ test("a client may open their own DM and their own team's public channel", async
 
 // ── What a client may do, once they are in ───────────────────────────────
 
-test("a client cannot run a channel, and can leave one", () => {
+// A CHANNEL GRANTS NOTHING TO ANYBODY NOW, client or staff. It is the
+// workspace talking to itself: everybody in the workspace is in it, dAdmin
+// decides who that is, and there is nothing left in dChat to hand out. The
+// old version of this checked that a client could not run a channel but
+// could leave one; leaving is gone too, because you are in a channel for
+// exactly as long as you are in the workspace.
+test("a channel is run by nobody inside dChat, and cannot be left", () => {
     const row = { kind: "channel", is_private: 0, conv_member_id: 7, role: "member", archived_time: null };
-    const rights = conv.can(row, ALPHA_CLIENT);
-    assert.equal(rights.post, true);
-    assert.equal(rights.rename, false, "a client could rename a channel");
-    assert.equal(rights.manageMembers, false, "a client could change who is in a channel");
-    assert.equal(rights.archive, false, "a client could archive a channel");
-    assert.equal(rights.leave, true);
+    for (const actor of [ALPHA_CLIENT, PEOPLE.TEST_EMP1, PEOPLE.TEST_ADMIN]) {
+        const rights = conv.can(row, actor);
+        assert.equal(rights.post, true, "somebody in the workspace cannot write in its channel");
+        assert.equal(rights.rename, false, "a channel could be renamed from inside dChat");
+        assert.equal(rights.manageMembers, false, "who is in a channel could be changed from inside dChat");
+        assert.equal(rights.addMembers, false, "somebody could be added to a channel from inside dChat");
+        assert.equal(rights.archive, false, "a channel could be archived from inside dChat");
+        assert.equal(rights.leave, false, "a channel could be left, which the workspace would undo");
+    }
 });
 
 test("a DM cannot be renamed, archived, left, or have members changed, by anybody", () => {
@@ -586,7 +602,7 @@ test("the conversation list is scoped to the caller, not to the request", async 
     ]);
 
     const ids = (r) => r.body.conversations.map((c) => c.conversation_id).sort((a, b) => a - b);
-    assert.deepEqual(ids(one), [1001, 1002, 1003]);
+    assert.deepEqual(ids(one), [1001, 1002, 1003, 1004]);
     assert.deepEqual(ids(two), [2001, 2002]);
 });
 
@@ -596,7 +612,7 @@ test("an admin in both teams sees both, and is marked as always in", async () =>
     // Both public channels, plus the private channel only through
     // membership: 1002 has no admin row, so an admin does NOT get it by
     // being an admin. Access comes from a row, never from a tier.
-    assert.deepEqual(ids, [1001, 2001]);
+    assert.deepEqual(ids, [1001, 1004, 2001]);
 });
 
 test("no route answers anything without a signed-in caller", async () => {
@@ -640,7 +656,7 @@ test("a conversation cannot be created in a team the caller is not in", async ()
     const before = WRITES.length;
     const r = await withServer(async (base) =>
         as(base, "TEST_EMP1")("POST", "/conversations", {
-            team_id: 21, kind: "channel", name: "sneaky",
+            team_id: 21, kind: "group", name: "sneaky", members: ["e:TEST_EMP2"],
         })
     );
     assert.equal(r.status, 404);
@@ -660,70 +676,61 @@ test("somebody outside the team cannot be named into a conversation", async () =
     assert.equal(WRITES.length, before, "a refused create still wrote to the database");
 });
 
-test("two channels in one team cannot share a name", async () => {
-    const r = await withServer(async (base) =>
-        as(base, "TEST_EMP1")("POST", "/conversations", {
-            team_id: 11, kind: "channel", name: "alpha-general",
-        })
-    );
-    assert.equal(r.status, 409);
-});
-
-// R3b TURNED THIS ONE AROUND, and it is worth saying why rather than
-// quietly editing the ids. A channel used to be created with the always-in
-// list already in it. Sir's rule is now that ONLY dAdmin-made teams add
-// leadership, and that groups and channels created inside dChat never add
-// anybody: a channel somebody makes in dChat is a room they chose to make,
-// and putting a third person into it without being asked is the same act R5
-// stopped for groups.
-test("a channel is created with nobody in it but the person who made it", async () => {
+// ── dCHAT DOES NOT MAKE CHANNELS ─────────────────────────────────────────
+//
+//  A BLOCK OF SIX TESTS USED TO SIT HERE and it is gone. Every one of them
+//  was a fence around a door that is now bricked up: they proved that a
+//  channel created inside dChat added nobody it had not been asked to add -
+//  no dAdmin Admin, nobody off the always-in list, nobody from another
+//  team. A channel cannot be created inside dChat at all now, so there is
+//  nothing left for them to guard.
+//
+//  The question they were really asking - does making a room quietly add
+//  somebody - still matters, and it is asked below of a group chat, which
+//  is the one thing a person can still make in here.
+test("a channel cannot be created from inside dChat, and the refusal says where to go", async () => {
+    const before = WRITES.length;
     const r = await withServer(async (base) =>
         as(base, "TEST_EMP1")("POST", "/conversations", {
             team_id: 11, kind: "channel", name: "alpha-new-channel",
         })
     );
-    assert.equal(r.status, 201);
-    const id = r.body.conversation.conversation_id;
-
-    const members = await conv.memberKeysOf(id);
-    const keys = members.map((m) => m.member_key).sort();
-    assert.deepEqual(keys, ["e:TEST_EMP1"],
-        "something put somebody into a channel that nobody asked for");
-    assert.equal(members.find((m) => m.member_key === "e:TEST_EMP1").role, "owner");
+    assert.equal(r.status, 403);
+    assert.match(r.body.message, /dAdmin/, "the refusal does not say where a channel comes from");
+    assert.match(r.body.message, /group chat/, "the refusal does not offer the thing they can do");
+    assert.equal(WRITES.length, before, "a refused channel still wrote to the database");
 });
 
-// ── Always in: the named list, not the whole Admin tier ──────────────────
-//  This is the behaviour the first cut of phase 2 got wrong. Every dAdmin
-//  Admin was put into every channel and group, which meant a promotion
-//  granted for an unrelated reason would have silently added somebody to
-//  every client conversation in the suite. These four tests are the fence
-//  around the fix.
+test("an admin cannot make a channel in dChat either, on the always-in list or not", async () => {
+    for (const who of ["TEST_ADMIN", "TEST_ADMIN2"]) {
+        const r = await withServer(async (base) =>
+            as(base, who)("POST", "/conversations", { team_id: 11, kind: "channel", name: "admin-room" })
+        );
+        assert.equal(r.status, 403, `${who} could still make a channel`);
+    }
+});
 
-test("no dAdmin Admin is put in a new channel, named on the always-in list or not", async () => {
+test("an unknown kind is refused, and the message names the two there are", async () => {
     const r = await withServer(async (base) =>
-        as(base, "TEST_EMP1")("POST", "/conversations", {
-            team_id: 11, kind: "channel", name: "alpha-named-only",
-        })
+        as(base, "TEST_EMP1")("POST", "/conversations", { team_id: 11, kind: "broadcast" })
     );
-    assert.equal(r.status, 201);
-
-    const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
-        .map((m) => m.member_key).sort();
-
-    assert.deepEqual(keys, ["e:TEST_EMP1"]);
-    assert.ok(!keys.includes("e:TEST_ADMIN"),
-        "the always-in list still reaches into a channel made in dChat");
-    assert.ok(!keys.includes("e:TEST_ADMIN2"),
-        "an Admin who is not even on the always-in list was added anyway");
+    assert.equal(r.status, 400);
+    assert.match(r.body.message, /group chat/);
+    assert.match(r.body.message, /direct message/);
 });
 
-// R5 turned this one around and R3b widened it to channels as well. See the
-// note above the channel test: a group chat used to follow the same
-// always-in list, and now neither shape follows it at all.
-test("a group chat adds nobody automatically, and neither does a channel", async () => {
+// ── Making a group adds nobody ───────────────────────────────────────────
+//
+//  This is the behaviour the first cut of phase 2 got wrong. Every dAdmin
+//  Admin was put into every room made in dChat, which meant a promotion
+//  granted for an unrelated reason silently added somebody to every client
+//  conversation in the suite. A group is now the only shape that needs this
+//  fence, and it still needs it.
+
+test("a group chat adds nobody automatically", async () => {
     const r = await withServer(async (base) =>
         as(base, "TEST_EMP1")("POST", "/conversations", {
-            team_id: 11, kind: "group", members: ["c:101"],
+            team_id: 11, kind: "group", name: "Overpayment rework", members: ["c:101"],
         })
     );
     assert.equal(r.status, 201);
@@ -731,28 +738,28 @@ test("a group chat adds nobody automatically, and neither does a channel", async
     const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
         .map((m) => m.member_key).sort();
     assert.deepEqual(keys, ["c:101", "e:TEST_EMP1"]);
-    assert.ok(!keys.includes("e:TEST_ADMIN"),
-        "the always-in list reached into a group chat");
+    assert.ok(!keys.includes("e:TEST_ADMIN"), "the always-in list reached into a group chat");
 });
 
-test("whatever the always-in list says, a conversation made in dChat ignores it", async () => {
-    // The list still exists and still governs TEAMS, where dAdmin applies it
-    // behind a switch that says what it does. What this test pins is that a
-    // room created from inside dChat reads it for nothing at all, so neither
-    // an Admin on the list nor a Manager wrongly typed onto it gets in.
+test("whatever the always-in list says, a group made in dChat ignores it", async () => {
+    // The list still exists and still governs TEAMS, where dAdmin applies
+    // it behind a switch that says what it does. What this pins is that a
+    // room created from inside dChat reads it for nothing at all, so
+    // neither an Admin on the list nor a Manager wrongly typed onto it
+    // gets in.
     const was = SETTINGS.always_in_every_team;
     SETTINGS.always_in_every_team = "TEST_MGR, TEST_ADMIN";
     clearSettingCache();
     try {
         const r = await withServer(async (base) =>
             as(base, "TEST_EMP1")("POST", "/conversations", {
-                team_id: 11, kind: "channel", name: "alpha-manager-named",
+                team_id: 11, kind: "group", name: "Named people", members: ["c:101"],
             })
         );
         const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
             .map((m) => m.member_key).sort();
 
-        assert.deepEqual(keys, ["e:TEST_EMP1"]);
+        assert.deepEqual(keys, ["c:101", "e:TEST_EMP1"]);
         assert.ok(!keys.includes("e:TEST_ADMIN"));
         assert.ok(!keys.includes("e:TEST_MGR"),
             "the always-in setting widened access past the Admin tier");
@@ -762,42 +769,30 @@ test("whatever the always-in list says, a conversation made in dChat ignores it"
     }
 });
 
-test("an empty list puts nobody in, and an id not in the team stays out", async () => {
-    const was = SETTINGS.always_in_every_team;
+test("a group needs a name, and holds as many people as you like", async () => {
+    const nameless = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("POST", "/conversations", {
+            team_id: 11, kind: "group", members: ["c:101"],
+        })
+    );
+    assert.equal(nameless.status, 400);
+    assert.match(nameless.body.message, /Give the group a name/);
 
-    SETTINGS.always_in_every_team = "";
+    // The old limit setting is still in the table and NOTHING READS IT.
+    // Set it to one and a group of two is still made: sir overruled the
+    // screen's "Up to 12 people per group" in writing.
+    const was = SETTINGS.group_member_limit;
+    SETTINGS.group_member_limit = "1";
     clearSettingCache();
     try {
         const r = await withServer(async (base) =>
             as(base, "TEST_EMP1")("POST", "/conversations", {
-                team_id: 11, kind: "channel", name: "alpha-nobody-always-in",
+                team_id: 11, kind: "group", name: "Over the old limit", members: ["c:101"],
             })
         );
-        const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
-            .map((m) => m.member_key);
-        assert.deepEqual(keys, ["e:TEST_EMP1"], "an empty always-in list still added somebody");
+        assert.equal(r.status, 201, "an old member limit is still being enforced");
     } finally {
-        SETTINGS.always_in_every_team = was;
-        clearSettingCache();
-    }
-
-    // TEST_EMP2 is an employee but is in team 21, not 11. Even if the list
-    // named them, a channel in team 11 must not pull them in: creating a
-    // channel is not a way to widen a team.
-    SETTINGS.always_in_every_team = "TEST_EMP2";
-    clearSettingCache();
-    try {
-        const r = await withServer(async (base) =>
-            as(base, "TEST_EMP1")("POST", "/conversations", {
-                team_id: 11, kind: "channel", name: "alpha-outsider-named",
-            })
-        );
-        const keys = (await conv.memberKeysOf(r.body.conversation.conversation_id))
-            .map((m) => m.member_key);
-        assert.deepEqual(keys, ["e:TEST_EMP1"],
-            "somebody outside the team was pulled into one of its channels");
-    } finally {
-        SETTINGS.always_in_every_team = was;
+        SETTINGS.group_member_limit = was;
         clearSettingCache();
     }
 });
@@ -858,24 +853,39 @@ test("a DM is between exactly two people", async () => {
 
 // ── Membership ───────────────────────────────────────────────────────────
 
-// R3b TURNED THIS ONE AROUND TOO. Removing an auto-added member from a
-// channel used to be refused, because the rule would have put them straight
-// back and the removal would have read as a bug twice. Nothing puts them
-// back any more, so the removal sticks and is allowed, which is what
-// "anything a user can create they can undo" has always meant. The flag on
-// an old row is now a record of how somebody got in and nothing else.
-test("an admin who was auto-added long ago can now be taken out by hand", async () => {
+// THIS ONE HAS BEEN TURNED AROUND TWICE AND IS NOW SETTLED. It first
+// refused to remove an auto-added member from a channel, then allowed it
+// once nothing put them back, and now refuses again for a different and
+// much simpler reason: a channel's membership is not a dChat question at
+// all. Everybody in the workspace is in it. The refusal has to say that,
+// or it is a dead end.
+test("nobody is taken out of a channel from inside dChat, and the refusal says why", async () => {
     const r = await withServer(async (base) =>
         as(base, "TEST_EMP1")("DELETE", "/conversations/1001/members/e:TEST_ADMIN")
     );
-    assert.equal(r.status, 200);
-    assert.equal(r.body.removed, "e:TEST_ADMIN");
+    assert.equal(r.status, 403);
+    assert.match(r.body.message, /workspace/);
+    assert.match(r.body.message, /dAdmin/);
 });
 
-test("taking yourself out is leaving, and it says so", async () => {
+test("a channel cannot be left, and the refusal offers muting instead", async () => {
     const r = await withServer(async (base) =>
-        as(base, "TEST_EMP1")("DELETE", "/conversations/1001/members/e:TEST_EMP1")
+        as(base, "TEST_EMP1")("POST", "/conversations/1001/leave")
     );
+    assert.equal(r.status, 403);
+    assert.match(r.body.message, /cannot be left/);
+    assert.match(r.body.message, /Mute it instead/);
+});
+
+test("taking yourself out of a group is leaving, and it says so", async () => {
+    const r = await withServer(async (base) => {
+        const me = as(base, "TEST_EMP1");
+        const made = await me("POST", "/conversations", {
+            team_id: 11, kind: "group", name: "Leaving test", members: ["c:101"],
+        });
+        const id = made.body.conversation.conversation_id;
+        return me("DELETE", `/conversations/${id}/members/e:TEST_EMP1`);
+    });
     assert.equal(r.status, 400);
     assert.match(r.body.message, /leave the conversation/);
 });
@@ -889,12 +899,14 @@ test("a DM cannot be left", async () => {
 });
 
 test("a view cannot be saved for a channel nobody joined", async () => {
-    // EMP2 is in team 21, so 2001 is readable and unjoined for them.
-    const r = await withServer(async (base) => {
-        const them = as(base, "TEST_EMP2");
-        await them("POST", "/conversations/2001/leave");          // now not a member
-        return them("PATCH", "/conversations/2001/prefs", { is_starred: true });
-    });
+    // 1004 is a public channel in team 11 that nobody has a row in. That
+    // state no longer happens by itself - dAdmin puts the whole workspace
+    // into every channel it makes - but a channel that predates the rule,
+    // or one whose sync has not run yet, still has to behave, and the join
+    // route is still there for it.
+    const r = await withServer(async (base) =>
+        as(base, "TEST_EMP1")("PATCH", "/conversations/1004/prefs", { is_starred: true })
+    );
     assert.equal(r.status, 409);
     assert.match(r.body.message, /Join this channel first/);
 });

@@ -85,6 +85,105 @@ function dmKeyFor(keyA, keyB) {
     return [keyA, keyB].sort().join("|");
 }
 
+// ═════════════════════════════════════════════════════════════════════════
+//  THE WORKSPACE WALL.
+//
+//  THE RULE, IN SIR'S WORDS: the workspace decides who can talk. Two people
+//  who no longer share any workspace are out of its channels and groups, and
+//  their one to one chat is hidden for both of them. Nothing is deleted: if
+//  they share a workspace again, the chat comes back with its whole history.
+//  Two people who still share another workspace keep the chat.
+//
+//  WHY A ROOM AND A CHAT ARE ASKED DIFFERENT QUESTIONS.
+//
+//  A channel or a group IS a thing inside one workspace. It is asked the
+//  plain question: is its workspace one of mine, right now. Lose the
+//  workspace and you lose its rooms, which is the whole point of a
+//  workspace.
+//
+//  A one to one chat is between two people. It is filed under a workspace
+//  only because the schema needs a team_id on every row, and that filing is
+//  an accident of where the chat was started, not a fact about the chat. So
+//  it is asked the real question instead: DO THE TWO OF US STILL SHARE A
+//  LIVE WORKSPACE, ANY LIVE WORKSPACE. Not the one the row happens to name.
+//
+//  That difference is not a loophole, it is the rule working. On 24 December
+//  the plain question was asked of a DM too, and switching "Include Dolluz
+//  leadership" off took sir out of one workspace and took his chat with
+//  Pavithran away with it, although the two of them still shared others. The
+//  chat had nothing to do with that workspace. Asking where the row is filed
+//  gave the wrong answer; asking whether they still share a workspace gives
+//  the right one.
+//
+//  IT IS EXACTLY AS STRICT FOR A CLIENT. A client's whole presence in dChat
+//  is the workspace they were invited into, so taking them off their only
+//  workspace leaves them sharing nothing with anybody, and every chat they
+//  had goes quiet in both directions at once. That is how a client is taken
+//  out of dChat and it still works, because the test is about sharing a
+//  workspace rather than about who is a client.
+//
+//  ARCHIVED AND DELETED DO NOT COUNT AS SHARING. A workspace nobody should
+//  still be talking in cannot be the thing keeping a chat alive.
+// ═════════════════════════════════════════════════════════════════════════
+
+// "The other people in this chat and I still share a live workspace."
+//
+// team_member.member_key is a generated column, 'e:DZIND002' or 'c:41', the
+// same key conversation_member keeps, so the two tables join directly and
+// no key is ever built by hand here.
+//
+// Written for a one to one chat, where "the others" is one person. It is
+// correct for more: it asks that EVERY other live member shares a workspace
+// with the viewer, by looking for one who does not.
+const SHARES_A_WORKSPACE = `NOT EXISTS (
+                    SELECT 1
+                      FROM conversation_member other
+                     WHERE other.conversation_id = c.conversation_id
+                       AND other.removed_time IS NULL
+                       AND other.member_key <> ?
+                       AND NOT EXISTS (
+                            SELECT 1
+                              FROM team_member mine
+                              JOIN team_member theirs
+                                ON theirs.team_id = mine.team_id
+                               AND theirs.member_key = other.member_key
+                               AND theirs.removed_time IS NULL
+                              JOIN team shared
+                                ON shared.team_id = mine.team_id
+                               AND shared.deleted_time IS NULL
+                               AND shared.status = 'active'
+                             WHERE mine.member_key = ?
+                               AND mine.removed_time IS NULL))`;
+
+// A one to one chat is in scope when the viewer holds a live membership of
+// it and still shares a workspace with the other person. Where the row is
+// filed does not come into it.
+const DM_DOOR = `(c.kind = 'dm'
+                AND cm.conv_member_id IS NOT NULL
+                AND ${SHARES_A_WORKSPACE})`;
+
+// The WHERE fragment and the parameters that go with it, in the order the
+// placeholders appear.
+//
+// An empty team list is not the end of the story, and an empty IN () is a
+// syntax error either way, so the rooms half is left out entirely rather
+// than handed an empty array. Somebody in no workspace at all then matches
+// nothing: they share no workspace with anybody, so the chat half is false
+// for every row too, which is the rule and not a special case.
+function teamScope(teams, viewerKey) {
+    const live = (Array.isArray(teams) ? teams : [])
+        .map(Number)
+        .filter((n) => Number.isInteger(n) && n > 0);
+
+    const dm = { sql: DM_DOOR, params: [viewerKey, viewerKey] };
+    if (!live.length) return dm;
+
+    return {
+        sql: `((c.kind <> 'dm' AND c.team_id IN (?)) OR ${DM_DOOR})`,
+        params: [live, ...dm.params],
+    };
+}
+
 // ── The decision, with no database in it ─────────────────────────────────
 // Kept separate from the query so it can be tested against row shapes
 // directly, and so the rule can be read in one screen. row is a conversation
@@ -103,12 +202,21 @@ function mayRead(row) {
 //
 // THE SHAPE OF THE RULE, because it is a decision and not an obvious one:
 //
-//   Channels are run by Dolluz, not by clients. v6 says membership of a
-//   client workspace is managed by admins; a client user who could add
-//   people to a channel could widen who hears an escalation, which is
-//   exactly the thing the team wall is for. So creating, renaming,
-//   archiving, and adding or removing members in a channel is employees
-//   only. Clients read, write and leave.
+//   A CHANNEL IS THE WORKSPACE TALKING TO ITSELF, and from 25 December
+//   nobody runs one from inside dChat. Sir's screens show channels
+//   everywhere (F2 pages 6, 7, 9 and 10) and show no way at all for a user
+//   to make one: the only place one is born is the Create workspace form in
+//   dAdmin, with its Starter channels. So the rule is the simple one that
+//   screen implies - everybody in the workspace is in every one of its
+//   channels, automatically, and that is the whole of the membership
+//   question.
+//
+//   Which means there is nothing left in here to grant. No creating, no
+//   renaming, no archiving, no adding, no removing, and NO LEAVING: you are
+//   in a channel because you are in the workspace, so leaving one would
+//   last until the next time anybody looked. All of it lives in dAdmin,
+//   where membership of the workspace is already decided. Everybody in the
+//   workspace reads and writes.
 //
 //   Groups are run by whoever started them, in the shape everybody already
 //   knows from WhatsApp. CLAUDE.md: anything a user can create, they can
@@ -129,7 +237,9 @@ function mayRead(row) {
 //   change and no leaving: a DM with history is not a thing to make
 //   disappear, and muting is what somebody actually wants when they ask.
 function can(row, actor) {
-    const employee = actor && actor.kind === "employee";
+    // There used to be an `employee` flag here, and only the channel case
+    // read it. A channel grants nothing now, so being staff no longer buys
+    // anything a group or a DM does not already decide by membership.
     const member = Boolean(row && row.conv_member_id);
     const owner = member && row.role === "owner";
     const archived = Boolean(row && row.archived_time);
@@ -138,11 +248,12 @@ function can(row, actor) {
         case "channel":
             return {
                 post: member || !row.is_private ? !archived : false,
-                rename: employee && member && !archived,
-                archive: employee && member,
-                manageMembers: employee && member && !archived,
-                addMembers: employee && member && !archived,
-                leave: member,
+                // Every one of these is dAdmin's now. See the note above.
+                rename: false,
+                archive: false,
+                manageMembers: false,
+                addMembers: false,
+                leave: false,
             };
         case "group":
             return {
@@ -196,10 +307,14 @@ function can(row, actor) {
 async function loadConversation(conversationId, actor, teams) {
     const id = Number(conversationId);
     if (!Number.isInteger(id) || id <= 0) return null;
-    if (!Array.isArray(teams) || teams.length === 0) return null;
 
     const key = memberKeyOf(actor);
     if (!key) return null;
+
+    // No early return for an empty team list any more: see teamScope. A
+    // one to one chat is judged by whether the two of them still share a
+    // workspace, so an empty list is an answer rather than a short circuit.
+    const scope = teamScope(teams, key);
 
     const rows = await q(
         `SELECT c.conversation_id, c.team_id, c.kind, c.name, c.topic,
@@ -217,9 +332,9 @@ async function loadConversation(conversationId, actor, teams) {
                  AND cm.removed_time IS NULL
           WHERE c.conversation_id = ?
             AND c.deleted_time IS NULL
-            AND c.team_id IN (?)
+            AND ${scope.sql}
           LIMIT 1`,
-        [key, id, teams]
+        [key, id, ...scope.params]
     );
 
     const row = rows[0];
@@ -241,9 +356,10 @@ async function loadConversation(conversationId, actor, teams) {
 // stops the preview being SENT, in the route above this one. See
 // utils/person_pref.js.
 async function listConversations(actor, teams) {
-    if (!Array.isArray(teams) || teams.length === 0) return [];
     const key = memberKeyOf(actor);
     if (!key) return [];
+
+    const scope = teamScope(teams, key);
 
     return q(
         `SELECT c.conversation_id, c.team_id, c.kind, c.name, c.topic,
@@ -275,12 +391,12 @@ async function listConversations(actor, teams) {
                  AND cm.member_key = ?
                  AND cm.removed_time IS NULL
           WHERE c.deleted_time IS NULL
-            AND c.team_id IN (?)
+            AND ${scope.sql}
             AND (cm.conv_member_id IS NOT NULL
                  OR (c.kind = 'channel' AND c.is_private = 0))
           ORDER BY cm.is_starred DESC, cm.sort_order ASC,
                    c.last_message_time DESC, c.conversation_id DESC`,
-        [key, key, teams]
+        [key, key, ...scope.params]
     );
 }
 
@@ -299,9 +415,10 @@ async function listConversations(actor, teams) {
 // runs on every new message in every open tab.
 async function countUnread(actor, teams) {
     const empty = { chats: 0, messages: 0 };
-    if (!Array.isArray(teams) || teams.length === 0) return empty;
     const key = memberKeyOf(actor);
     if (!key) return empty;
+
+    const scope = teamScope(teams, key);
 
     const rows = await q(
         `SELECT COUNT(*) AS chats, IFNULL(SUM(n.unread), 0) AS messages
@@ -318,12 +435,12 @@ async function countUnread(actor, teams) {
                         AND cm.member_key = ?
                         AND cm.removed_time IS NULL
                  WHERE c.deleted_time IS NULL
-                   AND c.team_id IN (?)
+                   AND ${scope.sql}
                    AND (cm.conv_member_id IS NOT NULL
                         OR (c.kind = 'channel' AND c.is_private = 0))
            ) AS n
           WHERE n.unread > 0`,
-        [key, key, teams]
+        [key, key, ...scope.params]
     );
 
     const row = rows[0] || {};
@@ -411,6 +528,7 @@ async function isTeamMember(teamId, memberKey) {
 }
 
 module.exports = {
+    teamScope,
     memberKeyOf,
     principalOf,
     splitMemberKey,

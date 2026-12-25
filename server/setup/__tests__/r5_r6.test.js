@@ -70,14 +70,39 @@ test("the top-up no longer clears a removal", () => {
     // one of these people out of a workspace worked right up until
     // somebody opened the member list, and then they were back, with
     // nothing said and nothing logged.
+    //
+    // UPDATED 25 DECEMBER, AND THE CHANGE IS WORTH READING. This test used
+    // to say the top-up may never clear a removal at all, full stop. That
+    // was too strong, and being too strong is what broke sir's account:
+    // the switch had no way left to put back what it had itself removed,
+    // so Include leadership worked one way only and took his DM with it.
+    //
+    // The rule now has a shape rather than a flat no. The INSERT still
+    // leaves an existing row exactly as it is, which is the whole of the
+    // original fix. A removal is cleared in one place only: a separate,
+    // fenced UPDATE that runs when the switch is turned on and touches
+    // nothing but rows the switch itself marked.
     const src = read("src/backend_routes/Setup_server.js");
     const start = src.indexOf("async function topUpAdmins");
-    const body = src.slice(start, src.indexOf("async function", start + 10));
+    const body = src.slice(start, src.indexOf("\nrouter.", start));
 
     assert.ok(body.includes("INSERT INTO team_member"), "the scan found the wrong function");
-    assert.ok(!/removed_time = NULL/.test(body), "the top-up still undoes a removal");
+
+    // The insert is still a no-op on a row that is already there.
     assert.match(body, /ON DUPLICATE KEY UPDATE team_member_id = team_member_id/,
         "an existing row must be left exactly as it is");
+
+    // Nothing clears a removal outside the restore branch.
+    const insertAt = body.indexOf("INSERT INTO team_member");
+    assert.ok(!/removed_time = NULL/.test(body.slice(insertAt)),
+        "the insert is undoing a removal again");
+
+    // And the restore branch is fenced to the switch's own marks, so a
+    // removal somebody meant still stands.
+    const restore = body.slice(0, insertAt);
+    assert.match(restore, /if \(restore\)/);
+    assert.match(restore, /auto_removed = 1/,
+        "the restore is not limited to rows the switch removed");
 });
 
 test("the top-up asks the workspace first", () => {

@@ -13,7 +13,7 @@
 // the deterrent is present, not that anything is protected.
 
 const { test, expect } = require("@playwright/test");
-const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
+const { STATE, settleBetweenTests, settleBeforeFile, openRoom } = require("./helpers");
 
 const API = (process.env.REACT_APP_API || "").trim() || "http://localhost:4015";
 
@@ -80,6 +80,50 @@ test.describe("R5, who is in a room", () => {
         console.log(shut.ok()
             ? `  left behind, archived: group ${room.conversation_id} (${room.name || "no name"})`
             : `  LEFT BEHIND AND NOT ARCHIVED: group ${room.conversation_id}, please remove by hand`);
+    });
+});
+
+// ── 25 December: the switch that took sir's chats away ───────────────────
+//
+// THE BUG. "Include Dolluz leadership" worked one way. Off took the person
+// out of the workspace; on ran a top-up that R5 had just made a no-op on an
+// existing row, so nothing was put back. Every conversation in dChat is
+// filed under a team, a one to one chat included, so losing the workspace
+// lost the DM, the rooms and the Team filter with it.
+//
+// WHAT THIS STEP CAN REACH, AND WHAT IT CANNOT. Flipping the switch lives
+// on a dAdmin page, and flipping it against a real workspace from a smoke
+// run is exactly the thing that caused the incident, so this suite does not
+// do it. The switch half is held by server/setup/__tests__/include_switch
+// and by dAdmin's own tests. What is checked here is the half that lives in
+// dChat and the half a person actually noticed: the chat list has rooms in
+// it, the Team filter is on the page, and a one to one chat opens and can
+// be written in.
+test.describe("a chat list that did not empty itself", () => {
+    settleBeforeFile(test);
+    settleBetweenTests(test);
+    test.use({ storageState: STATE.staff });
+
+    test("the rooms, the Team filter and a one to one chat are all there", async ({ page }) => {
+        await page.goto("/chats");
+
+        // Rooms at all. An empty list was the whole symptom: sir opened
+        // dChat and had one room left out of everything he had.
+        const rooms = page.locator("button.dz-room");
+        await expect(rooms.first()).toBeVisible({ timeout: 20000 });
+
+        // The Team filter. It is drawn only for somebody in more than one
+        // workspace, so it disappears entirely when the workspaces go,
+        // which is how sir knew something was wrong before he opened a
+        // single chat. The staff fixture is in more than one.
+        await expect(page.locator(".dz-team-filter")).toBeVisible();
+        await expect(page.locator(".dz-team-filter select, .dz-team-filter button").first())
+            .toBeVisible();
+
+        // And a chat opens and takes a message. openRoom checks the team
+        // tag before it types, so this cannot write into a real workspace.
+        await openRoom(page);
+        await expect(page.locator("textarea[aria-label='Write a message']")).toBeVisible();
     });
 });
 

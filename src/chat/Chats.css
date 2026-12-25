@@ -1125,39 +1125,64 @@
     outline-offset: 1px;
 }
 
-.dz-kinds {
+/* ---- New chat: the two tabs, F1 page 3 --------------------------------- */
+/* A pill split in two, the chosen half raised out of it on white. The
+   three-card kind picker this replaces is gone with the Channel tab. */
+
+.dz-tabs {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: var(--dz-space-2);
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 4px;
+    background: var(--dz-surface-2);
+    border-radius: var(--dz-radius-pill);
 }
 
-.dz-kind {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: var(--dz-space-3);
-    border: 1px solid var(--dz-line);
-    border-radius: var(--dz-radius-sm);
-    background: var(--dz-surface);
-    text-align: left;
-    cursor: pointer;
-    color: var(--dz-ink);
-    font: inherit;
-}
-
-.dz-kind.is-on {
-    border-color: var(--dz-orange);
-    background: var(--dz-orange-wash);
-}
-
-.dz-kind-label {
-    font-weight: 600;
-}
-
-.dz-kind-blurb {
-    font-size: var(--dz-text-xs);
+.dz-tab {
+    padding: 9px var(--dz-space-3);
+    border: 0;
+    border-radius: var(--dz-radius-pill);
+    background: transparent;
     color: var(--dz-muted);
-    line-height: 1.4;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background var(--dz-ease), color var(--dz-ease);
+}
+
+.dz-tab:hover {
+    color: var(--dz-ink);
+}
+
+.dz-tab.is-on {
+    background: #fff;
+    color: var(--dz-ink);
+    box-shadow: 0 1px 3px rgba(13, 27, 42, 0.12);
+}
+
+.dz-tab:focus-visible {
+    outline: 2px solid var(--dz-orange);
+    outline-offset: 1px;
+}
+
+/* The people picked so far, over the list, each with an x that takes it
+   off. Inside the dialog the chip row has no page padding of its own. */
+.dz-modal .dz-chips {
+    padding: 0;
+}
+
+.dz-modal .dz-chip {
+    background: var(--dz-orange-wash);
+    border-color: transparent;
+    color: var(--dz-orange-ink);
+}
+
+.dz-modal .dz-chip:hover {
+    border-color: var(--dz-orange);
+}
+
+.dz-hint--note {
+    line-height: 1.5;
 }
 
 .dz-people {
@@ -1187,9 +1212,28 @@
     background: var(--dz-surface-2);
 }
 
+.dz-person.is-on {
+    background: var(--dz-surface-2);
+}
+
+/* Name over "Dolluz - online", as the screen writes it. */
+.dz-person-text {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+
 .dz-person-name {
     flex: 1 1 auto;
     font-size: var(--dz-text-base);
+    font-weight: 600;
+}
+
+.dz-person-sub {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
 }
 
 /* ---- narrow windows ---------------------------------------------------- */
@@ -2090,15 +2134,6 @@
 
 .dz-linkish:hover {
     text-decoration-thickness: 2px;
-}
-
-.dz-kind:hover {
-    border-color: var(--dz-line);
-    background: var(--dz-surface-2);
-}
-
-.dz-kind.is-on:hover {
-    border-color: var(--dz-orange);
 }
 
 /* ---- the ones you are already on ---------------------------------------

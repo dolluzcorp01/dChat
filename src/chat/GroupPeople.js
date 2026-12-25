@@ -161,7 +161,7 @@ export default function GroupPeople({ open, viewerKey, onClose, onChanged, start
                                         value={name}
                                         maxLength={120}
                                         autoFocus
-                                        placeholder={open.kind === "group" ? "Leave it empty to be named by who is in it" : "billing-questions"}
+                                        placeholder="What this group is about"
                                         onChange={(e) => setName(e.target.value)}
                                     />
                                     <button

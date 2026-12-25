@@ -47,7 +47,9 @@ test("024 and 025 are there, and the run still has no gap in it", () => {
     for (let i = 1; i < numbers.length; i += 1) {
         assert.equal(numbers[i] - numbers[i - 1], 1, `a gap before ${numbers[i]}`);
     }
-    assert.equal(numbers[numbers.length - 1], 25, "025 should be the highest file");
+    assert.equal(numbers[numbers.length - 1], 26,
+        "026 should be the highest file: it is the one that makes the "
+        + "Include leadership switch work both ways");
 });
 
 test("024 makes the two tables and the flag, and backfills nothing", () => {

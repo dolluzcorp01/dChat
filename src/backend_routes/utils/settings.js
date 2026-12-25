@@ -76,6 +76,27 @@ const DEFAULTS = Object.freeze({
     // the other recipients from.
     away_after_minutes: "10",
 
+    // ── WHO CAN CREATE CHANNELS ─────────────────────────────────────────
+    //
+    // F2 page 9 draws this dropdown in "Presence and channels" with
+    // "Admins only" in it, so those are the words and that is the default.
+    //
+    // IT IS A dADMIN QUESTION, NOT A dCHAT ONE. Nobody creates a channel
+    // from inside dChat at all: the screens offer no way to and the New
+    // chat dialog has two tabs. A channel is born on the Create workspace
+    // form, so this decides which dAdmin people may put one there.
+    //
+    // Two values, and the default is the narrower reading of the screen's
+    // own word "admins":
+    //   "admins"     Super admins and Sub Admins who hold Teams and Mapping
+    //   "superadmin" Super admins only
+    //
+    // The safe answer would have been "superadmin", and it is not the
+    // default, because the screen shows "Admins only" and a Sub Admin who
+    // may already add and remove the people in a workspace is not widened
+    // by being allowed to name a room they are all in anyway.
+    channel_creators: "admins",
+
     // ── HOW LONG SOMEBODY STAYS SIGNED IN ───────────────────────────────
     //
     // The values CLAUDE.md fixed and the app has always used: 7 days on
@@ -384,11 +405,18 @@ const SETTING_LABELS = Object.freeze({
     session_days_web: ["Stay signed in on the web for", (v) => `${v} days`],
     session_days_mobile: ["Stay signed in on a phone for", (v) => `${v} days`],
     mailbox_url: ["Mailbox URL", (v) => (v ? v : "cleared")],
+    // NOTHING READS group_member_limit ANY MORE. Sir overruled the screen's
+    // "Up to 12 people per group" in writing, so the two checks that read it
+    // are gone. The key stays in DEFAULTS and here so an old Setup History
+    // row still renders as a sentence rather than a raw key, and so getSetting
+    // does not throw if something old asks.
     group_member_limit: ["Group member limit", (v) => `${v} people`],
     session_recheck_seconds: ["Session re-check", (v) => `every ${v} seconds`],
     invite_expiry_hours: ["Invite link lifetime", (v) => `${v} hours`],
     staff_code_only_signin: ["Code-only sign-in for staff", ON_OFF],
     always_in_every_team: ["Always in every team", (v) => (v ? v : "nobody")],
+    channel_creators: ["Who can create channels", (v) =>
+        ({ admins: "Admins only", superadmin: "Super admin only" }[v] || v)],
 });
 
 function describeSetting(key, value) {

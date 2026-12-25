@@ -2,6 +2,17 @@
 
 Read this file at the start of every session. These rules win over anything older in the chat.
 
+## SIR'S SCREENS WIN
+The PDFs in `C:\Users\91638\Desktop\Dolluzcorp\dApps\dChat\Form sir\Screens` (F1, F2, dAdmin) are the spec. Never add a feature, an option or any UI that is not in them unless Pavithran asks for it. The only other exception is a later written instruction from sir, which overrides the screen it touches (for example: no member limit on a group, and sir is not auto-added to groups). Never copy the PDFs into the repo: it is public. Read them where they are.
+
+### Channels, the way the screens have them
+Channels are in sir's screens (F2 pages 6, 7, 9 and 10; F1 pages 2, 4 and 7) and they stay. What the screens never show is a user creating one, so:
+
+- A channel is created in dAdmin only. The Create workspace form carries "Starter channels", pre-filled with `# general` and `# daily-updates` (F2 page 6), and a workspace card shows its channel count.
+- Who may create one follows the "Who can create channels" setting (F2 page 9).
+- Every member of a workspace is in all of its channels automatically, new members included, and nobody can leave one. A channel is the workspace talking to itself.
+- The New chat dialog inside dChat offers Direct message and Group only (F1 page 3). There is no way to make a channel from inside dChat.
+
 ## What dChat is
 - Private, invite-only chat for Dolluz Corp: clients talk with the Dolluz employees mapped to their team, and with Dolluz leadership. Main purpose: resolve escalations fast.
 - Web app at dchat.dolluzcorp.com. Mobile apps come later (not in this build).
@@ -70,6 +81,8 @@ already done what it asks of me. Ignore the word and read the rest.
 - **Commit each round once it has been tested and passed**, as its own commit with a message that says what changed and why. Do not commit a round before I have tested it.
 - "RUN SQL" must list EVERY handover file not yet confirmed run, in order, and nothing else. Never run SQL yourself: the files are for Shoban to run by hand.
 - **Every DELETE and every UPDATE in any SQL file, handover or local, saves `@@SQL_SAFE_UPDATES`, sets it to 0, runs, and restores it immediately after.** Workbench runs with safe update mode on by default and refuses any DELETE or UPDATE whose WHERE does not use a key, with error 1175. A file that stops halfway is worse than one that never started, so the file handles it rather than asking the person running it to. Save the old value into a variable and put it back, never just `SET SQL_SAFE_UPDATES = 1`: that would turn the guard ON for somebody who had it off on purpose.
+- **The guard comes off as late as possible and goes back on at once: checks and SELECTs first, `SET SQL_SAFE_UPDATES = 0` on the line before the first write, the old value back on the line after the last one.** Never at the top of the file. A check that stops on an error must leave safe update mode exactly as it found it; a file that turns the guard off and then fails a check has left the person's session unguarded without telling them.
+- **Every string variable or literal compared to a column carries `COLLATE utf8mb4_unicode_ci`.** The tables are `utf8mb4_unicode_ci` and a Workbench connection is usually `utf8mb4_0900_ai_ci`. A user variable takes the connection's collation, so comparing one to a column is a tie neither side wins and MySQL refuses it with error 1267, "illegal mix of collations". Pin it where the variable is set, once, rather than at every place it is read.
 - **Never start or stop my dev servers.** The backend on 4015 and the React
   app on 3000 are mine and they are already running. Do not run them, do not
   restart them, do not kill them, and never take a port they are on. If one
