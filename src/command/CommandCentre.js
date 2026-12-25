@@ -35,8 +35,28 @@ const VIEWS = [
     { value: "audit", label: "Audit log" },
 ];
 
-const today = () => new Date(Date.now() + 330 * 60 * 1000).toISOString().slice(0, 10);
-const daysAgo = (n) => new Date(Date.now() + 330 * 60 * 1000 - n * 86400000).toISOString().slice(0, 10);
+// ── THE INDIA DAY BUCKET, AND IT STAYS THAT WAY ──────────────────────────
+// These two fill the From and To boxes, which are PURE DATES: they pick
+// out rows, they are not moments, and nothing converts them. 330 is five
+// and a half hours, and it is here on purpose rather than by oversight.
+//
+// The presence report counts a day in IST, in presence_day.js on the
+// server, because that is the working day everybody at Dolluz keeps. A
+// filter is only useful if it names the same days the rows were counted
+// in, so a reader in New York filtering "yesterday" wants yesterday's
+// Indian working day, not their own. Sir's rule 7 says so in as many
+// words: report day buckets stay IST.
+//
+// Rule A, the reader's own zone, governs every MOMENT on this page - the
+// audit row times, first online, last seen - and those go through
+// utils/when.js, which does follow the device.
+const IST_DAY_OFFSET_MINUTES = 330;
+const istDay = (shiftMs = 0) =>
+    new Date(Date.now() + IST_DAY_OFFSET_MINUTES * 60 * 1000 - shiftMs)
+        .toISOString().slice(0, 10);
+
+const today = () => istDay();
+const daysAgo = (n) => istDay(n * 86400000);
 
 export default function CommandCentre() {
     const [params, setParams] = useSearchParams();

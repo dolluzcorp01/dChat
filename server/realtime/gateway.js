@@ -57,6 +57,7 @@ const presenceDay = require("./presence_day");
 const conv = require("../../src/backend_routes/utils/conversations");
 const { sameTeams } = require("../../src/backend_routes/utils/teams");
 const { getSetting } = require("../../src/backend_routes/utils/settings");
+const personPref = require("../../src/backend_routes/utils/person_pref");
 
 const isProd = () => process.env.NODE_ENV === "production";
 
@@ -117,6 +118,28 @@ const personRoom = (actor) =>
     actor.kind === "client" ? `user:c:${actor.client_user_id}` : `user:e:${actor.emp_id}`;
 
 const teamRoom = (teamId) => `team:${teamId}`;
+
+// member_key -> the zone last written. One pm2 process in fork mode holds
+// every connection, so this map is enough to keep a reconnect from being
+// a write.
+const zoneSeen = new Map();
+
+function rememberZone(memberKey, zone) {
+    const want = String(zone || "").trim();
+    if (!memberKey || !want) return;
+    if (zoneSeen.get(memberKey) === want) return;
+    zoneSeen.set(memberKey, want);
+    personPref.setPref(memberKey, "device_zone", want)
+        .then((said) => {
+            // Refused, so do not remember it as written: the next
+            // connection should try again rather than stay silent.
+            if (!said || !said.ok) zoneSeen.delete(memberKey);
+        })
+        .catch((e) => {
+            zoneSeen.delete(memberKey);
+            console.error("device zone could not be written:", e.message);
+        });
+}
 
 // How long a socket may say "X is typing" into one conversation before its
 // right to be in that conversation is read again. Typing fires every few
@@ -291,6 +314,25 @@ function attach(httpServer, options = {}) {
             // dot must not be able to break a socket.
             presenceDay.record(myKey, status).catch(() => {});
         }
+
+        // ── THE DEVICE ZONE THIS PERSON IS CONNECTING FROM ───────────────
+        // Nobody chooses it and nobody is shown it: the browser reports
+        // what it is set to and the server writes it down. Its ONLY use
+        // is the scheduling hint sir settled on 22 December - "That's
+        // 7:30 PM for Pavithran" under a time picker - so somebody
+        // setting an ETA can see what hour it lands on for the person who
+        // has to meet it.
+        //
+        // It is not used to draw anybody's own screen. Their screen
+        // follows their own device and asks the server nothing, which is
+        // the whole of rule A.
+        //
+        // Written only when it has CHANGED, because a laptop reconnecting
+        // every time its lid opens must not be a write every time. An
+        // unknown name is refused by person_pref rather than stored, and
+        // a failure here is logged and swallowed: a hint nobody has
+        // noticed yet must never be able to break a connection.
+        rememberZone(myKey, socket.handshake.auth && socket.handshake.auth.zone);
 
         if (presence.join(myKey, socket.id)) announcePresence();
         // On the way in as well as on the way out: see utils/last_seen.js.

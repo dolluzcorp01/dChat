@@ -22,6 +22,17 @@ import { API_BASE } from "./api";
 
 let socket = null;
 
+// The browser's real IANA zone, or nothing. Never an offset: an offset
+// cannot be told apart from another zone that happens to agree today,
+// and it says nothing about daylight saving.
+function deviceZoneName() {
+    try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch (e) {
+        return "";
+    }
+}
+
 export function connectRealtime({ onEnded, onTeams, onSettings } = {}) {
     if (socket) return socket;
 
@@ -30,6 +41,17 @@ export function connectRealtime({ onEnded, onTeams, onSettings } = {}) {
         // send it. Without this the handshake arrives with no cookie at all
         // and is refused as "not signed in".
         withCredentials: true,
+        // THE ZONE THIS DEVICE IS SET TO, reported on every connect and
+        // on every reconnect. Nobody chooses it and nobody is shown it.
+        // Its only use is the scheduling hint under a time picker, so
+        // somebody setting an ETA for another person can see what hour it
+        // lands on for them. A person's own screen never reads this: it
+        // follows their own device directly.
+        //
+        // The same person on a laptop in Chennai and a phone in Dubai
+        // reports two zones and the last one in wins, which is correct:
+        // it is where they are now.
+        auth: { zone: deviceZoneName() },
         transports: ["polling", "websocket"],
         reconnectionDelay: 1000,
         reconnectionDelayMax: 10000,

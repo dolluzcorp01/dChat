@@ -181,8 +181,28 @@ export async function fetchAttachment(attachmentId, { inline = false } = {}) {
 //
 // Returns nothing and throws on failure, so the caller can say what went
 // wrong rather than leaving somebody looking at a button that did nothing.
+// EVERY DOWNLOAD CARRIES THE READER'S ZONE. Sir settled it on 22
+// December: an export uses the device zone of whoever pressed Export,
+// and the file says which zone that was. The server cannot know it, so
+// the browser tells it, on every export without anybody remembering to.
+//
+// A query parameter rather than a header, so a plain GET stays a plain
+// GET with no preflight in front of it. The server validates the name
+// and falls back to India on anything it does not recognise, because an
+// export that errors is worse than one with a stated zone on it.
+function withZone(path) {
+    let zone = "";
+    try {
+        zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+    } catch (e) {
+        zone = "";
+    }
+    if (!zone) return path;
+    return `${path}${path.includes("?") ? "&" : "?"}tz=${encodeURIComponent(zone)}`;
+}
+
 export async function downloadFile(path, { method = "GET", body = null } = {}) {
-    const response = await fetch(`${API_BASE}${path}`, {
+    const response = await fetch(`${API_BASE}${withZone(path)}`, {
         method,
         credentials: "include",
         ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),

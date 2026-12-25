@@ -287,7 +287,10 @@ test("the hover bar is opened by the bubble, not by the row", () => {
     const start = src.indexOf('className="dz-message-main"');
     assert.ok(start > 0, "there is no .dz-message-main, so the bar is still on the row");
     const main = src.slice(start, start + 1400);
-    assert.match(main, /onMouseEnter=\{\(\) => showTools\(message\.message_id\)\}/);
+    // The dwell version, not the instant one: the bar waits about a
+    // second so sweeping down a conversation does not flash a bar on
+    // every message it passes.
+    assert.match(main, /onMouseEnter=\{\(\) => showToolsAfterDwell\(message\.message_id\)\}/);
     assert.match(main, /onMouseLeave=\{hideToolsSoon\}/);
 
     // And the CSS no longer shows the bar on the row's own hover, which was

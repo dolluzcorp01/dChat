@@ -6,7 +6,11 @@
 
 import fs from "fs";
 import path from "path";
-import { when, whenExact, clock, clockShort, day, weekdayShort, dayShort, dayLong, transcriptWhen } from "./when";
+import {
+    when, whenExact, clock, clockShort, day, weekdayShort, dayShort, dayLong,
+    transcriptWhen, deviceZone, zoneTag, whenWithZone, clockWithZone, hintFor,
+    isPureDate, pinZone,
+} from "./when";
 
 const AT = "2026-12-19 17:12:12";
 
@@ -136,4 +140,196 @@ test("a weekday and a short day are written the same in every browser", () => {
 
 test("a day divider is the long form, day before month", () => {
     expect(dayLong("2026-12-14 13:17:00")).toBe("Monday 14 December");
+});
+
+
+// ════════════════════════════════════════════════════════════════════════
+//  TIME ZONES. Shoban settled these on 22 December, and this block is
+//  what proves them rather than assuming them.
+//
+//  Rule A: every time follows the viewer's own device zone, like WhatsApp.
+//  Rule C: a pure date is never converted.
+//  Rule D: when a conversion lands on another day, the date moves with it.
+//
+//  The zone is pinned per test with process.env.TZ and the formatter cache
+//  is dropped, which is how Node is told to change its mind about local
+//  time. New York appears TWICE, July and January, so daylight saving has
+//  to be worked out by the runtime instead of by a number somebody typed.
+// ════════════════════════════════════════════════════════════════════════
+
+const ZONES = [
+    "Asia/Kolkata",        // +5:30, no daylight saving
+    "America/New_York",    // -5 in winter, -4 in summer
+    "America/Los_Angeles", // -8 / -7
+    "Asia/Dubai",          // +4, no daylight saving
+    "Asia/Kathmandu",      // +5:45, the half hour zone, and then some
+];
+
+function inZone(zone, body) {
+    // jsdom reads TZ once when it starts and never looks again, so
+    // process.env.TZ cannot move it mid-run. when.js takes its zone from
+    // Intl through one function, and pinZone is how a test replaces that
+    // one answer. Nothing in the app ever calls it.
+    pinZone(zone);
+    try {
+        body();
+    } finally {
+        pinZone(null);
+    }
+}
+
+describe("rule A - the viewer's own device zone, like WhatsApp", () => {
+    // One instant, written as UTC so there is nothing local about it.
+    // 19 December 2026, 11:42 UTC.
+    const MOMENT = "2026-12-19T11:42:00.000Z";
+
+    const expected = {
+        "Asia/Kolkata": "19/12/2026, 5:12 PM",
+        "America/New_York": "19/12/2026, 6:42 AM",
+        "America/Los_Angeles": "19/12/2026, 3:42 AM",
+        "Asia/Dubai": "19/12/2026, 3:42 PM",
+        "Asia/Kathmandu": "19/12/2026, 5:27 PM",
+    };
+
+    for (const zone of ZONES) {
+        test(`the same moment reads as ${expected[zone]} in ${zone}`, () => {
+            inZone(zone, () => {
+                expect(when(MOMENT)).toBe(expected[zone]);
+            });
+        });
+    }
+
+    test("daylight saving is worked out by the runtime, not by a number", () => {
+        // The SAME wall clock in New York, six months apart, is two
+        // different instants. If anything here held -5 as a constant, one
+        // of these two would be an hour out.
+        inZone("America/New_York", () => {
+            expect(when("2026-01-15T17:00:00.000Z")).toBe("15/01/2026, 12:00 PM");  // EST, -5
+            expect(when("2026-07-15T16:00:00.000Z")).toBe("15/07/2026, 12:00 PM");  // EDT, -4
+        });
+    });
+
+    test("rule D - a conversion that crosses midnight moves the date with it", () => {
+        // 19 December, 8:30 PM in New York is already the 20th in Chennai.
+        const at = "2026-12-20T01:30:00.000Z";
+        inZone("America/New_York", () => {
+            expect(when(at)).toBe("19/12/2026, 8:30 PM");
+            expect(dayLong(at)).toBe("Saturday 19 December");
+        });
+        inZone("Asia/Kolkata", () => {
+            expect(when(at)).toBe("20/12/2026, 7:00 AM");
+            expect(dayLong(at)).toBe("Sunday 20 December");
+        });
+    });
+
+    test("the sidebar's short clock follows the reader too", () => {
+        const at = "2026-12-19T11:42:00.000Z";
+        inZone("Asia/Kolkata", () => expect(clockShort(at)).toBe("17:12"));
+        inZone("America/New_York", () => expect(clockShort(at)).toBe("06:42"));
+    });
+
+    test("the zone the browser reports is a real IANA name", () => {
+        inZone("America/Los_Angeles", () => {
+            expect(deviceZone()).toBe("America/Los_Angeles");
+        });
+        // Unpinned it is whatever this machine is set to, and it is a
+        // name rather than an offset somebody wrote down.
+        expect(deviceZone()).toMatch(/^([A-Za-z_]+\/[A-Za-z_+-]+|UTC)$/);
+    });
+});
+
+describe("rule C - a pure date is never converted", () => {
+    const PURE = "2026-01-01";
+
+    test("New Year is New Year everywhere", () => {
+        for (const zone of ZONES) {
+            inZone(zone, () => {
+                expect(day(PURE)).toBe("01/01/2026");
+                expect(dayShort(PURE)).toBe("1 Jan");
+            });
+        }
+    });
+
+    test("a moment formatter REFUSES a pure date rather than shifting it", () => {
+        // It used to be read as midnight UTC, which is 5:30 AM in Chennai
+        // and the day before in Los Angeles. An empty string is the honest
+        // answer: a date with no time in it has no time to show.
+        for (const zone of ZONES) {
+            inZone(zone, () => {
+                expect(clock(PURE)).toBe("");
+                expect(when(PURE)).toBe("");
+                expect(whenExact(PURE)).toBe("");
+                expect(clockShort(PURE)).toBe("");
+                expect(dayLong(PURE)).toBe("");
+            });
+        }
+    });
+
+    test("isPureDate knows one from a moment", () => {
+        expect(isPureDate("2026-01-01")).toBe(true);
+        expect(isPureDate("2026-01-01 09:00:00")).toBe(false);
+        expect(isPureDate("2026-01-01T00:00:00.000Z")).toBe(false);
+        expect(isPureDate(new Date())).toBe(false);
+        expect(isPureDate(null)).toBe(false);
+    });
+});
+
+describe("rule E - the tag is the viewer's own, and only where it is wanted", () => {
+    const WINTER = "2026-12-19T11:42:00.000Z";
+
+    test("an ordinary message time carries NO tag", () => {
+        inZone("America/New_York", () => {
+            expect(clock(WINTER)).toBe("6:42 AM");
+            expect(when(WINTER)).not.toMatch(/EST|IST/);
+        });
+    });
+
+    test("the ETA and the pending Send later carry the reader's own tag", () => {
+        inZone("Asia/Kolkata", () => {
+            expect(whenWithZone(WINTER)).toBe("19/12/2026, 5:12 PM IST");
+            expect(clockWithZone(WINTER)).toBe("5:12 PM IST");
+        });
+        inZone("America/New_York", () => {
+            expect(whenWithZone(WINTER)).toBe("19/12/2026, 6:42 AM EST");
+        });
+    });
+
+    test("the tag moves with daylight saving on its own", () => {
+        inZone("America/New_York", () => {
+            expect(zoneTag(new Date("2026-01-15T17:00:00.000Z"))).toBe("EST");
+            expect(zoneTag(new Date("2026-07-15T16:00:00.000Z"))).toBe("EDT");
+        });
+    });
+
+    test("a pure date gets no tagged line either", () => {
+        inZone("Asia/Kolkata", () => {
+            expect(whenWithZone("2026-01-01")).toBe("");
+            expect(clockWithZone("2026-01-01")).toBe("");
+        });
+    });
+});
+
+describe("rule F - the scheduling hint, or no hint at all", () => {
+    const AT = "2026-12-19T14:00:00.000Z";
+
+    test("it reads the other person's zone, not the chooser's", () => {
+        inZone("America/New_York", () => {
+            expect(hintFor(AT, "Asia/Kolkata", "Pavithran")).toBe("That's 7:30 PM for Pavithran");
+            expect(hintFor(AT, "Asia/Dubai", "Pavithran")).toBe("That's 6:00 PM for Pavithran");
+        });
+    });
+
+    test("NO HINT when dChat has never heard that person's zone", () => {
+        expect(hintFor(AT, "", "Pavithran")).toBe("");
+        expect(hintFor(AT, null, "Pavithran")).toBe("");
+        expect(hintFor(AT, "Asia/Kolkata", "")).toBe("");
+    });
+
+    test("NO HINT, and no crash, on a zone the runtime does not know", () => {
+        expect(hintFor(AT, "Mars/Olympus", "Pavithran")).toBe("");
+    });
+
+    test("no hint for a pure date, because a date has no time to hint at", () => {
+        expect(hintFor("2026-12-19", "Asia/Kolkata", "Pavithran")).toBe("");
+    });
 });

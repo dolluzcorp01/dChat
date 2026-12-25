@@ -42,7 +42,7 @@ const conv = require("./utils/conversations");
 const msg = require("./utils/messages");
 const audit = require("./utils/audit");
 const { namerFor } = require("./utils/people");
-const { clockWords, momentWords } = require("./utils/timewords");
+const { clockWords, momentWords, zoneOf, zoneLine } = require("./utils/timewords");
 const dadmin = require("../../server/auth/dadmin");
 
 const router = express.Router();
@@ -398,11 +398,18 @@ function rangeWords(req) {
 router.get("/presence.xlsx", handle(async (req, res) => {
     const { rows } = await presenceRows(req);
 
+    // THE ZONE OF WHOEVER PRESSED EXPORT, sent by their browser. Every
+    // time in this file is drawn in it and row three says which it was.
+    // The Date column is NOT: a date with no time in it is the same day
+    // everywhere, and workbook.js leaves that branch alone.
+    const zone = zoneOf(req);
+
     const book = sheets.workbookOf(ExcelJS);
     const sheet = sheets.sheetOf(book, {
         name: "Presence",
         title: "dChat presence report",
         subtitle: rangeWords(req),
+        zone,
         columns: [
             { header: "Person", key: "name", width: 26 },
             { header: "Role", key: "role", width: 14 },
@@ -428,7 +435,7 @@ router.get("/presence.xlsx", handle(async (req, res) => {
             // into nonsense either way.
             last: typeof r.last_seen === "string" && /now$/.test(r.last_seen)
                 ? r.last_seen
-                : (r.last_seen ? clockWords(r.last_seen) : ""),
+                : (r.last_seen ? clockWords(r.last_seen, zone) : ""),
             online: r.online,
             away: r.away,
         });
@@ -437,6 +444,7 @@ router.get("/presence.xlsx", handle(async (req, res) => {
     sheet.finish([
         "Online means dChat was open and active. Away means the tab was idle.",
         "Neither is a measure of work. Clients are never in this report.",
+        `${zoneLine(zone)} The Date column is a plain date and is the same day in every zone.`,
     ]);
 
     await audit.write(req, {
@@ -651,11 +659,14 @@ router.get("/audit.xlsx", handle(async (req, res) => {
     const names = await namerFor(keysOfAudit(rows));
     const shown = presentAudit(rows, names);
 
+    const zone = zoneOf(req);
+
     const book = sheets.workbookOf(ExcelJS);
     const sheet = sheets.sheetOf(book, {
         name: "Audit log",
         title: "dChat audit log",
         subtitle: rangeWords(req),
+        zone,
         columns: [
             { header: "Time", key: "when", width: 20, type: "time" },
             { header: "Who", key: "who", width: 26 },
@@ -699,6 +710,7 @@ router.get("/audit.xlsx", handle(async (req, res) => {
         hidingTests
             ? `Test data hidden: rows belonging to ${audit.TEST_CLIENT_NAMES.join(", ")} are not in this file. Nothing was deleted.`
             : "Test data included: every row in the range is here, the automated test suite's included.",
+        `${zoneLine(zone)} That is the zone of the browser this file was exported from.`,
     ]);
 
     await audit.write(req, {
@@ -798,7 +810,14 @@ router.post("/exports/chat", handle(async (req, res) => {
         detail: { messages: rows.length, from, to, threads, reason },
     });
 
-    const html = buildExport({ room, rows, names, files, from, to, by: req.actor.name });
+    const html = buildExport({
+        room, rows, names, files, from, to,
+        by: req.actor.name,
+        // The zone of whoever pressed Export, named in the header of the
+        // document. A transcript is read years later by somebody who was
+        // not there, so the clock on it has to say which clock it is.
+        zone: zoneOf(req),
+    });
 
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.setHeader(
@@ -810,7 +829,7 @@ router.post("/exports/chat", handle(async (req, res) => {
 
 // The exported document. Self contained, no scripts, no network: it has to
 // open in five years on a machine that has never heard of dChat.
-function buildExport({ room, rows, names, files, from, to, by }) {
+function buildExport({ room, rows, names, files, from, to, by, zone }) {
     const esc = msg.escapeHtml;
     const byMessage = new Map();
     for (const f of files) {
@@ -822,7 +841,7 @@ function buildExport({ room, rows, names, files, from, to, by }) {
         const attached = byMessage.get(r.message_id) || [];
         return `<article class="m${r.parent_message_id ? " reply" : ""}">
   <div class="meta"><b>${esc(names(r.sender_key))}</b>
-    <time>${esc(momentWords(r.created_time))}</time>
+    <time>${esc(momentWords(r.created_time, zone))}</time>
     ${r.parent_message_id ? `<span class="in">in a thread</span>` : ""}</div>
   <div class="body">${r.body_html || esc(r.body_text || "")}</div>
   ${attached.length
@@ -854,7 +873,8 @@ function buildExport({ room, rows, names, files, from, to, by }) {
   <h1>${esc(room.name || "Direct messages")}</h1>
   <p>${esc(room.client_name || "")} ${room.team_name ? `- ${esc(room.team_name)}` : ""}</p>
   <p>${rows.length} messages${from ? `, from ${esc(from)}` : ""}${to ? ` to ${esc(to)}` : ""}</p>
-  <p>Exported by ${esc(by)} on ${esc(momentWords(new Date()))}. This export is recorded in the dChat audit log.</p>
+  <p>Exported by ${esc(by)} on ${esc(momentWords(new Date(), zone))}. This export is recorded in the dChat audit log.</p>
+  <p>${esc(zoneLine(zone))} Every time below is written in that zone.</p>
 </div>
 ${lines || "<p>No messages in that range.</p>"}
 <div class="foot">

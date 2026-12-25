@@ -303,21 +303,150 @@ test("a time in a sheet is a real date, drawn as dd/mm/yyyy h:mm AM/PM", async (
     }
 });
 
+const IST = "Asia/Kolkata";
+
 test("the server writes a clock the same way the screens do", () => {
     const { clockWords, momentWords } = require("../../../src/backend_routes/utils/timewords");
 
     // The suffix is this file's to decide, in capitals, with no leading
     // zero on the hour. Midnight is 12 AM, not 0 AM.
-    assert.equal(clockWords("2026-12-21T10:40:00Z"), "4:10 PM");
-    assert.equal(clockWords("2026-12-21T04:12:00Z"), "9:42 AM");
-    assert.equal(clockWords("2026-12-21T18:40:00Z"), "12:10 AM");
-    assert.equal(clockWords("2026-12-21T06:30:00Z"), "12:00 PM");
-    assert.equal(momentWords("2026-12-21T10:40:00Z"), "21/12/2026, 4:10 PM");
-    assert.equal(momentWords("2026-12-21T10:40:12Z", true), "21/12/2026, 4:10:12 PM");
+    assert.equal(clockWords("2026-12-21T10:40:00Z", IST), "4:10 PM");
+    assert.equal(clockWords("2026-12-21T04:12:00Z", IST), "9:42 AM");
+    assert.equal(clockWords("2026-12-21T18:40:00Z", IST), "12:10 AM");
+    assert.equal(clockWords("2026-12-21T06:30:00Z", IST), "12:00 PM");
+    assert.equal(momentWords("2026-12-21T10:40:00Z", IST), "21/12/2026, 4:10 PM");
+    assert.equal(momentWords("2026-12-21T10:40:12Z", IST, true), "21/12/2026, 4:10:12 PM");
 
     // Nothing in, nothing out: never "Invalid Date" in a cell.
     for (const bad of [null, undefined, "", "not a date"]) {
-        assert.equal(clockWords(bad), "");
-        assert.equal(momentWords(bad), "");
+        assert.equal(clockWords(bad, IST), "");
+        assert.equal(momentWords(bad, IST), "");
     }
+});
+
+// ════════════════════════════════════════════════════════════════════════
+//  AN EXPORT FOLLOWS WHOEVER PRESSED EXPORT. Sir settled this on 22
+//  December, rule G: the file uses the exporter's device zone and names it
+//  once in the header.
+//
+//  These are the accuracy rules written down in the plan: the real IANA
+//  zone and never a hard coded offset; New York in July AND in January so
+//  daylight saving has to move on its own; a half hour zone; a time that
+//  crosses midnight into another date; and a pure date that must NOT move.
+// ════════════════════════════════════════════════════════════════════════
+
+const words = require("../../../src/backend_routes/utils/timewords");
+
+const ZONES = [
+    "Asia/Kolkata", "America/New_York", "America/Los_Angeles",
+    "Asia/Dubai", "Asia/Kathmandu",
+];
+
+test("the same moment is written differently for each exporter", () => {
+    // 19 December 2026, 11:42 UTC.
+    const at = "2026-12-19T11:42:00.000Z";
+    assert.equal(words.momentWords(at, "Asia/Kolkata"), "19/12/2026, 5:12 PM");
+    assert.equal(words.momentWords(at, "America/New_York"), "19/12/2026, 6:42 AM");
+    assert.equal(words.momentWords(at, "America/Los_Angeles"), "19/12/2026, 3:42 AM");
+    assert.equal(words.momentWords(at, "Asia/Dubai"), "19/12/2026, 3:42 PM");
+    // The half hour zone, and then some: Kathmandu is +5:45.
+    assert.equal(words.momentWords(at, "Asia/Kathmandu"), "19/12/2026, 5:27 PM");
+});
+
+test("daylight saving moves on its own, because the runtime owns it", () => {
+    // The same wall clock in New York six months apart is two different
+    // instants. A hard coded -5 would put one of these an hour out.
+    assert.equal(words.momentWords("2026-01-15T17:00:00.000Z", "America/New_York"),
+        "15/01/2026, 12:00 PM");
+    assert.equal(words.momentWords("2026-07-15T16:00:00.000Z", "America/New_York"),
+        "15/07/2026, 12:00 PM");
+    assert.equal(words.offsetMinutes(new Date("2026-01-15T17:00:00.000Z"), "America/New_York"), -300);
+    assert.equal(words.offsetMinutes(new Date("2026-07-15T16:00:00.000Z"), "America/New_York"), -240);
+    assert.equal(words.offsetMinutes(new Date("2026-01-15T17:00:00.000Z"), "Asia/Kathmandu"), 345);
+});
+
+test("a moment that crosses midnight takes its date with it", () => {
+    const at = "2026-12-20T01:30:00.000Z";
+    assert.equal(words.momentWords(at, "America/New_York"), "19/12/2026, 8:30 PM");
+    assert.equal(words.momentWords(at, "Asia/Kolkata"), "20/12/2026, 7:00 AM");
+});
+
+test("a pure date is refused by the moment formatter, never converted", () => {
+    for (const zone of ZONES) {
+        assert.equal(words.momentWords("2026-01-01", zone), "");
+        assert.equal(words.clockWords("2026-01-01", zone), "");
+    }
+    assert.equal(words.isPureDate("2026-01-01"), true);
+    assert.equal(words.isPureDate("2026-01-01 09:00:00"), false);
+});
+
+test("a pure date in a spreadsheet stays on its own day in every zone", () => {
+    for (const zone of ZONES) {
+        const cell = sheets.asDate("2026-01-01", zone);
+        assert.equal(cell.getUTCFullYear(), 2026);
+        assert.equal(cell.getUTCMonth(), 0);
+        assert.equal(cell.getUTCDate(), 1, `a pure date moved in ${zone}`);
+    }
+});
+
+test("a spreadsheet cell holds the exporter's wall clock", () => {
+    const at = new Date("2026-12-21T06:39:41.000Z");
+    const chennai = sheets.asDate(at, "Asia/Kolkata");
+    assert.equal(chennai.getUTCHours(), 12);
+    assert.equal(chennai.getUTCMinutes(), 9);
+
+    const newYork = sheets.asDate(at, "America/New_York");
+    assert.equal(newYork.getUTCHours(), 1);
+    assert.equal(newYork.getUTCMinutes(), 39);
+    assert.equal(newYork.getUTCDate(), 21);
+
+    // Two hours earlier is still the 20th in New York and already the
+    // 21st in Chennai.
+    const earlier = new Date("2026-12-20T20:30:00.000Z");
+    assert.equal(sheets.asDate(earlier, "Asia/Kolkata").getUTCDate(), 21);
+    assert.equal(sheets.asDate(earlier, "America/New_York").getUTCDate(), 20);
+});
+
+test("a mysql datetime is India time and is re-read, not shifted twice", () => {
+    // config/db sets the pool to +05:30, so "2026-12-21 12:09:41" from
+    // the driver is 06:39:41 UTC. An exporter in Chennai sees the same
+    // digits back; one in New York sees their own morning.
+    assert.equal(sheets.asDate("2026-12-21 12:09:41", "Asia/Kolkata").getUTCHours(), 12);
+    assert.equal(sheets.asDate("2026-12-21 12:09:41", "America/New_York").getUTCHours(), 1);
+});
+
+test("an unknown zone falls back to India rather than failing the export", () => {
+    // An export that errors is worse than one with a stated zone on it.
+    assert.equal(words.safeZone("Mars/Olympus"), "Asia/Kolkata");
+    assert.equal(words.safeZone(""), "Asia/Kolkata");
+    assert.equal(words.safeZone(undefined), "Asia/Kolkata");
+    assert.equal(words.safeZone("Asia/Dubai"), "Asia/Dubai");
+    assert.equal(words.momentWords("2026-12-19T11:42:00.000Z", "Mars/Olympus"),
+        "19/12/2026, 5:12 PM");
+});
+
+test("the zone comes off the request, and is named in words for a header", () => {
+    assert.equal(words.zoneOf({ query: { tz: "America/New_York" } }), "America/New_York");
+    assert.equal(words.zoneOf({ query: {} }), "Asia/Kolkata");
+    assert.equal(words.zoneOf({}), "Asia/Kolkata");
+    assert.equal(words.zoneOf({ query: { tz: "nonsense" } }), "Asia/Kolkata");
+
+    assert.equal(words.zoneLine("Asia/Kolkata"), "Times are in Asia/Kolkata (IST).");
+    assert.equal(words.zoneLine("America/New_York"), "Times are in America/New_York (EST).");
+    assert.equal(words.zoneTag("America/New_York", new Date("2026-07-15T16:00:00Z")), "EDT");
+});
+
+test("each of the three exports asks for the zone and says it on the file", () => {
+    const src = fs.readFileSync(
+        path.join(ROOT, "src", "backend_routes", "Admin_server.js"), "utf8");
+    // The presence sheet, the audit sheet and the chat transcript.
+    assert.equal((src.match(/zoneOf\(req\)/g) || []).length, 3,
+        "an export is not reading the exporter's zone");
+    // And each one names it where the reader will see it.
+    assert.ok((src.match(/zoneLine\(/g) || []).length >= 3,
+        "an export does not say which zone it was drawn in");
+
+    const api = fs.readFileSync(path.join(ROOT, "src", "api.js"), "utf8");
+    assert.match(api, /resolvedOptions\(\)\.timeZone/);
+    assert.match(api, /tz=/);
 });

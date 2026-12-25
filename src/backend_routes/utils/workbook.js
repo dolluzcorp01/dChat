@@ -20,7 +20,7 @@
 // ============================================================================
 
 const fs = require("fs");
-const { momentWords } = require("./timewords");
+const { momentWords, zoneLine, offsetMinutes, safeZone, FALLBACK_ZONE } = require("./timewords");
 const path = require("path");
 
 // Brand, as Excel wants it: AARRGGBB.
@@ -44,42 +44,54 @@ const DATE_FORMAT = "dd/mm/yyyy";
 // not what it holds.
 const TIME_FORMAT = "dd/mm/yyyy h:mm AM/PM";
 
-// INDIA TIME, BECAUSE THAT IS WHAT THE SCREEN SAYS. A spreadsheet holds a
-// moment with no timezone in it, and Excel shows whatever number is in the
-// cell. exceljs turns a JavaScript date into that number by its UTC parts,
-// so a row the screen shows as 12:09 came out of the file as 06:39, five
-// and a half hours out, on every date and time column in the app.
+// THE EXPORTER'S ZONE, BECAUSE THAT IS WHAT THEIR SCREEN SAYS. A
+// spreadsheet holds a moment with no timezone in it, and Excel shows
+// whatever number is in the cell. exceljs turns a JavaScript date into
+// that number by its UTC parts, so a row the screen shows as 12:09 came
+// out of the file as 06:39, five and a half hours out, on every date and
+// time column in the app.
 //
-// So the moment is shifted into Asia/Kolkata before it is written, and
-// what the cell holds is the local wall clock: the same digits as the
+// So the moment is shifted into the reader's zone before it is written,
+// and what the cell holds is their wall clock: the same digits as their
 // screen, still a real date that Excel sorts and filters as a date.
+//
+// The zone used to be the constant 330, India, for everybody. Sir settled
+// it on 22 December: the file follows whoever pressed Export, and says so
+// in its header. The shift is asked of the runtime for each moment, so a
+// row from July and a row from January in New York are moved by different
+// amounts without anybody keeping a daylight saving table.
 const IST_MINUTES = 330;
 
 // A value Excel will treat as a date, or null. Takes "2026-12-21", a
 // DATETIME string from mysql2 and a Date, and refuses anything else rather
 // than turning it into 1 January 1970.
-function asDate(value) {
+//
+// `zone` is the exporter's IANA zone. Left out, it is India, which is what
+// every caller meant before zones existed.
+function asDate(value, zone = FALLBACK_ZONE) {
     if (!value) return null;
+    const safe = safeZone(zone);
 
     if (value instanceof Date) {
-        return Number.isNaN(value.getTime()) ? null : local(value);
+        return Number.isNaN(value.getTime()) ? null : local(value, safe);
     }
 
     const text = String(value).trim();
     const dayOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
     if (dayOnly) {
-        // A date with no time in it is already a local date: 21/12/2026 is
-        // the 21st in Chennai whatever the server thinks. Midday, so no
-        // shift anywhere can move it onto the day before.
+        // A PURE DATE IS NEVER CONVERTED. 21/12/2026 is the 21st in
+        // Chennai, in New York and everywhere else, so no zone touches
+        // this branch. Midday, so no shift anywhere can move it onto the
+        // day before.
         return new Date(Date.UTC(+dayOnly[1], +dayOnly[2] - 1, +dayOnly[3], 12, 0, 0));
     }
 
-    // "HH:MM" and "HH:MM:SS" on their own: a clock reading the app has
-    // already worked out in India time. It is not a moment, so it is not
-    // shifted; it is pinned to today's date only so Excel will take it.
+    // "HH:MM" and "HH:MM:SS" on their own: a clock the app has already
+    // worked out. It is not a moment, so it is not shifted; it is pinned
+    // to today's date only so Excel will take it.
     const clockOnly = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
     if (clockOnly) {
-        const now = new Date(Date.now() + IST_MINUTES * 60 * 1000);
+        const now = local(new Date(), safe);
         return new Date(Date.UTC(
             now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(),
             Number(clockOnly[1]), Number(clockOnly[2]), Number(clockOnly[3] || 0)
@@ -87,26 +99,35 @@ function asDate(value) {
     }
 
     // A DATETIME string from mysql2 carries no zone, and the pool is set
-    // to +05:30, so it is already India time: reading it as UTC keeps the
-    // digits. Anything with a zone in it is a real moment and is moved.
+    // to +05:30, so it is already India time. It is turned back into the
+    // real moment it stands for and then moved into the reader's zone, so
+    // a New York reader sees New York times even though the database
+    // speaks India.
     const naive = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text) && !/[Zz]|[+-]\d{2}:?\d{2}$/.test(text);
     const parsed = new Date(text.replace(" ", "T") + (naive ? "Z" : ""));
     if (Number.isNaN(parsed.getTime())) return null;
-    return naive ? parsed : local(parsed);
+    const moment = naive
+        ? new Date(parsed.getTime() - IST_MINUTES * 60 * 1000)
+        : parsed;
+    return local(moment, safe);
 }
 
-// The same moment, with its India time wall clock in the UTC fields that
-// exceljs reads.
-function local(when) {
-    return new Date(when.getTime() + IST_MINUTES * 60 * 1000);
+// The same moment, with its wall clock in that zone sitting in the UTC
+// fields that exceljs reads.
+function local(when, zone) {
+    return new Date(when.getTime() + offsetMinutes(when, zone) * 60 * 1000);
 }
 
 // Builds the sheet down to the first data row and hands it back. `columns`
 // is [{ header, key, width, type }] where type is "date", "time" or
 // nothing.
 //
+// `zone` is the exporter's IANA zone: every date and time cell is drawn
+// in it, and row three says which zone it was.
+//
 // Returns { sheet, addRow, finish }.
-function sheetOf(book, { name, title, subtitle, columns }) {
+function sheetOf(book, { name, title, subtitle, columns, zone = FALLBACK_ZONE }) {
+    const theZone = safeZone(zone);
     const sheet = book.addWorksheet(name, {
         views: [{ state: "frozen", ySplit: 4 }],
         pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
@@ -140,8 +161,12 @@ function sheetOf(book, { name, title, subtitle, columns }) {
         subCell.font = { size: 9, italic: true, color: { argb: INK } };
     }
 
+    // SAY THE ZONE ON THE FILE. A spreadsheet leaves the screen it came
+    // from, and a column of times with no zone on it is a column somebody
+    // will read in their own and be wrong by hours. Named once, here, and
+    // every date and time cell below follows it.
     const stamp = sheet.getRow(3).getCell(titleAt);
-    stamp.value = `Exported ${momentWords(new Date(), true)}`;
+    stamp.value = `Exported ${momentWords(new Date(), theZone, true)}. ${zoneLine(theZone)}`;
     stamp.font = { size: 9, color: { argb: INK } };
 
     // ── Row 4: the header band ───────────────────────────────────────────
@@ -173,7 +198,7 @@ function sheetOf(book, { name, title, subtitle, columns }) {
             const raw = values[c.key];
 
             if (c.type === "date" || c.type === "time") {
-                const when = asDate(raw);
+                const when = asDate(raw, theZone);
                 cell.value = when;
                 if (when) cell.numFmt = c.type === "date" ? DATE_FORMAT : TIME_FORMAT;
             } else {

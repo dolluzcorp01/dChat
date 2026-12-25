@@ -42,9 +42,20 @@ const q = (sql, params = []) =>
 // every connection, so this map is the whole truth.
 const running = new Map();
 
+// ── THE REPORTING DAY IS IST, AND SIR'S RULE 7 KEEPS IT THAT WAY ─────────
 // The reporting day is IST, which is what the rest of the suite uses and
 // what config/db.js sets the connection to. Worked out here rather than in
 // SQL so the key and the row agree even if a span crosses midnight.
+//
+// This is the ONE place in dChat that still holds an offset as a number,
+// and it is deliberate. on_date is a bucket, not a moment: it answers
+// "which working day was this", and the working day at Dolluz is the
+// Indian one wherever the person reading the report happens to be. If
+// this followed the reader, the same row would land in two different days
+// for two different people and the totals would stop adding up.
+//
+// first_online and last_seen in the same table ARE moments, and they are
+// drawn in the reader's own zone like everything else.
 const IST_OFFSET_MINUTES = 330;
 
 function dayOf(when) {

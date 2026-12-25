@@ -176,8 +176,9 @@ test("the three ways of opening the bar are all still wired", () => {
     // focus into.
     assert.ok(/tabIndex=\{message\.deleted \? undefined : 0\}/.test(src));
     assert.ok(/onFocus=\{\(\) => showTools\(message\.message_id\)\}/.test(src));
-    // Hover, for a pointer.
-    assert.ok(/onMouseEnter=\{\(\) => showTools\(message\.message_id\)\}/.test(src));
+    // Hover, for a pointer. It waits about a second now, so the three
+    // ways in are a hold, focus and a dwell.
+    assert.ok(/onMouseEnter=\{\(\) => showToolsAfterDwell\(message\.message_id\)\}/.test(src));
 });
 
 // ── 1. The chat header name ──────────────────────────────────────────────
