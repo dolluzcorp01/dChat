@@ -271,6 +271,9 @@ function answer(sql, params) {
     // ── utils/conversations.listConversations ────────────────────────────
     if (/FROM conversation c JOIN team t/.test(s)) {
         const key = params[0];
+        // params: the reader's key for the unread count, the same key again
+        // for the membership join, then the team scope. The Tasks and
+        // Mentions chips are a separate query now and bind nothing here.
         const teams = list(params[2]);
         return CONVERSATIONS
             .filter((c) => !c.deleted_time && teams.includes(Number(c.team_id)))
@@ -1170,4 +1173,54 @@ test("/unread is not read as a conversation id", async () => {
         assert.equal(typeof body.chats, "number");
         assert.equal(body.conversation, undefined);
     });
+});
+
+// ── A DELETED ROOM IS GONE FROM EVERY LIST ───────────────────────────────
+
+test("every query that reads a conversation skips a deleted one", () => {
+    // 25 December: two rooms that had been cleaned up were still on the chat
+    // list. They turned out not to be deleted at all - one was archived and
+    // the other had no stored name, so the cleanup script's name match never
+    // reached it - and the readers here were right all along.
+    //
+    // It is pinned anyway, because "every reader says deleted_time IS NULL"
+    // is exactly the kind of thing that is true until somebody adds the
+    // fourth reader. A room taken off the list has to be off ALL of them:
+    // the sidebar, the single read, the unread count and the channel sync.
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const root = path.join(__dirname, "..", "..", "..");
+
+    const files = [
+        "src/backend_routes/utils/conversations.js",
+        "src/backend_routes/utils/team_chat.js",
+    ];
+
+    for (const file of files) {
+        const text = fs.readFileSync(path.join(root, file), "utf8");
+        // Every FROM conversation in a read, with its WHERE close behind.
+        const reads = [...text.matchAll(/FROM conversation (?:c|cv)\b[\s\S]{0,1400}?`/g)];
+        assert.ok(reads.length > 0, `${file} reads no conversation at all`);
+        for (const read of reads) {
+            const sql = read[0];
+            // The channel sync's UPDATE reaches conversation through a join
+            // and is fenced by an explicit id list, which is stricter.
+            if (/conversation_id IN \(\?\)/.test(sql)) continue;
+            assert.match(sql, /deleted_time IS NULL/,
+                `${file} has a conversation query with no deleted_time check:\n`
+                + sql.slice(0, 220));
+        }
+    }
+});
+
+test("the sidebar, the single read and the unread count each say it themselves", () => {
+    // Not inherited from a shared helper, because each builds its own WHERE.
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const text = fs.readFileSync(
+        path.join(__dirname, "..", "..", "..", "src", "backend_routes", "utils", "conversations.js"),
+        "utf8"
+    );
+    const says = (text.match(/c\.deleted_time IS NULL/g) || []).length;
+    assert.ok(says >= 3, `only ${says} of the three readers checks deleted_time`);
 });

@@ -76,26 +76,13 @@ const DEFAULTS = Object.freeze({
     // the other recipients from.
     away_after_minutes: "10",
 
-    // ── WHO CAN CREATE CHANNELS ─────────────────────────────────────────
-    //
-    // F2 page 9 draws this dropdown in "Presence and channels" with
-    // "Admins only" in it, so those are the words and that is the default.
-    //
-    // IT IS A dADMIN QUESTION, NOT A dCHAT ONE. Nobody creates a channel
-    // from inside dChat at all: the screens offer no way to and the New
-    // chat dialog has two tabs. A channel is born on the Create workspace
-    // form, so this decides which dAdmin people may put one there.
-    //
-    // Two values, and the default is the narrower reading of the screen's
-    // own word "admins":
-    //   "admins"     Super admins and Sub Admins who hold Teams and Mapping
-    //   "superadmin" Super admins only
-    //
-    // The safe answer would have been "superadmin", and it is not the
-    // default, because the screen shows "Admins only" and a Sub Admin who
-    // may already add and remove the people in a workspace is not widened
-    // by being allowed to name a room they are all in anyway.
-    channel_creators: "admins",
+    // WHO CAN CREATE CHANNELS WAS HERE, and it is retired with the thing
+    // it governed. There are no channels to create: from 28 December a
+    // team has exactly one room, its team chat, made with the team and
+    // named after it, and nobody names a room anywhere. A setting that
+    // can only answer a question nobody can ask is worse than no setting,
+    // so the key is gone rather than hidden, saving it is refused by name,
+    // and the row has come off dAdmin's dChat Settings page with it.
 
     // ── HOW LONG SOMEBODY STAYS SIGNED IN ───────────────────────────────
     //
@@ -160,19 +147,14 @@ const DEFAULTS = Object.freeze({
     // in NOT_YET_IN_FORCE.
     always_in_every_team: "DZIND002",
 
-    // Not seeded. Whether a Dolluz employee may sign in with an emailed code
-    // alone, with no password.
-    //
-    // OFF, deliberately, and this is the safe answer rather than the one the
-    // F1 screen draws. Two-factor is switched ON for dChat in
-    // login_app_config, which means the password door asks for two things.
-    // A code-only door asks for one: whoever can read the mailbox is in. That
-    // is not a second way in, it is a lower wall beside a high one, and the
-    // height of the wall is then whatever the lower one is.
-    //
-    // Client users are different and are not governed by this: they have no
-    // password until they set one, so a code is the only thing they can have,
-    // and that flow is built in its own step.
+    // NOTHING READS staff_code_only_signin ANY MORE. It used to decide
+    // whether a Dolluz employee could sign in with an emailed code alone,
+    // and it defaulted to off. Pavithran decided on 28 December that the
+    // One-time code tab serves staff and clients alike, as sir's F1 page 1
+    // draws it, so the check at the top of POST /code/request is gone. The
+    // key stays here and in SETTING_LABELS so an old Setup History row still
+    // renders as a sentence and getSetting does not throw if something old
+    // asks for it. It was never shown on the Settings screen.
     staff_code_only_signin: "0",
 
     // How long an invite link works for. 72 hours is what the frozen Invites
@@ -415,8 +397,6 @@ const SETTING_LABELS = Object.freeze({
     invite_expiry_hours: ["Invite link lifetime", (v) => `${v} hours`],
     staff_code_only_signin: ["Code-only sign-in for staff", ON_OFF],
     always_in_every_team: ["Always in every team", (v) => (v ? v : "nobody")],
-    channel_creators: ["Who can create channels", (v) =>
-        ({ admins: "Admins only", superadmin: "Super admin only" }[v] || v)],
 });
 
 function describeSetting(key, value) {

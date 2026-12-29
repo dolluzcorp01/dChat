@@ -2,7 +2,7 @@
 
 import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
-import DateField from "./DateField";
+import DateField, { deviceDay } from "./DateField";
 
 function setup(props = {}) {
     const onChange = jest.fn();
@@ -48,4 +48,46 @@ test("a browser without showPicker is left alone", () => {
 test("it is labelled, so it can be found by its words", () => {
     setup();
     expect(screen.getByText("From")).toBeInTheDocument();
+});
+
+// ── IT IS A TIME BOX TOO, AND THE ONLY ONE IN THE APP ───────────────
+//
+// Send later and the two ticket forms each had their own pair of raw
+// inputs, which is how four of the six fields ended up without the
+// handler. They all come through here now.
+
+test("a time box opens the same way a date box does", () => {
+    render(<DateField id="t" type="time" label="Time" value="09:30" onChange={jest.fn()} />);
+    const box = screen.getByLabelText("Time");
+    box.showPicker = jest.fn();
+    fireEvent.click(box);
+    expect(box.showPicker).toHaveBeenCalled();
+    expect(box).toHaveAttribute("type", "time");
+});
+
+test("the earliest day it may offer is passed in and honoured", () => {
+    render(<DateField id="m" label="Date" value="" onChange={jest.fn()} min="2026-12-28" />);
+    expect(screen.getByLabelText("Date")).toHaveAttribute("min", "2026-12-28");
+});
+
+test("it wears the dress of whatever form it is standing in", () => {
+    render(
+        <DateField
+            id="w"
+            label="ETA date"
+            value=""
+            onChange={jest.fn()}
+            fieldClassName="dz-tkt-field"
+            labelClassName=""
+            inputClassName=""
+        />
+    );
+    // The class the pointer cursor hangs on is always there, whatever the
+    // form around it looks like.
+    expect(screen.getByLabelText("ETA date")).toHaveClass("dz-datefield");
+});
+
+test("today on this device is what a picker of future moments starts from", () => {
+    const day = deviceDay(new Date(2026, 11, 28, 23, 30));
+    expect(day).toBe("2026-12-28");
 });

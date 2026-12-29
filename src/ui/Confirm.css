@@ -1,0 +1,40 @@
+/* The confirm dialog. The shell is dz-modal, shared with New chat, so this
+   file only holds what is different: a narrower box, a question that reads
+   as a sentence, and a red button for the ones that take something away. */
+
+.dz-confirm-back {
+    /* Above New chat and above the search panel. A question asked from
+       inside one of those has to be readable over it. */
+    z-index: 70;
+}
+
+.dz-confirm {
+    width: min(440px, 100%);
+}
+
+.dz-confirm .dz-modal-body {
+    /* One paragraph, not a form. The 4-space gap the New chat body uses is
+       for stacked fields and leaves a lonely sentence floating. */
+    gap: var(--dz-space-2);
+}
+
+.dz-confirm-text {
+    margin: 0;
+    font-size: var(--dz-text-base);
+    line-height: 1.5;
+    color: var(--dz-ink);
+}
+
+/* THE ONLY RED BUTTON IN THE APP, and it is here because this is the only
+   place a single click takes something away. Everything else that is
+   destructive asks with this dialog first, so the red lives in one file. */
+.dz-button--danger {
+    background: var(--dz-red);
+    color: #fff;
+}
+
+.dz-button--danger:hover:not(:disabled) {
+    /* No darker token for red, so the darkening is done with a filter
+       rather than by inventing a second red nothing else would use. */
+    filter: brightness(0.92);
+}

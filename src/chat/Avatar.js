@@ -42,18 +42,22 @@ function colourFor(seed) {
     return COLOURS[total % COLOURS.length];
 }
 
-const DOT_LABEL = { online: "Online", away: "Away" };
+// DO NOT DISTURB IS A THIRD DOT, from the Status card on F1 page 6. It is
+// not a shade of away: away is "they stepped out" and this is "they are
+// here and have asked not to be interrupted", and a person reading the list
+// needs to be able to tell the two apart.
+const DOT_LABEL = { online: "Online", away: "Away", dnd: "Do not disturb" };
 
 export default function Avatar({
     name,
     seed,
-    status,          // "online" | "away" | "offline" | undefined
+    status,          // "online" | "away" | "dnd" | "offline" | undefined
     symbol,          // a character to draw instead of initials, for a channel
     size = 40,
     title,
 }) {
     const shown = symbol || initialsOf(name);
-    const dot = status === "online" || status === "away" ? status : null;
+    const dot = DOT_LABEL[status] ? status : null;
 
     return (
         <span

@@ -109,11 +109,31 @@
     outline: none;
 }
 
+/* THE FIVE FILTERS SIT ON ONE ROW. All, Unread, Groups, Tasks and Mentions
+   needed 357px of a 328px list, so Mentions dropped onto a second line at
+   every width. The row no longer wraps, the spacing is tighter, and a chip
+   gives way by shrinking rather than by falling off the end, so a count
+   appearing beside Unread cannot push one down. */
 .dz-chips {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--dz-space-2);
+    flex-wrap: nowrap;
+    gap: 5px;
     padding: 0 var(--dz-space-4) var(--dz-space-3);
+    /* It is a <ul> because it is a list of people, and a list of people
+       read by a screen reader should say how many there are. On screen a
+       bullet was showing beside the first chip, which is the browser's
+       default doing its job on markup that never wanted it. */
+    margin: 0;
+    list-style: none;
+}
+
+.dz-chips > .dz-chip {
+    flex: 0 1 auto;
+    min-width: 0;
+    padding: 4px 8px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .dz-chip {
@@ -220,7 +240,24 @@
     align-items: center;
 }
 
+/* The tags keep their own size and the last message gives way instead: a
+   room's team matters more at a glance than the first words of a preview,
+   and "Dolluz C..." helps nobody. A tag long enough to take half the row
+   is still cut, so one odd client name cannot swallow the line. */
+.dz-room-line--second .dz-room-tag {
+    flex: 0 0 auto;
+    min-width: 0;
+    max-width: 50%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .dz-room-name {
+    /* THE NAME TAKES THE LINE. It used to be flex:0 1 auto sharing the row
+       with three tags, which is why "Team meeting" came out as
+       "Team meeti...". The tags moved to the second line and the name grows
+       into what they left, with the time still pinned to the right. */
+    flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -249,6 +286,22 @@
     font-size: var(--dz-text-xs);
     font-weight: 600;
     white-space: nowrap;
+}
+
+/* The team's own room. One per team, and the one room in the list nobody
+   chose to be in, so it says what it is rather than looking like a group
+   somebody made. Brand orange, quietly: it is a label, not a warning. */
+.dz-room-tag--team {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+}
+
+.dz-room-tag--team svg {
+    width: 11px;
+    height: 11px;
 }
 
 /* A line dChat wrote itself, not a person: "ESC-003 resolved: ...". Quiet
@@ -392,6 +445,12 @@
 
 .dz-avatar.is-away .dz-avatar-dot {
     background: var(--dz-amber);
+}
+
+/* Do not disturb. Red, because it is the one dot that asks somebody not to
+   send the message they were about to send. */
+.dz-avatar.is-dnd .dz-avatar-dot {
+    background: var(--dz-red);
 }
 
 /* ---- the conversation -------------------------------------------------- */
@@ -744,7 +803,10 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    max-width: 100%;
+    /* THE CAP LIVES HERE, not on the bubble, because here it is a share of
+       the whole row. On the bubble it was a share of this wrapper, which
+       is only as wide as the bubble: a circle that resolved to nothing. */
+    max-width: min(620px, 78%);
 }
 
 .dz-message-tools {
@@ -777,6 +839,406 @@
     display: flex;
     align-items: center;
     gap: 2px;
+}
+
+/* ---- pinned and saved markers ------------------------------------------- */
+
+.dz-message-marks {
+    display: flex;
+    gap: var(--dz-space-2);
+    margin-top: 4px;
+}
+
+.dz-message-mark {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-orange-ink);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+/* ---- the task card in a chat -------------------------------------------- */
+
+/* A card, not a line of text. It is a button because the whole of it opens
+   the task: a small link inside a card is a target nobody hits. */
+.dz-task-card {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    width: 100%;
+    margin-top: var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border: 1px solid var(--dz-line);
+    border-left: 3px solid var(--dz-orange);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dz-task-card:hover {
+    background: var(--dz-orange-wash);
+    border-color: var(--dz-orange);
+}
+
+/* Late is red on the edge, the same red the Tickets page uses, so the two
+   screens never disagree about who is behind. */
+.dz-task-card.is-late {
+    border-left-color: var(--dz-red);
+}
+
+.dz-task-card.is-gone {
+    border-left-color: var(--dz-grey);
+    color: var(--dz-muted);
+    cursor: default;
+    font-size: var(--dz-text-sm);
+}
+
+.dz-task-card-icon {
+    display: inline-flex;
+    color: var(--dz-orange-ink);
+}
+
+.dz-task-card-main {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.dz-task-card-top {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+}
+
+.dz-task-card-ref {
+    font-weight: 600;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-navy);
+    letter-spacing: 0.02em;
+}
+
+.dz-task-card-state {
+    padding: 0 8px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-grey-bg);
+    color: var(--dz-muted);
+    font-size: var(--dz-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+/* OPEN: assigned, and nobody has started it. Grey on purpose, because the
+   blue of In progress is a claim that somebody is working, and until Start
+   is pressed nobody has made that claim. Handover 039. */
+.dz-task-card-state.is-open {
+    background: var(--dz-grey-bg);
+    color: var(--dz-muted);
+}
+
+.dz-task-card-state.is-in_progress {
+    background: var(--dz-blue-bg);
+    color: var(--dz-blue);
+}
+
+.dz-task-card-state.is-done {
+    background: var(--dz-green-bg);
+    color: var(--dz-green);
+}
+
+.dz-task-card-state.is-late {
+    background: var(--dz-red-bg);
+    color: var(--dz-red);
+}
+
+.dz-task-card-who {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-task-card-go {
+    display: inline-flex;
+    color: var(--dz-faint);
+}
+
+/* ---- send later: the strip above the box -------------------------------- */
+
+/* ONLY THE SENDER SEES ANY OF THIS. A held message is not in the
+   conversation, so it is drawn above the composer rather than among the
+   messages: that strip is already the sender's own. */
+.dz-later {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border-top: 1px solid var(--dz-line-2);
+    background: var(--dz-surface-2);
+}
+
+.dz-later-trouble {
+    margin: 0;
+    color: var(--dz-red);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-later-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.dz-later-one {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    flex-wrap: wrap;
+    padding: 4px 8px;
+    border-left: 3px solid var(--dz-orange);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    font-size: var(--dz-text-sm);
+}
+
+/* One that never went. It stays until its sender has read why: a message
+   that silently did not arrive is the worst thing this feature can do. */
+.dz-later-one.is-failed {
+    border-left-color: var(--dz-red);
+    background: var(--dz-red-bg);
+}
+
+.dz-later-when {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--dz-orange-ink);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.dz-later-one.is-failed .dz-later-when {
+    color: var(--dz-red);
+}
+
+.dz-later-words {
+    flex: 1 1 200px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dz-ink);
+}
+
+.dz-later-why {
+    flex-basis: 100%;
+    color: var(--dz-red);
+    font-size: var(--dz-text-xs);
+}
+
+.dz-later-tools {
+    display: flex;
+    gap: var(--dz-space-3);
+    margin-left: auto;
+}
+
+.dz-later-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-3);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+}
+
+.dz-later-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.dz-later-fields {
+    display: flex;
+    gap: var(--dz-space-3);
+    flex-wrap: wrap;
+}
+
+.dz-later-fields .dz-tkt-field {
+    flex: 1 1 150px;
+}
+
+.dz-later-words-box,
+.dz-later-form input {
+    font: inherit;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-sm);
+    color: var(--dz-navy);
+}
+
+.dz-later-note {
+    margin: 0;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-later-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--dz-space-2);
+}
+
+/* ---- the Send dropdown, in a DM ----------------------------------------- */
+
+/* ---- Send, and the one caret beside it --------------------------------
+
+   SEND AND ITS CARET ARE ONE CONTROL. The colour lives on the pill, not on
+   the two halves: both of them are transparent, so there is no way for one
+   to be bright while the other is pale. That was the bug the first attempt
+   left behind, and painting each half separately is what caused it.
+
+   The pill goes pale when there is nothing to send, both halves together.
+   The chevron still opens the menu while it is pale, because Send later
+   and Assign as task are reached through it and neither of them needs a
+   message typed yet; the pointer and the hover are what say so.          */
+
+.dz-send-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: stretch;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-orange);
+    transition: background var(--dz-ease), opacity var(--dz-ease);
+}
+
+.dz-send-wrap:hover {
+    background: var(--dz-orange-dark);
+}
+
+/* Nothing to send yet. One opacity on the pill, so the two halves cannot
+   disagree about how pale they are. */
+.dz-send-wrap.is-off {
+    opacity: 0.45;
+}
+
+.dz-send-wrap.is-off:hover {
+    background: var(--dz-orange);
+}
+
+/* Send keeps its own square edge on the side the caret sits on, and it
+   paints nothing: the pill underneath is the colour. */
+.dz-button--split {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+    padding-right: 12px;
+}
+
+.dz-send-wrap .dz-button,
+.dz-send-wrap .dz-button:hover:not(:disabled),
+.dz-composer .dz-send-wrap .dz-button--primary:disabled {
+    background: transparent;
+    color: #FFFFFF;
+    opacity: 1;
+}
+
+.dz-send-caret {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid rgba(255, 255, 255, 0.4);
+    border-top-right-radius: var(--dz-radius-pill);
+    border-bottom-right-radius: var(--dz-radius-pill);
+    background: transparent;
+    color: #FFFFFF;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.dz-send-caret svg {
+    transition: transform var(--dz-ease);
+}
+
+.dz-send-caret[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+}
+
+/* The focus ring follows the pill instead of cutting its corners off. */
+.dz-send-wrap .dz-button:focus-visible,
+.dz-send-caret:focus-visible {
+    border-radius: var(--dz-radius-pill);
+}
+
+.dz-send-menu {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: 20;
+    min-width: 248px;
+    display: flex;
+    flex-direction: column;
+    padding: 6px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-surface);
+    box-shadow: var(--dz-shadow-2);
+}
+
+.dz-send-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: var(--dz-radius);
+    background: none;
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    font-weight: 500;
+    color: var(--dz-ink);
+    text-align: left;
+    cursor: pointer;
+}
+
+.dz-send-item svg {
+    flex: 0 0 auto;
+    font-size: 16px;
+    color: var(--dz-muted);
+}
+
+.dz-send-item:hover:not(:disabled) {
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+}
+
+.dz-send-item:hover:not(:disabled) svg {
+    color: var(--dz-orange-ink);
+}
+
+/* A greyed item in the menu says what is missing, in its own label. */
+.dz-send-item:disabled {
+    color: var(--dz-faint);
+    cursor: not-allowed;
+}
+
+.dz-send-item:disabled svg {
+    color: var(--dz-faint);
 }
 
 /* ---- the composer ------------------------------------------------------ */
@@ -1185,7 +1647,15 @@
     line-height: 1.5;
 }
 
-.dz-people {
+/* THE PICKER LIST INSIDE A DIALOG, AND ONLY THERE. This used to be a bare
+   .dz-people, and the People page's own root element carries that same
+   class. Chats.css loads last, so every visit to People got this list's
+   240px cap and its scrollbar: the whole page squeezed into a short box at
+   the top with two thirds of the screen empty under it. The cap is right
+   for a list inside a dialog and wrong for a page, so it now says which
+   one it means. Both pickers that use it - Add member on Group info and
+   the people list in New chat - sit inside .dz-modal. */
+.dz-modal .dz-people {
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1195,7 +1665,10 @@
     border-radius: var(--dz-radius-sm);
 }
 
-.dz-person {
+/* A ROW IN A DIALOG'S PICKER, not a row on the People page, which carries
+   the same class and is not clickable. Unscoped, this put a pointer cursor
+   and a stray line under every person on that page. */
+.dz-modal .dz-person {
     display: flex;
     align-items: center;
     gap: var(--dz-space-2);
@@ -1204,11 +1677,11 @@
     border-bottom: 1px solid var(--dz-line-2);
 }
 
-.dz-people li:last-child .dz-person {
+.dz-modal .dz-people li:last-child .dz-person {
     border-bottom: 0;
 }
 
-.dz-person:hover {
+.dz-modal .dz-person:hover {
     background: var(--dz-surface-2);
 }
 
@@ -1275,10 +1748,20 @@
 
 /* ---- bubbles ----------------------------------------------------------- */
 
+/* A GRID, NOT A FLEX COLUMN, AND THE REASON IS WORTH WRITING DOWN. A flex
+   column lays its items out down the page and sizes each one across the
+   page by itself. Chrome sized this one to its LONGEST WORD rather than to
+   its longest line, so "test schedule" came out as two lines in a bubble
+   83px wide with half the window empty beside it, and every short message
+   in the app was broken the same way.
+
+   A grid row is the width of its content up to the track, which is what a
+   bubble has always wanted: as wide as the words, and no wider than the
+   cap. justify-items puts the row on the left or the right, which is the
+   job align-items used to do. */
 .dz-message {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
+    display: grid;
+    justify-items: start;
     padding: 0;
     border-radius: 0;
     max-width: 100%;
@@ -1289,7 +1772,7 @@
 }
 
 .dz-message.is-mine {
-    align-items: flex-end;
+    justify-items: end;
 }
 
 /* ROOM FOR THE HOVER BAR, which hangs 18px above the bubble. Every message
@@ -1315,7 +1798,8 @@
 
 .dz-message-body {
     position: relative;
-    max-width: min(620px, 78%);
+    /* The cap is on .dz-message-main now: see the note there. */
+    max-width: 100%;
     padding: 10px 14px;
     border-radius: 14px;
     background: var(--dz-surface-2);
@@ -1345,6 +1829,15 @@
 .dz-message.has-mention .dz-message-body {
     background: var(--dz-orange-wash);
     box-shadow: inset 2px 0 0 var(--dz-orange);
+}
+
+/* A MESSAGE THAT IS A TASK. Pavithran, 29 December: a line turned into a
+   task is still the line you typed, so it keeps its bubble and its words
+   and gains an orange edge and the card underneath. The edge is an inset
+   shadow rather than a border so the bubble does not change size, and so
+   it shows on the navy bubble as well as the grey one. */
+.dz-message-body.is-task {
+    box-shadow: inset 3px 0 0 var(--dz-orange);
 }
 
 /* The mention itself, written by the server's renderer. */
@@ -3049,3 +3542,359 @@ body.dz-away .dz-away-note {
        business showing through the one thing that has to stay legible. */
     background-image: none;
 }
+
+/* ── VOICE NOTES, F1 page 14 ───────────────────────────────────────────────
+   A player inside the bubble: round play button, the bars, elapsed over
+   total, a speed chip. The scrub bar sits under the bars rather than
+   replacing them, so a keyboard can reach the position without the picture
+   turning into a slider. */
+
+.dz-voice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-1);
+    min-width: 240px;
+}
+
+.dz-voice-row {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    flex-wrap: wrap;
+}
+
+.dz-voice-play {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    flex: none;
+    border: 0;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-orange);
+    color: #fff;
+    cursor: pointer;
+}
+
+.dz-voice-play:hover:not(:disabled) {
+    background: var(--dz-orange-dark);
+}
+
+.dz-voice-play:disabled {
+    cursor: progress;
+    opacity: 0.6;
+}
+
+.dz-voice-wave {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 26px;
+    flex: 1;
+    min-width: 90px;
+}
+
+.dz-voice-bar {
+    width: 3px;
+    border-radius: 2px;
+    background: var(--dz-line-2);
+}
+
+.dz-voice-bar.is-through {
+    background: var(--dz-orange);
+}
+
+.dz-voice-scrub {
+    width: 100%;
+    accent-color: var(--dz-orange);
+    cursor: pointer;
+}
+
+.dz-voice-time {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.dz-voice-speed {
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface);
+    font: inherit;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-ink);
+    padding: 1px var(--dz-space-2);
+    cursor: pointer;
+}
+
+.dz-voice-speed:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-voice-badge {
+    display: flex;
+    color: var(--dz-faint);
+}
+
+.dz-voice-played {
+    margin: 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+.dz-voice-problem {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+    margin: 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-red);
+}
+
+/* ── THE RECORDING BAR ─────────────────────────────────────────────────────
+   While recording, the composer becomes this: a red dot, the timer, the
+   live bars, "Max 5 min" in grey, Cancel and Send voice note. It replaces
+   the mic button in place rather than opening over the composer, which is
+   how sir's screen draws it. */
+
+.dz-rec {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    flex: 1;
+    min-width: 0;
+    padding: var(--dz-space-1) var(--dz-space-2);
+}
+
+.dz-rec-dot {
+    width: 10px;
+    height: 10px;
+    flex: none;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-red);
+    animation: dz-rec-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes dz-rec-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
+}
+
+.dz-rec-time {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.dz-rec-wave {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 24px;
+    flex: 1;
+    min-width: 60px;
+    overflow: hidden;
+}
+
+.dz-rec-bar {
+    width: 3px;
+    border-radius: 2px;
+    background: var(--dz-orange);
+    flex: none;
+}
+
+.dz-rec-max {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+    white-space: nowrap;
+}
+
+/* The mic sits in the composer's own icon row, so it borrows the same
+   shape as the paperclip beside it. */
+.dz-composer-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    flex: none;
+    border: 0;
+    background: none;
+    border-radius: var(--dz-radius-pill);
+    color: var(--dz-muted);
+    cursor: pointer;
+}
+
+.dz-composer-icon:hover:not(:disabled) {
+    background: var(--dz-surface-2);
+    color: var(--dz-ink);
+}
+
+.dz-composer-icon:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+/* ── THE PINNED STRIP ──────────────────────────────────────────────────────
+   Under the chat header, and only when something is pinned. Closed it is
+   one line: the count and the first few words. Open it is the list, each
+   row saying who pinned it, and clicking one jumps the conversation to it.
+   Nothing is drawn when nothing is pinned - an empty strip under every
+   chat would be furniture. */
+
+.dz-pins {
+    border-bottom: 1px solid var(--dz-line);
+    background: var(--dz-orange-wash);
+}
+
+.dz-pins-head {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    width: 100%;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-orange-ink);
+    padding: var(--dz-space-2) var(--dz-space-4);
+    cursor: pointer;
+    text-align: left;
+}
+
+.dz-pins-head:hover {
+    text-decoration: underline;
+}
+
+.dz-pins-count {
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.dz-pins-peek {
+    color: var(--dz-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.dz-pins-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 var(--dz-space-2);
+}
+
+.dz-pins-item {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    padding: var(--dz-space-2) var(--dz-space-4);
+    cursor: pointer;
+}
+
+.dz-pins-item:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-pins-text {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-pins-who {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+/* ── INVITE PEOPLE, sir's F1 page 12 ──────────────────────────────────────
+   A client lead's panel: a box that holds chips and a cursor, the refusal
+   under it, and the person's own invites below. The chips look like the
+   ones in New chat so the two dialogs feel like one app. */
+.dz-invite { max-width: 34rem; }
+
+.dz-invite-box {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dz-space-2);
+    align-items: center;
+    padding: var(--dz-space-2);
+    border: 1px solid var(--dz-line);
+    border-radius: 10px;
+    background: #fff;
+}
+.dz-invite-box:focus-within { border-color: var(--dz-orange); }
+
+.dz-invite-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 6px 2px 10px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line);
+    font-size: 0.85rem;
+}
+.dz-invite-chip.is-bad {
+    border-color: #c0392b;
+    color: #c0392b;
+    background: #fdf1ef;
+}
+.dz-invite-chip-x {
+    display: inline-flex;
+    align-items: center;
+    border: 0;
+    background: none;
+    padding: 2px;
+    cursor: pointer;
+    color: inherit;
+    border-radius: 50%;
+}
+.dz-invite-chip-x:hover { background: rgba(0, 0, 0, 0.08); }
+
+.dz-invite-input {
+    flex: 1 1 10rem;
+    min-width: 8rem;
+    border: 0;
+    outline: none;
+    font: inherit;
+    padding: 4px 2px;
+    background: transparent;
+}
+
+.dz-invite-note { margin-top: var(--dz-space-3); }
+
+.dz-invite-sub {
+    margin: var(--dz-space-5) 0 var(--dz-space-2);
+    font-size: 0.95rem;
+}
+
+.dz-invite-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+}
+.dz-invite-list li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-2) 0;
+    border-bottom: 1px solid var(--dz-line);
+}
+.dz-invite-who { display: flex; flex-direction: column; min-width: 0; }
+.dz-invite-when { color: var(--dz-muted); font-size: 0.82rem; }
+.dz-invite-acts { display: flex; align-items: center; gap: var(--dz-space-2); }
+.dz-invite-done { margin-top: var(--dz-space-3); }

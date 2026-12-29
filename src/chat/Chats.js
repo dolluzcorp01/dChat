@@ -35,7 +35,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
     FiMoreVertical, FiUserPlus, FiUsers, FiBell, FiBellOff, FiStar,
-    FiArchive, FiEye, FiLogOut,
+    FiArchive, FiEye, FiLogOut, FiMapPin,
 } from "react-icons/fi";
 
 import { api, uploadFiles } from "../api";
@@ -50,6 +50,8 @@ import { unreadChanged } from "./useUnread";
 import { clock, dayShort } from "../utils/when";
 import NewConversation from "./NewConversation";
 import GroupPeople from "./GroupPeople";
+import InvitePeople from "./InvitePeople";
+import { dzConfirm } from "../ui/Confirm";
 import "./Chats.css";
 
 // A nonce per composed message. crypto.randomUUID is in every browser dChat
@@ -118,6 +120,12 @@ export default function Chats() {
     const [editing, setEditing] = useState(null);
     // R3b, BIG 2: who is in this chat, and changing it.
     const [showPeople, setShowPeople] = useState(false);
+    // "Invite people", sir's F1 page 12. Only a client user with "Can invite"
+    // ticked in dAdmin's Teams and Mapping has it, so the menu asks the
+    // server once per team rather than guessing from a role. The server
+    // checks again on the way in: this is what to draw, not permission.
+    const [inviteTeam, setInviteTeam] = useState(null);
+    const [mayInvite, setMayInvite] = useState({});
     const [sending, setSending] = useState(false);
     // Files picked in a composer and on their way up. One entry per file:
     // { key, where, name, size, progress, attachment_id, stored, error,
@@ -147,10 +155,34 @@ export default function Chats() {
     const [starting, setStarting] = useState(false);
 
     const [notice, setNotice] = useState("");
+    // WHO HAS PLAYED EACH VOICE NOTE on the page, keyed by attachment id.
+    // Held here rather than inside each bubble because a tick arriving over
+    // the socket has to reach the bubble it belongs to, and because a
+    // message reloaded from the server must not forget one.
+    const [played, setPlayed] = useState({});
+    // THE PINNED STRIP under the header, sir's answer of 25 December. A pin
+    // belongs to the conversation, so this is read per room and re-read
+    // whenever a message in it changes, which is how a pin or an unpin by
+    // somebody else reaches this screen with nothing refreshed.
+    const [pins, setPins] = useState([]);
+    const [pinsOpen, setPinsOpen] = useState(false);
 
     const viewerKey = viewer.kind === "client"
         ? `c:${viewer.client_user_id}`
         : `e:${viewer.emp_id}`;
+
+    // ASK ONCE PER TEAM, and only for a client: a Dolluz employee never
+    // invites anybody from inside dChat, so there is nothing to ask.
+    const openTeamId = open && open.is_team_chat ? Number(open.team_id) : 0;
+    useEffect(() => {
+        if (viewer.kind !== "client" || !openTeamId) return;
+        if (Object.prototype.hasOwnProperty.call(mayInvite, openTeamId)) return;
+        let alive = true;
+        api.get(`/api/v1/team-invites/${openTeamId}`)
+            .then((r) => { if (alive) setMayInvite((was) => ({ ...was, [openTeamId]: Boolean(r.may_invite) })); })
+            .catch(() => { if (alive) setMayInvite((was) => ({ ...was, [openTeamId]: false })); });
+        return () => { alive = false; };
+    }, [viewer.kind, openTeamId, mayInvite]);
 
     // ── The list ─────────────────────────────────────────────────────────
     const loadList = useCallback(async () => {
@@ -342,6 +374,21 @@ export default function Chats() {
 
         const onConversation = () => loadList();
 
+        // ── THE TEAMS THIS PERSON IS IN HAVE CHANGED ─────────────────────
+        //
+        // Added to a team in dAdmin, or taken out of one. dAdmin is a
+        // different app in a different process and has no way to send this
+        // browser anything, so the server works it out on its own: the
+        // socket sweep re-asks who every open connection is, every sixty
+        // seconds, and says so when the answer moves.
+        //
+        // Nothing listened. Somebody added to a team sat looking at "You
+        // are not in a team yet" until they reloaded, which is the one
+        // moment a chat app most needs to look alive. The whole fix is to
+        // re-read the list when the server says the teams moved: the rooms
+        // appear, or a team taken away takes its rooms with it.
+        const onTeams = () => loadList();
+
         // Somebody's dot changed. Kept for every key the screen has heard
         // about, so a dot stays right when a conversation is reopened.
         const onPresence = (payload) => {
@@ -379,11 +426,17 @@ export default function Chats() {
             refreshSeen();
         };
 
+        const onPlayedTick = (detail) => {
+            if (!detail || !detail.attachment_id) return;
+            setPlayed((was) => ({ ...was, [detail.attachment_id]: detail.played }));
+        };
+
         socket.on("message:new", onNew);
         socket.on("message:updated", onChanged);
         socket.on("message:deleted", onChanged);
         socket.on("conversation:new", onConversation);
         socket.on("conversation:updated", onConversation);
+        socket.on("session:teams", onTeams);
         // ESCALATION EVENTS NO LONGER TOUCH THIS LIST. They used to
         // re-read it, because raising one put a marker on a chat row and
         // a count on the Escalated chip. Both are gone: an escalation
@@ -393,6 +446,10 @@ export default function Chats() {
         socket.on("presence:changed", onPresence);
         socket.on("typing:changed", onTyping);
         socket.on("conversation:read", onRead);
+        // A PLAYED TICK, which moves on the SENDER's screen with nobody
+        // touching the chat. The server only sends it to people who may
+        // read the note, so there is nothing to check here.
+        socket.on("attachment:played", onPlayedTick);
 
         return () => {
             socket.off("message:new", onNew);
@@ -400,9 +457,11 @@ export default function Chats() {
             socket.off("message:deleted", onChanged);
             socket.off("conversation:new", onConversation);
             socket.off("conversation:updated", onConversation);
+            socket.off("session:teams", onTeams);
             socket.off("presence:changed", onPresence);
             socket.off("typing:changed", onTyping);
             socket.off("conversation:read", onRead);
+            socket.off("attachment:played", onPlayedTick);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [openId, thread, loadList]);
@@ -464,8 +523,30 @@ export default function Chats() {
                     // its nonce, rather than drawing the message twice.
                     : [...was.filter((m) => !(m.pending && m.nonce === data.message.client_nonce)), data.message]
             );
+            // A TASK CARD CHANGES THE LIST, not just this room. The Tasks
+            // chip is "chats with a card in them", and the room it just
+            // landed in is the one the chip has to start including. Only for
+            // a card: re-reading the whole list on every ordinary message
+            // would be a request per message.
+            if (data.message && data.message.ticket_id) loadList();
         } catch (e) { /* out of scope now, or gone. The list will catch up. */ }
     }
+
+    // Read when a room opens and after any pin changes. Cheap: twenty rows
+    // at most, and only for the room on the screen.
+    const loadPins = useCallback(async (id) => {
+        if (!id) { setPins([]); return; }
+        try {
+            const data = await api.get(`/api/v1/conversations/${id}/messages/pins`);
+            setPins(data.pins || []);
+        } catch {
+            // A strip that would not load is not worth a sentence over the
+            // conversation. The messages themselves are still there.
+            setPins([]);
+        }
+    }, []);
+
+    useEffect(() => { loadPins(openId); setPinsOpen(false); }, [openId, loadPins]);
 
     async function refreshMessage(messageId) {
         try {
@@ -477,6 +558,63 @@ export default function Chats() {
                 replies: was.replies.map((m) => (m.message_id === messageId ? data.message : m)),
             }));
         } catch (e) { /* as above */ }
+    }
+
+    // ── Assign as task, from the Send dropdown ───────────────────────────
+    //
+    // PAVITHRAN, 29 DECEMBER: the line you have just typed becomes the task,
+    // here, in this room. No form, no second screen, no deadline to answer
+    // for. It was a redirect to the New task form before, which meant typing
+    // the thing twice and answering three questions to say "remember this".
+    //
+    // The typed line is the title, the task goes to the other person in the
+    // room, it has NO ETA (one can be set later from the task itself), and
+    // it lands in the chat as a message of its own that is drawn as a task.
+    // Clicking that is what opens the task page.
+    //
+    // THE OTHER PERSON IS READ FROM THE ROOM, not from anything typed. A DM
+    // has exactly one other member, which is what makes a DM a DM.
+    //
+    // Returns true when the task was made, so the box clears only then: a
+    // line that failed to become a task is still a line somebody typed and
+    // must not vanish.
+    async function assignAsTask(line) {
+        if (!open || open.kind !== "dm") return false;
+        const words = String(line || "").trim();
+        if (!words) return false;
+        const other = (open.members || []).find((m) => m.member_key !== viewerKey);
+        if (!other) return false;
+
+        // ARE YOU SURE. Pavithran, 29 December. Assign as task sits one
+        // item below Send now in the same little menu, and the two do very
+        // different things: one says a sentence, the other gives somebody
+        // a job with their name on it. The question shows the words that
+        // are about to become the task, so a misfire is caught before it
+        // reaches the other person rather than after.
+        const yes = await dzConfirm({
+            title: `Make this a task for ${other.name || "them"}?`,
+            message: `"${words}" becomes the task, in this chat, with no deadline.`
+                + " They are told, and you can set an ETA or cancel it afterwards.",
+            confirmLabel: "Assign the task",
+        });
+        if (!yes) return false;
+
+        try {
+            const made = await api.post("/api/v1/tickets", {
+                title: words,
+                owner_key: other.member_key,
+                // Which room it was typed in. The server believes this only
+                // when it IS the task's own DM, and that is what lets the
+                // words go in as the message rather than a wordless card.
+                conversation_id: open.conversation_id,
+            });
+            const ref = made && made.ticket ? made.ticket.reference : "the task";
+            setNotice(`${ref} assigned to ${other.name || "them"}.`);
+            return true;
+        } catch (e) {
+            setNotice(e.message || "Could not make that a task.");
+            return false;
+        }
     }
 
     // ── Actions ──────────────────────────────────────────────────────────
@@ -743,11 +881,20 @@ export default function Chats() {
 
     async function remove(message) {
         const mine = message.sender.key === viewerKey;
-        const ask = mine
-            ? "Delete this message? It will show as deleted to everybody in the conversation."
-            : "Delete somebody else's message? This is recorded in the audit log with your name.";
-        // eslint-disable-next-line no-alert
-        if (!window.confirm(ask)) return;
+        const yes = await dzConfirm(mine
+            ? {
+                title: "Delete this message?",
+                message: "It will show as deleted to everybody in the conversation.",
+                confirmLabel: "Delete",
+                danger: true,
+            }
+            : {
+                title: "Delete somebody else's message?",
+                message: "This is recorded in the audit log with your name.",
+                confirmLabel: "Delete it",
+                danger: true,
+            });
+        if (!yes) return;
 
         try {
             await api.del(`/api/v1/messages/${message.message_id}`);
@@ -755,6 +902,35 @@ export default function Chats() {
         } catch (e) {
             setNotice(e.message);
         }
+    }
+
+    // ── PIN AND SAVE ─────────────────────────────────────────────────────
+    //
+    // F1 page 11, feature 20. Pin belongs to the room and everybody in it
+    // sees it; save belongs to one person and nobody else can see that they
+    // did it. Both toggle, because a pin that cannot be taken down is a
+    // decoration and CLAUDE.md asks that anything a person can do they can
+    // undo.
+    //
+    // The room is told about a pin by the server, over the same
+    // message:updated event an edit uses, so the other side's copy changes
+    // without anybody refreshing. A save tells nobody, which is the point,
+    // so this one re-reads only its own copy.
+    async function pin(message) {
+        try {
+            if (message.pinned) await api.del(`/api/v1/messages/${message.message_id}/pin`);
+            else await api.post(`/api/v1/messages/${message.message_id}/pin`);
+            refreshMessage(message.message_id);
+            loadPins(openId);
+        } catch (e) { setNotice(e.message || "Could not change that pin."); }
+    }
+
+    async function save(message) {
+        try {
+            if (message.saved) await api.del(`/api/v1/messages/${message.message_id}/save`);
+            else await api.post(`/api/v1/messages/${message.message_id}/save`);
+            refreshMessage(message.message_id);
+        } catch (e) { setNotice(e.message || "Could not save that."); }
     }
 
     async function react(message, emoji) {
@@ -828,8 +1004,12 @@ export default function Chats() {
 
     async function archive() {
         if (!open) return;
-        // eslint-disable-next-line no-alert
-        if (!window.confirm("Archive this conversation? Nobody will be able to post in it, and you can bring it back.")) return;
+        const yes = await dzConfirm({
+            title: "Archive this conversation?",
+            message: "Nobody will be able to post in it, and you can bring it back.",
+            confirmLabel: "Archive",
+        });
+        if (!yes) return;
         try {
             await api.post(`/api/v1/conversations/${open.conversation_id}/${open.archived ? "unarchive" : "archive"}`);
             loadRoom(open.conversation_id);
@@ -841,8 +1021,13 @@ export default function Chats() {
 
     async function leave() {
         if (!open) return;
-        // eslint-disable-next-line no-alert
-        if (!window.confirm("Leave this conversation? You will stop seeing it and stop getting its messages.")) return;
+        const yes = await dzConfirm({
+            title: "Leave this conversation?",
+            message: "You will stop seeing it and stop getting its messages.",
+            confirmLabel: "Leave",
+            danger: true,
+        });
+        if (!yes) return;
         try {
             await api.post(`/api/v1/conversations/${open.conversation_id}/leave`);
             navigate("/chats", { replace: true });
@@ -1144,11 +1329,25 @@ export default function Chats() {
                                                 </button>
                                             )}
 
+                                            {/* INVITE PEOPLE, sir's F1 page 12.
+                                                A client lead only, on their
+                                                own team chat. Nobody else
+                                                ever sees this item. */}
+                                            {open.is_team_chat && mayInvite[openTeamId] && (
+                                                <button type="button" role="menuitem"
+                                                    onClick={() => { setShowMenu(false); setInviteTeam(openTeamId); }}>
+                                                    <FiUserPlus aria-hidden="true" />
+                                                    Invite people
+                                                </button>
+                                            )}
+
                                             {open.kind !== "dm" && (
                                                 <button type="button" role="menuitem"
                                                     onClick={() => { setShowMenu(false); setShowPeople(true); }}>
                                                     <FiUsers aria-hidden="true" />
-                                                    {open.kind === "channel" ? "Channel info" : "Group info"}
+                                                    {open.is_team_chat
+                                                        ? "Team chat info"
+                                                        : open.kind === "channel" ? "Channel info" : "Group info"}
                                                 </button>
                                             )}
 
@@ -1201,6 +1400,60 @@ export default function Chats() {
                             </div>
                         </header>
 
+                        {/* THE PINNED STRIP, F1's chat header plus sir's
+                            answer of 25 December. One line when there is
+                            one pin, a count that opens the list when there
+                            are more, and nothing at all when there are
+                            none: an empty strip under every chat would be
+                            furniture. */}
+                        {pins.length > 0 && (
+                            <div className="dz-pins">
+                                <button
+                                    type="button"
+                                    className="dz-pins-head"
+                                    onClick={() => setPinsOpen((was) => !was)}
+                                    aria-expanded={pinsOpen}
+                                    title={pinsOpen ? "Hide the pinned messages" : "Show the pinned messages"}
+                                >
+                                    <FiMapPin aria-hidden="true" />
+                                    <span className="dz-pins-count">
+                                        {pins.length === 1
+                                            ? "1 pinned message"
+                                            : `${pins.length} pinned messages`}
+                                    </span>
+                                    {!pinsOpen && (
+                                        <span className="dz-pins-peek">{pins[0].body_text}</span>
+                                    )}
+                                </button>
+
+                                {pinsOpen && (
+                                    <ul className="dz-pins-list">
+                                        {pins.map((one) => (
+                                            <li key={one.message_id}>
+                                                <button
+                                                    type="button"
+                                                    className="dz-pins-item"
+                                                    onClick={() => {
+                                                        setParams((was) => {
+                                                            const next = new URLSearchParams(was);
+                                                            next.set("m", String(one.message_id));
+                                                            return next;
+                                                        });
+                                                        setPinsOpen(false);
+                                                    }}
+                                                >
+                                                    <span className="dz-pins-text">{one.body_text}</span>
+                                                    <span className="dz-pins-who">
+                                                        pinned by {one.pinned_by_name}
+                                                    </span>
+                                                </button>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+                        )}
+
                         <MessageList
                             messages={messages}
                             people={peopleOfOpen}
@@ -1213,6 +1466,10 @@ export default function Chats() {
                             onEdit={(m) => setEditing(m)}
                             onDelete={canDelete}
                             onReact={react}
+                            onPin={pin}
+                            onSave={save}
+                            played={played}
+                            onPlayed={(id, mark) => setPlayed((was) => ({ ...was, [id]: mark }))}
                             onLoadOlder={loadOlder}
                             hasOlder={Boolean(older)}
                             loading={loadingRoom}
@@ -1239,6 +1496,8 @@ export default function Chats() {
                             onAttach={(picked) => attach(picked, "main")}
                             onDropUpload={dropUpload}
                             allowedTypes={allowedTypes}
+                            onAssignTask={assignAsTask}
+                            onVoiceNotice={setNotice}
                         />
                     </>
                 )}
@@ -1305,6 +1564,8 @@ export default function Chats() {
                         onEdit={(m) => setEditing(m)}
                         onDelete={canDelete}
                         onReact={react}
+                        played={played}
+                        onPlayed={(id, mark) => setPlayed((was) => ({ ...was, [id]: mark }))}
                         onLoadOlder={() => {}}
                         hasOlder={false}
                         loading={false}
@@ -1341,6 +1602,10 @@ export default function Chats() {
                     }}
                 />
             )}
+
+            {inviteTeam ? (
+                <InvitePeople teamId={inviteTeam} onClose={() => setInviteTeam(null)} />
+            ) : null}
 
             {showPeople && open && (
                 <GroupPeople

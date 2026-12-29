@@ -153,3 +153,68 @@
         padding: var(--dz-space-4);
     }
 }
+
+/* ── The phone sheet, F1 page 10 ──────────────────────────────────────────
+   Who is signed in, the Mailbox card, then the tiles under their heading.
+   The Mailbox card is deliberately unlike a tile: wide, with a sentence
+   under its name, because tapping it leaves dChat for another app. */
+
+.dz-apps-who {
+    margin: 0 0 var(--dz-space-3);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-apps-mail {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-3);
+    margin-bottom: var(--dz-space-4);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-lg);
+    background: var(--dz-surface);
+    text-decoration: none;
+    color: inherit;
+}
+
+.dz-apps-mail:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-apps-mail-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    flex: none;
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+}
+
+.dz-apps-mail-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.dz-apps-mail-name {
+    font-size: var(--dz-text-base);
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+.dz-apps-mail-note {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-apps-section {
+    margin: 0 0 var(--dz-space-2);
+    font-size: var(--dz-text-xs);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--dz-faint);
+}

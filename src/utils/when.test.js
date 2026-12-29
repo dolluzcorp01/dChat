@@ -333,3 +333,72 @@ describe("rule F - the scheduling hint, or no hint at all", () => {
         expect(hintFor("2026-12-19", "Asia/Kolkata", "Pavithran")).toBe("");
     });
 });
+
+// ── A MOMENT AS A NUMBER ─────────────────────────────────────────────────
+//
+// R7 stores the ETA as milliseconds in a BIGINT, because the pool runs on
+// "+05:30" and a DATETIME holding UTC would be read back five and a half
+// hours wrong. The helper used to take only a Date or a database string, so
+// every ETA on the Tickets page drew as an empty string and the line under
+// the picker read " for you." with nothing in front of it. The smoke suite
+// caught it on its first run.
+describe("a moment handed over as epoch milliseconds", () => {
+    // 2026-12-19 17:12:12 IST, the same instant as AT above.
+    const MS = new Date("2026-12-19T17:12:12+05:30").getTime();
+
+    test("a number reads as the same instant as the string does", () => {
+        inZone("Asia/Kolkata", () => {
+            expect(whenExact(MS)).toBe(whenExact(AT));
+            expect(clock(MS)).toBe(clock(AT));
+            expect(day(MS)).toBe(day(AT));
+        });
+    });
+
+    test("and it moves with the reader, like every other time", () => {
+        inZone("Asia/Kolkata", () => {
+            expect(clockWithZone(MS)).toBe("5:12 PM IST");
+        });
+        inZone("America/Chicago", () => {
+            // The same instant, five and a half hours and a date earlier.
+            expect(clockWithZone(MS)).toBe("5:42 AM CST");
+            expect(day(MS)).toBe("19/12/2026");
+        });
+    });
+
+    test("whenWithZone draws it with the zone named, which is what an ETA needs", () => {
+        inZone("Asia/Kolkata", () => {
+            expect(whenWithZone(MS)).toBe("19/12/2026, 5:12 PM IST");
+            // The bug: this used to be "".
+            expect(whenWithZone(MS)).not.toBe("");
+        });
+    });
+
+    test("a moment handed over in SECONDS is refused, not drawn as 1970", () => {
+        // The one that matters. 1970 is a real date, so without a floor it
+        // would be formatted rather than refused, and an ETA set for next
+        // June would quietly read as overdue for ever.
+        expect(whenWithZone(1798196147)).toBe("");
+        expect(clock(1798196147)).toBe("");
+        expect(whenExact(0)).toBe("");
+    });
+
+    test("a year with a digit too many is refused too", () => {
+        expect(whenWithZone(41024448000000)).toBe("");
+    });
+
+    test("a string of digits is NOT a moment", () => {
+        // Deliberate. Only a real number is taken, so a stray "20261219"
+        // from somewhere unexpected cannot be read as an instant in 1970.
+        expect(whenWithZone("1798196147112")).toBe("");
+    });
+
+    test("nothing that used to work has changed", () => {
+        inZone("Asia/Kolkata", () => {
+            expect(whenExact(AT)).not.toBe("");
+            expect(whenExact(new Date(MS))).toBe(whenExact(AT));
+            // A pure date is still refused by every moment formatter.
+            expect(clock("2026-12-19")).toBe("");
+            expect(isPureDate("2026-12-19")).toBe(true);
+        });
+    });
+});

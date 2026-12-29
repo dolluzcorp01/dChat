@@ -149,6 +149,51 @@ export function uploadFiles(path, files, { onProgress } = {}) {
     return { done, cancel: () => request.abort() };
 }
 
+// A VOICE NOTE, which is one recording and not a batch of files.
+//
+// Its own function rather than a flag on uploadFiles, because almost
+// nothing about it is the same: one part named "voice" instead of many
+// named "files", two extra fields the server needs (how long it is and the
+// bars the browser measured), no progress bar worth drawing for a ten
+// second recording, and one answer rather than a stored-and-refused list.
+// The only thing shared is the session cookie and the shape of an error.
+//
+// XHR here too, for one reason only: the same error handling as above,
+// including the 401 that ends a session.
+export function uploadVoice(path, blob, name, { durationMs, waveform }) {
+    const form = new FormData();
+    form.append("voice", blob, name);
+    form.append("duration_ms", String(Math.max(0, Math.floor(durationMs || 0))));
+    form.append("waveform", String(waveform || ""));
+
+    return new Promise((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("POST", `${API_BASE}${path}`);
+        request.withCredentials = true;
+
+        request.addEventListener("load", () => {
+            let payload = {};
+            try { payload = JSON.parse(request.responseText); } catch { payload = {}; }
+
+            if (request.status >= 200 && request.status < 300) {
+                resolve(payload);
+                return;
+            }
+            if (request.status === 401) onSessionEnded(payload.message);
+            reject(new ApiError(
+                payload.message || "That recording could not be sent.",
+                request.status,
+                payload
+            ));
+        });
+
+        request.addEventListener("error", () =>
+            reject(new ApiError("dChat is not responding. Check your connection and try again.", 0)));
+
+        request.send(form);
+    });
+}
+
 // A link, then the bytes, in one call.
 //
 // THE BYTES ARE FETCHED RATHER THAN PUT IN AN <img src> OR A LINK HREF. In

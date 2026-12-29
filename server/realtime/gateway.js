@@ -303,7 +303,17 @@ function attach(httpServer, options = {}) {
 
         function announcePresence() {
             const status = presence.statusOf(myKey);
-            const payload = { member_key: myKey, status };
+            // THE STATUS MESSAGE RIDES WITH THE DOT. It is a short line this
+            // person wrote about themselves and it goes to the same audience
+            // the dot goes to - their own teams - so a screen that draws one
+            // does not need a second request for the other.
+            const note = presence.noteOf(myKey);
+            const payload = {
+                member_key: myKey,
+                status,
+                status_message: note.status_message,
+                dnd_until_ms: note.dnd_until_ms,
+            };
             for (const id of socket.data.teams) {
                 socket.to(teamRoom(id)).emit("presence:changed", payload);
             }
@@ -334,6 +344,21 @@ function attach(httpServer, options = {}) {
         // noticed yet must never be able to break a connection.
         rememberZone(myKey, socket.handshake.auth && socket.handshake.auth.zone);
 
+        // ── WHAT THEY LAST SAID ABOUT THEMSELVES ─────────────────────────
+        // Away, or do not disturb until a moment, or a status message: all
+        // three are decisions kept in person_pref, and presence holds only a
+        // fast copy. Loaded here, once, so a restart does not forget that
+        // somebody went quiet at 4:55 and so the first dot this connection
+        // announces is already right.
+        //
+        // Not awaited: a dot must not hold up a connection, and the default
+        // while it is in flight is the ordinary one.
+        personPref.prefsFor(myKey)
+            .then((prefs) => {
+                if (presence.setNote(myKey, personPref.noteOf(prefs))) announcePresence();
+            })
+            .catch((e) => console.error("could not read a status:", e.message));
+
         if (presence.join(myKey, socket.id)) announcePresence();
         // On the way in as well as on the way out: see utils/last_seen.js.
         lastSeen.touch(myKey);
@@ -356,7 +381,15 @@ function attach(httpServer, options = {}) {
             const keys = Array.isArray(payload && payload.member_keys)
                 ? payload.member_keys.slice(0, 200).map((k) => String(k).slice(0, 40))
                 : [];
-            ack({ presence: presence.statusFor(keys) });
+            // THE NOTES COME WITH THE DOTS. The People page draws a status
+            // message and a do not disturb beside every name, and asking for
+            // the two separately would be two requests for one row of
+            // screen. Same audience rule: the caller has already decided who
+            // this person may know about.
+            ack({
+                presence: presence.statusFor(keys),
+                notes: presence.notesFor(keys),
+            });
         });
 
         // ── Who is typing ────────────────────────────────────────────────

@@ -16,7 +16,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiGrid } from "react-icons/fi";
+import { FiGrid, FiMail } from "react-icons/fi";
 import { useLocation } from "react-router-dom";
 import { useSession } from "../session";
 import "./Apps.css";
@@ -207,21 +207,56 @@ export function AppsPanel({ variant = "rail" }) {
     );
 }
 
-// The page behind /apps, which is how the phone tab bar's overflow menu
-// reaches the launcher today.
+// THE PHONE APPS SHEET, F1 page 10. The page behind /apps, which is what a
+// phone reaches from the tab bar and what the rail's panel becomes at a
+// narrow width.
+//
+// Three parts, top to bottom, exactly as the screen has them: who is signed
+// in, the Mailbox card, and "YOUR DOLLUZ APPS" over the tiles.
+//
+// THE MAILBOX CARD IS NOT A TILE. It is first, it is wider, and it says what
+// tapping it does, because on a phone it hands over to an installed app
+// rather than opening a page. A client has no Mailbox at all - no card, not
+// a greyed one - which is what the client view on sir's screen shows.
 export default function AppsPage() {
-    const { tiles, viewer } = useSession();
+    const { tiles, viewer, mailboxUrl } = useSession();
     const isClient = Boolean(viewer && viewer.kind === "client");
+    const kind = isClient ? "client" : "employee";
 
     return (
         <div className="dz-apps-page">
             <div className="dz-apps-head">
                 <h2>Apps</h2>
-                <span className="dz-apps-hint">Opens in a new tab</span>
             </div>
+            {viewer && (
+                <p className="dz-apps-who">
+                    Signed in as {viewer.name} ({kind})
+                </p>
+            )}
+
+            {!isClient && mailboxUrl && (
+                <a
+                    className="dz-apps-mail"
+                    href={mailboxUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    <span className="dz-apps-mail-icon">
+                        <FiMail aria-hidden="true" />
+                    </span>
+                    <span className="dz-apps-mail-text">
+                        <span className="dz-apps-mail-name">Mailbox</span>
+                        <span className="dz-apps-mail-note">
+                            Opens the Zoho Mail app, or mail.zoho.com if not installed
+                        </span>
+                    </span>
+                </a>
+            )}
+
+            <h3 className="dz-apps-section">Your Dolluz apps</h3>
 
             {tiles && tiles.length ? (
-                <AppsGrid tiles={tiles} />
+                <AppsGrid tiles={tiles} footer={false} />
             ) : (
                 <p className="dz-app-foot">
                     {isClient
@@ -232,6 +267,11 @@ export default function AppsPage() {
                           + "Access Center in dAdmin is where that is set."}
                 </p>
             )}
+
+            <p className="dz-app-foot">
+                Apps open in your phone's browser. Sign in there with the same
+                work email.
+            </p>
         </div>
     );
 }

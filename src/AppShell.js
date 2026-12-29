@@ -10,13 +10,14 @@
 // plus the avatar; anything that does not fit is reachable from the avatar,
 // so nothing becomes unreachable just because the window is narrow.
 
-import React, { useMemo, useState, useEffect, useRef } from "react";
+import React, { useCallback, useMemo, useState, useEffect, useRef } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 // Feather, not Font Awesome. The F1 rail draws every icon as line art at
 // about a 2px stroke, and solid glyphs next to a light rail read far heavier
 // than the screens do.
 import {
     FiMessageSquare,
+    FiCheckSquare,
     FiAlertTriangle,
     FiFile,
     FiUser,
@@ -26,11 +27,14 @@ import {
     FiLogOut,
 } from "react-icons/fi";
 import { useSession } from "./session";
+import SearchPanel from "./search/SearchPanel";
 import useEscalationAlerts from "./escalations/useEscalationAlerts";
+import useTicketBadge from "./tickets/useTicketBadge";
 import useUnread from "./chat/useUnread";
 import { setTabCount } from "./utils/tabTitle";
 import useAwayBlur from "./utils/useAwayBlur";
 import EscalationToasts from "./escalations/EscalationToasts";
+import { ConfirmHost } from "./ui/Confirm";
 import { AppsPanel } from "./apps/Apps";
 import dolluzMark from "./assets/img/dolluz-mark-96.png";
 import "./AppShell.css";
@@ -39,15 +43,18 @@ import "./AppShell.css";
 // on the capabilities object, so adding one means adding it in both places
 // and nowhere else.
 // ORDER, as Shoban set it on 22 December: Chats, Tickets, Files, People,
-// Escalations, then the rest. Tickets does not exist yet and arrives in
-// R7, which is why there is a gap between Chats and Files rather than a
-// placeholder: a rail entry that goes nowhere is worse than one that is
-// not there. Escalations moved DOWN, from second to fifth, because an
+// Escalations, then the rest. R7 filled the gap that was held between
+// Chats and Files. Escalations moved DOWN, from second to fifth, because an
 // escalation is now raised on its own page rather than from a chat, so it
 // is somewhere you go on purpose rather than something you reach for.
+//
+// This is sir's 22 December order and NOT the order the F1 screens draw,
+// which is Chats, Escalations, Files, People with no Tickets at all. A
+// later written instruction from him beats the screen it touches, and this
+// one touches the rail.
 const DESTINATIONS = [
     { key: "chats", label: "Chats", to: "/chats", icon: FiMessageSquare },
-    // R7 puts Tickets here.
+    { key: "tickets", label: "Tickets", to: "/tickets", icon: FiCheckSquare },
     { key: "files", label: "Files", to: "/files", icon: FiFile },
     { key: "people", label: "People", to: "/people", icon: FiUser },
     { key: "escalations", label: "Escalations", to: "/escalations", icon: FiAlertTriangle },
@@ -67,10 +74,20 @@ const DESTINATIONS = [
     { key: "commandCentre", label: "Command centre", to: "/command-centre", icon: FiSliders },
 ];
 
-// How many destinations fit in the phone tab bar beside the avatar. Four and
-// an avatar is five targets across 390px, which is the narrowest width the
-// app has to work at.
-const PHONE_TABS = 4;
+// THE PHONE BOTTOM BAR, NAMED RATHER THAN SLICED. Chats, Tickets,
+// Escalations, Files, and Me - four destinations and the avatar, which is
+// five targets across 390px, the narrowest width the app has to work at.
+//
+// THIS IS A DIFFERENCE FROM F1 PAGE 10, APPROVED BY SIR ON 25 DECEMBER. The
+// screen draws Chats, Escalations, Files, Apps, Me. Tickets did not exist
+// when it was drawn and is now a rail entry of its own, so it takes the
+// place Apps had; Apps, Mailbox and People all move inside Me. A later
+// written instruction from him beats the screen it touches.
+//
+// It used to be the first four of whatever the rail showed, which made the
+// bar depend on the rail's order: moving Escalations down on 22 December
+// silently pushed it off the phone. Named keys cannot do that.
+const PHONE_BAR = ["chats", "tickets", "escalations", "files"];
 
 // The count rides on the icon, not after the label, so it sits in the same
 // place in the rail and in the phone tab bar, where there is no label.
@@ -139,7 +156,9 @@ function OutwardRailLink({ item, variant, href }) {
 // counted as clicking outside and the menu shut before the click landed.
 // Two components, two refs, two pieces of open state, and each menu answers
 // only for itself.
-function AccountMenu({ viewer, overflow, onSignOut, outward = {} }) {
+// `labelled` is the phone tab bar's copy: it is the fifth tab, "Me", and a
+// tab without a word under it beside four that have one reads as a gap.
+function AccountMenu({ viewer, overflow, onSignOut, outward = {}, labelled = false }) {
     const [open, setOpen] = useState(false);
     const [confirming, setConfirming] = useState(false);
     const wrapRef = useRef(null);
@@ -191,8 +210,10 @@ function AccountMenu({ viewer, overflow, onSignOut, outward = {} }) {
                 onClick={() => setOpen((v) => !v)}
             >
                 <span className="dz-avatar" aria-hidden="true">{viewer.initials}</span>
+                {labelled && <span className="dz-rail-label">Me</span>}
                 <span className="dz-visually-hidden">
                     {viewer.name}. Account and more
+                    {labelled ? ": your profile, apps and sign out" : ""}
                 </span>
             </button>
 
@@ -302,6 +323,23 @@ export default function AppShell() {
     // whole app, not one per screen. See utils/useAwayBlur.js.
     useAwayBlur();
 
+    // SEARCH (CTRL K), F1 page 7. One listener for the whole app, in the one
+    // place every page already sits inside. Cmd K as well, because a Mac
+    // keyboard has no Ctrl habit, and the browser's own Ctrl K is stopped
+    // only while dChat is the thing in front.
+    const [finding, setFinding] = useState(false);
+    const closeFinding = useCallback(() => setFinding(false), []);
+    useEffect(() => {
+        const onKey = (e) => {
+            if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key).toLowerCase() === "k") {
+                e.preventDefault();
+                setFinding(true);
+            }
+        };
+        window.addEventListener("keydown", onKey);
+        return () => window.removeEventListener("keydown", onKey);
+    }, []);
+
     // What an outward rail entry points at. One place, so the rail, the
     // phone tab bar and the overflow menu cannot drift apart.
     const outward = { mailboxUrl };
@@ -333,18 +371,35 @@ export default function AppShell() {
         return () => setTabCount("chats", 0);
     }, [unread.messages]);
 
+    // Tasks still In progress that are mine to do. Same test as the
+    // escalations badge: only for somebody who has the page at all, because
+    // a number on a rail item that is not drawn is a number about nothing.
+    const tasks = useTicketBadge({ enabled: Boolean(can && can.tickets) });
+
     const badgeFor = (key) => {
         if (key === "escalations") return alerts.open;
         if (key === "chats") return unread.chats;
+        if (key === "tickets") return tasks.mine;
         return 0;
     };
 
     // "3 open" reads right for escalations and wrong for chats, where the
     // number is rooms with something nobody has read yet.
-    const badgeWordFor = (key) => (key === "chats" ? "unread" : "open");
+    const badgeWordFor = (key) => {
+        if (key === "chats") return "unread";
+        // "3 open" would be wrong here: a task is In progress, not open,
+        // and Open is the one state correction 3 took away.
+        if (key === "tickets") return "in progress";
+        return "open";
+    };
 
-    const phonePrimary = visible.slice(0, PHONE_TABS);
-    const phoneOverflow = visible.slice(PHONE_TABS);
+    // Only the ones this person may see, in sir's bar order, and everything
+    // else behind Me. An entry missing from the bar is not hidden: it is in
+    // the Me menu, which is the one place on a phone where the rest lands.
+    const phonePrimary = PHONE_BAR
+        .map((key) => visible.find((d) => d.key === key))
+        .filter(Boolean);
+    const phoneOverflow = visible.filter((d) => !PHONE_BAR.includes(d.key));
 
     return (
         <div className="dz-shell">
@@ -440,10 +495,19 @@ export default function AppShell() {
                     overflow={phoneOverflow}
                     onSignOut={signOut}
                     outward={outward}
+                    labelled
                 />
             </nav>
 
+            <SearchPanel open={finding} onClose={closeFinding} />
+
             <EscalationToasts toasts={alerts.toasts} onDismiss={alerts.dismiss} />
+
+            {/* The app's own "are you sure" window, mounted once. Anything
+                anywhere under here can ask with dzConfirm; the browser's own
+                confirm() box, which reads "localhost says...", is used
+                nowhere. */}
+            <ConfirmHost />
         </div>
     );
 }

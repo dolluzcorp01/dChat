@@ -91,8 +91,37 @@ export function deviceZone() {
     return "Asia/Kolkata";
 }
 
+// A MOMENT IN MILLISECONDS SINCE 1970, the way a BIGINT column holds one.
+// Not a wall clock and not a date: a number of this size can only be an
+// instant, which is why the floor below is safe to apply.
+//
+// The floor is the same one the ticket route uses, and it is here for the
+// same reason: a moment handed over in SECONDS by mistake lands in 1970,
+// which is a real date and would be drawn as one rather than refused. The
+// ceiling catches a year typed with a digit too many. Between them, any
+// number that reaches a formatter is a date somebody meant.
+const MS_FLOOR = 1000000000000;     // 2001
+const MS_CEILING = 4102444800000;   // 2100
+
 function parse(value) {
     if (!value) return null;
+    // AN EPOCH MOMENT, AS A NUMBER. R7 stores the ETA as milliseconds in a
+    // BIGINT, because the pool runs on "+05:30" and a DATETIME holding UTC
+    // would be read back five and a half hours wrong. Send later stores its
+    // send time the same way. Both are moments and both belong here: this
+    // helper exists so there is one place that turns a moment into words,
+    // and a second conversion in the Tickets page would be the beginning of
+    // two of them.
+    //
+    // A STRING OF DIGITS IS NOT ACCEPTED, deliberately. Only a real number
+    // is, so "20261219" from somewhere unexpected cannot be read as a
+    // moment in 1970 and quietly drawn.
+    if (typeof value === "number") {
+        if (!Number.isFinite(value)) return null;
+        if (value < MS_FLOOR || value > MS_CEILING) return null;
+        const at = new Date(value);
+        return Number.isNaN(at.getTime()) ? null : at;
+    }
     // A PURE DATE IS REFUSED HERE. See the header. It is not a moment, so
     // no moment formatter may have it, and null means the screen shows
     // nothing rather than a time that is right in one zone only.

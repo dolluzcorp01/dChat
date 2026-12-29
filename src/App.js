@@ -32,11 +32,12 @@
 import React, { useEffect, useRef } from "react";
 import { BrowserRouter, Routes, Route, Navigate, useMatch, useNavigate } from "react-router-dom";
 import AppShell from "./AppShell";
-import Placeholder from "./Placeholder";
 import AppsPage from "./apps/Apps";
 import Chats from "./chat/Chats";
 import Files from "./files/Files";
 import Escalations from "./escalations/Escalations";
+import People from "./people/People";
+import Tickets from "./tickets/Tickets";
 import CommandCentre from "./command/CommandCentre";
 import SignIn from "./SignIn";
 import ClientInvite from "./ClientInvite";
@@ -126,6 +127,9 @@ function Gate() {
                         address (?status=, ?open=), so a view can be sent to
                         somebody, survives a reload, and back works. */}
                     <Route path="/escalations" element={<Escalations />} />
+                    {/* R7 part 1. The list, the detail and the form that
+                        makes one; the rest of the life of a task is part 2. */}
+                    <Route path="/tickets" element={<Tickets />} />
 
                     {/* The filters live in the address (?q=, ?kind=,
                         ?chat=), so a filtered view can be sent to
@@ -134,16 +138,10 @@ function Gate() {
                         it. */}
                     <Route path="/files" element={<Files />} />
 
-                    <Route
-                        path="/people"
-                        element={
-                            <Placeholder
-                                title="People"
-                                summary="The people on your teams, and your own status. Clients see an online or away dot only, never hours."
-                                phase="phase 3"
-                            />
-                        }
-                    />
+                    {/* People and My profile, F1 page 6. The team lists
+                        are scoped on the server, and a client is sent a dot
+                        and nothing more. */}
+                    <Route path="/people" element={<People />} />
 
                     {/* THERE IS NO MAILBOX PAGE ANY MORE. Round B turned
                         it into what it was always described as: a link out

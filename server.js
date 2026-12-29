@@ -299,13 +299,42 @@ app.set("trust proxy", isProd ? 1 : false);
 // one is the floor, not the whole answer.
 // Named export. The default export is deprecated in version 8 and goes away
 // in the next major.
-const { rateLimit } = require("express-rate-limit");
+const { rateLimit, ipKeyGenerator } = require("express-rate-limit");
+
+// Who this request is spent by. A signed-in person pays for their own
+// requests; only an anonymous caller is counted by address.
+//
+// Counting everyone by IP looks right until you remember that a whole office
+// shares one public address. Ten people in the middle of an escalation would
+// then throttle each other, and so would the two browsers the smoke suite
+// drives, which is how this was found. The cookie is read with the same
+// reader every route uses, so a forged or expired token cannot buy a
+// separate bucket: it fails the signature and falls back to the address.
+//
+// Required lazily. Login_server pulls in the database layer and the session
+// gate, and this file is still assembling itself at this line.
+function spenderOf(req) {
+    try {
+        const login = require("./src/backend_routes/Login_server");
+        const read = login.principalFromCookies(req.cookies);
+        if (read && read.principal) {
+            return `person:${read.principal.kind}:${read.principal.id}`;
+        }
+    } catch (e) {
+        // An unreadable cookie is not an error here. It only means this
+        // request is anonymous, and anonymous is counted by address.
+    }
+    // ipKeyGenerator, not req.ip: it folds an IPv6 address down to its /64,
+    // so one caller cannot walk through a block of addresses it already owns.
+    return ipKeyGenerator(req.ip);
+}
 
 const generalLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 300,
     standardHeaders: "draft-7",
     legacyHeaders: false,
+    keyGenerator: spenderOf,
     // The health check is what tells us the process is alive. Rate limiting it
     // means a busy minute reads as an outage.
     skip: (req) => req.path === "/api/health",
@@ -430,6 +459,23 @@ app.use("/api/v1/conversations", require("./src/backend_routes/Conversations_ser
 // and the ones raised in a room they are in, never their whole team's.
 app.use("/api/v1/escalations", require("./src/backend_routes/Escalations_server"));
 
+// Tickets. Tasks between two people, R7 part 1: list, read and create.
+// Behind verifyJWT inside the file. The fence is tighter than the chat
+// wall and deliberately so: the assigner, the owner, the worker and an
+// admin, and nobody else, enforced as one WHERE clause in the file.
+app.use("/api/v1/tickets", require("./src/backend_routes/Tickets_server"));
+app.use("/api/v1/scheduled", require("./src/backend_routes/Scheduled_server"));
+app.use("/api/v1/people", require("./src/backend_routes/People_server"));
+
+// Invite people, F1 page 12. A client user whose row in Teams and Mapping
+// has "Can invite" ticked may invite colleagues from their own client into
+// that one team, and nobody else may. Employees are never invited from
+// here: their way in is Access Center plus the announcement mail that
+// dAdmin sends. The domain rule, the blocked list and the expiry all live
+// in the file, checked fresh on every call rather than trusted from a
+// token, so taking the tick away stops the next invite at once.
+app.use("/api/v1/team-invites", require("./src/backend_routes/TeamInvites_server"));
+
 // The command centre, F2. Admins and Sub Admins only, checked inside the
 // file, and a 404 for everybody else: the existence of these routes is not
 // a client's business. Members, Clients and Settings are deliberately NOT
@@ -472,6 +518,77 @@ app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
     }).catch(() => {});
     setTimeout(sweep, 60 * 1000).unref();
     setInterval(sweep, 6 * 60 * 60 * 1000).unref();
+}
+
+// Tasks that have gone past their ETA, R7 part 2. The third sweep.
+//
+// FIVE MINUTES, not six hours like the two above. An ETA is a date and a
+// time to the minute, so a sweep coarser than this would tell somebody they
+// were late long after they knew. The first pass waits ninety seconds, so a
+// restart does not fire mail before the server has finished starting.
+//
+// It never changes a status: a task past its ETA is still in progress and
+// still somebody's to finish. It writes one column, the mark that says the
+// telling has been done, and the why is at the top of
+// server/tickets/overdue.js.
+{
+    const overdue = require("./server/tickets/overdue");
+    const sweep = () => overdue.sweep().then((n) => {
+        if (n) console.log(`⏰ told the people on ${n} task(s) that the ETA has passed`);
+    }).catch((e) => {
+        // The reference and the shape, never a title.
+        console.error("overdue sweep failed:", e.message);
+    });
+    setTimeout(sweep, 90 * 1000).unref();
+    setInterval(sweep, 5 * 60 * 1000).unref();
+}
+
+// SEND LATER, THE CLOCK. A message written now and held until Friday needs
+// something awake on Friday to post it, and nothing on a screen can be
+// trusted to be: the sender may be asleep, signed out, or on a different
+// machine entirely.
+//
+// IT WAKES AT THE MOMENT, rather than every thirty seconds whatever is
+// due. A person who sets 6:48 PM means 6:48 PM, and watching it arrive at
+// 6:48:24 because a timer happened to tick then is the feature not
+// working. Each pass asks when the next one is due and sleeps until then,
+// with a thirty second heartbeat as the longest it will ever sleep. A
+// pass with nothing due is one indexed read.
+//
+// IT CHECKS THE WORKSPACE RULE AGAIN AT THE MOMENT OF SENDING. Months can
+// pass between the writing and the sending, and a message written in
+// January must not arrive in March for somebody the sender is no longer
+// allowed to talk to. See server/scheduled/sweeper.js.
+{
+    const later = require("./server/scheduled/sweeper");
+    later.start({
+        onSent: (n) => console.log(`📮 sent ${n} message(s) that were waiting for their time`),
+        // The shape of the failure, never the words.
+        onTrouble: (e) => console.error("send later sweep failed:", e.message),
+    });
+}
+
+// UNREAD FOR FIFTEEN MINUTES, THE CLOCK. F1 page 6 offers "Email me if a
+// mention or DM is unread for 15 min", and a switch nobody is watching is
+// a promise nobody keeps.
+//
+// EVERY THREE MINUTES. Fifteen is the promise, so a sweep every three means
+// nobody waits more than eighteen for it, and a pass with nothing owed is
+// one grouped read over an index.
+//
+// THE EMAIL CARRIES NOTHING but "you have an update, open dChat", and the
+// mark handover 031 added is what stops it being sent twice. See
+// server/scheduled/unread.js.
+{
+    const quiet = require("./server/scheduled/unread");
+    const sweep = () => quiet.sweep().then((n) => {
+        if (n) console.log(`📬 told ${n} person(s) about something unread`);
+    }).catch((e) => {
+        // The shape of the failure. No key, no room, no address.
+        console.error("unread sweep failed:", e.message);
+    });
+    setTimeout(sweep, 120 * 1000).unref();
+    setInterval(sweep, 3 * 60 * 1000).unref();
 }
 
 // THE ATTACHMENT FOLDER IS CHECKED AT START-UP, not at the first upload. A

@@ -367,3 +367,59 @@ a {
 .dz-holding-dot {
     color: var(--dz-orange);
 }
+
+/* ===========================================================================
+   THE PAGE FRAME, WHERE EVERY PAGE CAN SEE IT.
+
+   .dz-page, .dz-page-head, .dz-page-title and .dz-page-summary are the frame
+   every screen in dChat is built on, and they lived in Placeholder.css. That
+   file is imported by Placeholder.js and by nothing else, and Placeholder.js
+   stopped being rendered when the last not-built-yet screen landed, so the
+   stylesheet left the bundle with it. Nobody noticed because the pages still
+   drew: an h1 is big and bold on its own. What went was the padding, and
+   Escalations, Tickets, Files and Command centre have been sitting flush
+   against the rail ever since, their titles starting in the first pixel of
+   the page area.
+
+   The old max-width cap of 1100px is deliberately NOT brought back. It has
+   not been in force for weeks, two pages already override it, and the other
+   two have been using the full width all that time: restoring it now would
+   be a change to how they look, not a fix to a fault.
+   =========================================================================== */
+
+.dz-page {
+    padding: var(--dz-space-6);
+}
+
+.dz-page-head {
+    margin-bottom: var(--dz-space-6);
+}
+
+.dz-page-title {
+    margin: 0;
+    font-size: var(--dz-text-xl);
+    font-weight: 600;
+    color: var(--dz-navy);
+    letter-spacing: -0.01em;
+}
+
+.dz-page-summary {
+    margin: var(--dz-space-2) 0 0;
+    font-size: var(--dz-text-md);
+    color: var(--dz-muted);
+    max-width: 62ch;
+}
+
+@media (max-width: 759px) {
+    .dz-page {
+        padding: var(--dz-space-4);
+    }
+}
+
+/* EVERY DATE AND TIME BOX OPENS WHEN THE BOX IS CLICKED, which is the rule
+   in CLAUDE.md, and a box that opens something shows a pointer. The class
+   comes from utils/DateField.js, so Send later, both ticket forms and the
+   Command centre filters all get it from one place. */
+.dz-datefield {
+    cursor: pointer;
+}

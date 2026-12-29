@@ -313,6 +313,8 @@ function answer(sql, params) {
     // give it or the wall cannot be tested at all.
     if (/FROM conversation c/.test(s) && /JOIN team t/.test(s) && /LEFT JOIN conversation_member/.test(s) && !/c\.conversation_id = \?/.test(s)) {
         const key = params[0];
+        // key (unread), key (the membership join), then the team scope. The
+        // Tasks and Mentions chips are a separate query now.
         const teams = list(params[2]).map(Number);
         return CONVERSATIONS
             .filter((c) => !c.deleted_time && teams.includes(Number(c.team_id)))

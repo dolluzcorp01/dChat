@@ -31,9 +31,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     FiCornerUpLeft, FiEdit2, FiTrash2, FiSmile, FiMoreHorizontal,
+    FiMapPin, FiBookmark,
 } from "react-icons/fi";
 
 import Attachment from "./Attachment";
+import VoiceNote from "./VoiceNote";
+import TicketCard from "./TicketCard";
 import { clock, dayLong } from "../utils/when";
 import { watermarkStyle } from "./watermark";
 import { useSession } from "../session";
@@ -86,6 +89,14 @@ export default function MessageList({
     onEdit,
     onDelete,
     onReact,
+    onPin,
+    onSave,
+    // Who has played each voice note on this page, keyed by attachment id,
+    // and the way to say that somebody just has. Held by the screen rather
+    // than by each bubble so a tick arriving over the socket reaches the
+    // bubble it belongs to.
+    played,
+    onPlayed,
     onLoadOlder,
     hasOlder,
     loading,
@@ -520,7 +531,12 @@ export default function MessageList({
                                     openMenuAt(message.message_id, e);
                                 }}
                             >
-                            <div className="dz-message-body">
+                            {/* A MESSAGE THAT IS A TASK LOOKS LIKE ONE.
+                                A line turned into a task from the box keeps
+                                its words and gains the task's own edge, so
+                                the stream shows at a glance which lines are
+                                jobs and which are chat. */}
+                            <div className={`dz-message-body${message.ticket_id ? " is-task" : ""}`}>
                                 {message.deleted ? (
                                     <p className="dz-message-gone">This message was deleted.</p>
                                 ) : (
@@ -529,6 +545,17 @@ export default function MessageList({
                                         // See the note at the top of this file.
                                         dangerouslySetInnerHTML={{ __html: message.body_html || "" }}
                                     />
+                                )}
+
+                                {/* THE TASK CARD. A system message carrying
+                                    a task is drawn as a card rather than a
+                                    line of text: the reference, who it is
+                                    for and the status, with a click that
+                                    opens the task. It keeps its own status
+                                    up to date off the socket. See
+                                    TicketCard.js and handover 030. */}
+                                {!message.deleted && message.ticket_id && (
+                                    <TicketCard ticket={message.ticket} />
                                 )}
 
                                 {/* The files, under whatever words came with
@@ -540,7 +567,34 @@ export default function MessageList({
                                     && message.attachments.length > 0 && (
                                     <div className="dz-attach-list">
                                         {message.attachments.map((file) => (
-                                            <Attachment key={file.attachment_id} attachment={file} />
+                                            // A RECORDING IS A PLAYER, NOT A
+                                            // CHIP. Decided by the column the
+                                            // server sets when it was recorded
+                                            // here, never by the mime type: an
+                                            // .m4a somebody attached on purpose
+                                            // is a file.
+                                            file.is_voice ? (
+                                                <VoiceNote
+                                                    key={file.attachment_id}
+                                                    attachment={file}
+                                                    mine={mine}
+                                                    // The live tick if one has
+                                                    // arrived this session,
+                                                    // otherwise what the server
+                                                    // sent with the page.
+                                                    played={
+                                                        (played || {})[file.attachment_id]
+                                                        || file.played
+                                                    }
+                                                    onPlayed={(mark) => {
+                                                        if (typeof onPlayed === "function") {
+                                                            onPlayed(file.attachment_id, mark);
+                                                        }
+                                                    }}
+                                                />
+                                            ) : (
+                                                <Attachment key={file.attachment_id} attachment={file} />
+                                            )
                                         ))}
                                     </div>
                                 )}
@@ -591,6 +645,28 @@ export default function MessageList({
                                     </div>
                                 )}
                             </div>
+
+                            {/* THE TWO MARKERS. A pin nobody can see is a
+                                pin nobody will trust, and a saved message
+                                with no mark on it is a button that looks
+                                like it did nothing. The pin is shown to
+                                everybody in the room; the bookmark is drawn
+                                only on the reader's own copy, because what
+                                somebody saved is nobody else's business. */}
+                            {!message.deleted && (message.pinned || message.saved) && (
+                                <div className="dz-message-marks">
+                                    {message.pinned && (
+                                        <span className="dz-message-mark" title="Pinned for everyone in this chat">
+                                            <FiMapPin aria-hidden="true" /> Pinned
+                                        </span>
+                                    )}
+                                    {message.saved && (
+                                        <span className="dz-message-mark" title="You saved this. Only you can see that.">
+                                            <FiBookmark aria-hidden="true" /> Saved
+                                        </span>
+                                    )}
+                                </div>
+                            )}
 
                             {message.reactions && message.reactions.length > 0 && (
                                 <div className="dz-reactions">
@@ -741,6 +817,32 @@ export default function MessageList({
                                         <button type="button" role="menuitem"
                                             onClick={() => { setMenu(null); onReply(message); }}>
                                             Reply in a thread
+                                        </button>
+                                    )}
+
+                                    {/* PIN AND SAVE. F1 page 11, feature 20:
+                                        "Pin key messages for the group; save
+                                        messages for yourself", reached from
+                                        "Message menu, Pin or Save". This is
+                                        that menu, so this is where they go.
+
+                                        PIN IS THE ROOM'S AND SAVE IS YOURS.
+                                        Pinning shows to everybody in the
+                                        conversation and anybody in it can
+                                        undo it; saving is private and no
+                                        screen anywhere shows one person what
+                                        another has saved. */}
+                                    {canPost && onPin && (
+                                        <button type="button" role="menuitem"
+                                            onClick={() => { setMenu(null); onPin(message); }}>
+                                            {message.pinned ? "Unpin for everyone" : "Pin for everyone"}
+                                        </button>
+                                    )}
+
+                                    {onSave && (
+                                        <button type="button" role="menuitem"
+                                            onClick={() => { setMenu(null); onSave(message); }}>
+                                            {message.saved ? "Remove from saved" : "Save for me"}
                                         </button>
                                     )}
 
