@@ -204,20 +204,41 @@ function attach(httpServer, options = {}) {
         "https://dadmin.dolluzcorp.com",
     ];
 
+    // One answer about origins, asked by two things: the CORS headers below
+    // and the handshake check beside them.
+    const originOk = (origin) => {
+        if (!origin) return true;          // no Origin: not a browser page
+        const normalized = String(origin).replace(/\/$/, "");
+        if (allowedOrigins.includes(normalized)) return true;
+        if (!isProd() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)) {
+            return true;
+        }
+        return false;
+    };
+
     const io = new Server(httpServer, {
+        // THE HANDSHAKE ITSELF, before anything else looks at it.
+        //
+        // The CORS block below is what a BROWSER obeys, and it covers the
+        // first call because that one is ordinary HTTP. A websocket upgrade
+        // is not refused by the browser's own rules in the same way, so the
+        // origin is checked here as well, by the server, where nothing can
+        // decline to enforce it. Belt and braces, from the security review
+        // of 29 December.
+        allowRequest: (req, done) => {
+            if (originOk(req.headers.origin)) return done(null, true);
+            console.error("❌ Socket handshake refused by origin:", req.headers.origin);
+            // The second argument is "allowed". false sends the client a
+            // plain refusal with nothing in it about why.
+            return done(null, false);
+        },
         // Same answer as the Express CORS delegate, for the same reasons. A
         // websocket handshake is a cross-origin request and is refused by
         // default, so this is not optional.
         cors: {
-            origin: (origin, cb) => {
-                if (!origin) return cb(null, true);
-                const normalized = origin.replace(/\/$/, "");
-                if (allowedOrigins.includes(normalized)) return cb(null, true);
-                if (!isProd() && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(normalized)) {
-                    return cb(null, true);
-                }
-                return cb(new Error("Not allowed by CORS"));
-            },
+            origin: (origin, cb) => (
+                originOk(origin) ? cb(null, true) : cb(new Error("Not allowed by CORS"))
+            ),
             credentials: true,
         },
         // The cookie has to come with the handshake or there is nobody to

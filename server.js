@@ -29,6 +29,8 @@ const cors = require("cors");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
 const path = require("path");
+const fs = require("fs");
+const crypto = require("crypto");
 
 const getDBConnection = require("./config/db");
 
@@ -189,15 +191,55 @@ if (dbUser.toLowerCase() === "root") {
 // URLs (voice note playback and pasted screenshots both need blob), and
 // connections to this origin only, including the websocket. Nothing may frame
 // this app, and this app frames nothing.
+// ── The one inline script, named by its hash ─────────────────────────────
+// 'unsafe-inline' in script-src is the hole that makes the rest of the
+// policy decoration: it tells the browser to run any script tag it finds in
+// the page, which is precisely what an injection would be. It was there for
+// one thing only, the small runtime snippet a Create React App build can
+// inline into index.html.
+//
+// So the snippet is named instead. The built page is read at start-up, every
+// script tag WITHOUT a src is hashed, and those hashes go into the policy.
+// A browser then runs those exact bytes and nothing else inline. Today's
+// build inlines nothing at all, so the list is usually empty and the policy
+// is simply 'self'.
+//
+// READ AT START-UP, which means a NEW BUILD NEEDS A RESTART before its own
+// inline snippet is allowed. Said out loud in the log for that reason.
+function inlineScriptHashes() {
+    const file = path.join(__dirname, "build", "index.html");
+    let html;
+    try {
+        html = fs.readFileSync(file, "utf8");
+    } catch (e) {
+        // No build on disk. Development, where the React dev server serves
+        // the page and this policy never reaches it.
+        return [];
+    }
+
+    const found = [];
+    const tag = /<script(?![^>]*\ssrc=)[^>]*>([\s\S]*?)<\/script>/gi;
+    let m;
+    while ((m = tag.exec(html)) !== null) {
+        const body = m[1];
+        if (!body.trim()) continue;
+        found.push(`'sha256-${crypto.createHash("sha256").update(body, "utf8").digest("base64")}'`);
+    }
+    return found;
+}
+
+const INLINE_SCRIPTS = inlineScriptHashes();
+
 app.use(helmet({
     contentSecurityPolicy: {
         useDefaults: true,
         directives: {
             "default-src": ["'self'"],
-            // CRA inlines a small runtime script into index.html. Hashing it
-            // per build is the better answer and is a step 2 job, once there
-            // is a build to hash.
-            "script-src": ["'self'", "'unsafe-inline'"],
+            // Our own bundle, plus the hash of any snippet this build
+            // inlined into index.html. NO 'unsafe-inline': a script tag
+            // that arrives in a message, a name or a file name is not in
+            // the list and does not run.
+            "script-src": ["'self'", ...INLINE_SCRIPTS],
             // No third party is named anywhere in this policy. Poppins and
             // Inter are served from our own build, so a font request cannot
             // tell anyone outside our own origin that dChat was opened.
@@ -252,6 +294,22 @@ const isLocalhostOrigin = (origin) =>
 // mode even when the font sits on the page's own origin, so a check that looks
 // at Origin alone will block the app's own stylesheet from loading its own
 // fonts. That is exactly what happened: every woff2 came back 403.
+// Is this Origin one of ours? One answer, used twice: by CORS below, and by
+// the same-origin check on writes further down. Two copies of this rule
+// would be two chances to widen one and not the other.
+function originAllowed(origin, req) {
+    const normalized = String(origin).replace(/\/$/, "");
+
+    // Same origin as the request itself. Never a cross-origin request,
+    // whatever host dChat happens to be served from, so the allowlist does
+    // not apply.
+    if (normalized === `${req.protocol}://${req.headers.host}`) return true;
+
+    if (allowedOrigins.includes(normalized)) return true;
+    if (!isProd && isLocalhostOrigin(normalized)) return true;
+    return false;
+}
+
 app.use(cors((req, callback) => {
     const origin = req.headers.origin;
 
@@ -263,19 +321,58 @@ app.use(cors((req, callback) => {
     // No Origin at all: server to server, health checks, curl.
     if (!origin) return decide(true);
 
-    const normalizedOrigin = origin.replace(/\/$/, "");
-
-    // Same origin as the request itself. Never a cross-origin request, whatever
-    // host dChat happens to be served from, so the allowlist does not apply.
-    const self = `${req.protocol}://${req.headers.host}`;
-    if (normalizedOrigin === self) return decide(true);
-
-    if (allowedOrigins.includes(normalizedOrigin)) return decide(true);
-    if (!isProd && isLocalhostOrigin(normalizedOrigin)) return decide(true);
+    if (originAllowed(origin, req)) return decide(true);
 
     console.error("❌ Blocked by CORS:", origin);
     return decide(false);
 }));
+
+// ── Same origin, said out loud, for anything that writes ─────────────────
+// The CORS delegate above already refuses a hostile Origin outright, so a
+// form posted from somebody else's page is turned away before it reaches a
+// route. That is real protection, but it is a side effect of a header
+// policy, and a later change to CORS could remove it without anybody
+// noticing what else it was holding up. So the rule is stated here as
+// itself.
+//
+// THE RULE, IN THE ORDER IT IS ASKED:
+//   1. An Origin header that is one of ours: allowed. That is the dChat
+//      front end talking to its own API, in production and in development
+//      both, and it is the ordinary case.
+//   2. An Origin header that is not one of ours: refused.
+//   3. No Origin at all, but the browser said where it came from
+//      (Sec-Fetch-Site): it has to be same-origin, or none, which is what
+//      a typed address or a bookmark sends.
+//   4. Neither header: allowed. That is curl, a health check, and dAdmin's
+//      server-to-server forwarder, none of which a web page can
+//      impersonate. Every browser that can reach dChat sends an Origin on a
+//      cross-origin write, which is what makes that gap safe rather than
+//      lucky.
+//
+// ORIGIN IS ASKED BEFORE Sec-Fetch-Site DELIBERATELY. In development the
+// React dev server is on another port, which a browser calls "same-site"
+// and not "same-origin"; refusing on that alone would break every write on
+// the development machine while looking like a server fault.
+const WRITES = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+app.use((req, res, next) => {
+    if (!WRITES.has(req.method)) return next();
+
+    const origin = req.headers.origin;
+    if (origin) {
+        if (originAllowed(origin, req)) return next();
+        console.error(`❌ Cross-origin write refused: ${req.method} ${req.originalUrl}`);
+        return res.status(403).json({ message: "Not allowed" });
+    }
+
+    const site = req.get("sec-fetch-site");
+    if (site && site !== "same-origin" && site !== "none") {
+        console.error(`❌ Cross-site write refused: ${req.method} ${req.originalUrl} (${site})`);
+        return res.status(403).json({ message: "Not allowed" });
+    }
+
+    return next();
+});
 
 // ── Body parsing and cookies ─────────────────────────────────────────────
 // Deliberately smaller than dSlip's 100mb. The largest thing dChat accepts is
