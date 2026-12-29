@@ -41,6 +41,7 @@ const { rateLimit } = require("express-rate-limit");
 const getDBConnection = require("../../config/db");
 const sessionGate = require("../../server/auth/session");
 const clientToken = require("../../server/auth/client_token");
+const signout = require("../../server/auth/signout");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate } = require("./utils/mailer");
 
@@ -147,6 +148,9 @@ function verifyClient(req, res, next) {
             }
             req.actor = s.actor;
             req.teams = s.teams;
+            // Which session this is, so Sign out can end this browser and
+            // leave the person's phone alone.
+            req.session_token = { sid: read.principal.sid, exp: read.principal.exp };
             next();
         })
         .catch((e) => {
@@ -174,10 +178,36 @@ function challengeFor(clientUserId, purpose, remember, mobile) {
     );
 }
 
+// THE DECOY, for an address no account answers to. The twin of the one on
+// the staff side, and there for the same reason: the words were already
+// the same for a stranger and for a real client, but a real one came back
+// with a challenge in it and a stranger's did not, so the shape of the
+// answer said what the words would not. Found in the security review of
+// 29 December.
+//
+// It names nobody, so there is nothing in it to use, and presented to the
+// verify step it fails like a wrong code rather than like an expired
+// sign-in, after the same bcrypt comparison so it takes the same time.
+function decoyChallenge() {
+    return jwt.sign({ decoy: true, stage: "otp" }, CLIENT_SECRET(), { expiresIn: CHALLENGE_TTL });
+}
+
+const NOBODY_HASH = bcrypt.hashSync(crypto.randomBytes(18).toString("base64url"), 10);
+
+function burnSameTime(code) {
+    try {
+        bcrypt.compareSync(String(code || ""), NOBODY_HASH);
+    } catch (e) {
+        // It exists only for the time it takes.
+    }
+}
+
 function readChallenge(token) {
     try {
         const decoded = jwt.verify(token, CLIENT_SECRET());
-        if (decoded.stage !== "otp" || !decoded.client_user_id) return null;
+        if (decoded.stage !== "otp") return null;
+        if (decoded.decoy === true) return decoded;
+        if (!decoded.client_user_id) return null;
         return decoded;
     } catch (e) {
         return null;
@@ -412,7 +442,10 @@ router.post("/code", codeLimiter, async (req, res) => {
     const remember = req.body?.remember === undefined ? true : Boolean(req.body.remember);
     const mobile = Boolean(req.body?.mobile);
 
+    // The same shape as the real answer, challenge included. See
+    // decoyChallenge above: without it, the missing field was the tell.
     const quiet = {
+        challenge: decoyChallenge(),
         sentTo: email ? maskEmail(email) : "your email address",
         expiresInMinutes: OTP_TTL_MINUTES,
     };
@@ -449,6 +482,11 @@ router.post("/code", codeLimiter, async (req, res) => {
 router.post("/code/resend", codeLimiter, async (req, res) => {
     const decoded = readChallenge(req.body?.challenge);
     if (!decoded) return res.status(400).json({ message: "Start again from the sign-in screen." });
+
+    // Nobody to resend to, and the answer is the one a real resend gives.
+    if (decoded.decoy === true) {
+        return res.json({ sentTo: "your email address", expiresInMinutes: OTP_TTL_MINUTES });
+    }
 
     try {
         const user = await userById(decoded.client_user_id);
@@ -530,6 +568,13 @@ router.post("/code/verify", codeLimiter, async (req, res) => {
     const code = String(req.body?.code || "").replace(/\D/g, "");
 
     if (!decoded || code.length !== 6) {
+        return res.status(400).json({ message: CODE_FAILED });
+    }
+
+    // A challenge handed to an address no account answers to. It fails
+    // here, as a wrong code, with the same words and after the same work.
+    if (decoded.decoy === true) {
+        burnSameTime(code);
         return res.status(400).json({ message: CODE_FAILED });
     }
 
@@ -721,7 +766,28 @@ router.post("/password", passwordLimiter, async (req, res) => {
 // signing out whoever else used this browser.
 //
 // No session required: somebody holding a dead cookie still needs it gone.
-router.post("/logout", (req, res) => {
+// A SESSION IS REQUIRED, because this now does something: it writes the
+// moment the person signed out, and the gate refuses every token issued
+// before it. Something that cuts sessions cannot be open to an unsigned
+// caller. verifyClient clears a stale cookie on its way to the 401, so
+// nobody is left holding one.
+router.post("/logout", verifyClient, async (req, res) => {
+    // THIS BROWSER ONLY. The phone stays signed in, which is what
+    // everybody means by signing out of a borrowed laptop.
+    const done = await signout.signOut(req.actor, req.session_token || {});
+    clearClientSession(res);
+    res.json({ ok: true, scope: done.named ? "this-browser" : "cookies-only" });
+});
+
+// ── POST /logout-all ─────────────────────────────────────────────────────
+// Every session this client has, anywhere, ended at once. The twin of the
+// staff route of the same name, and the button sits in the same place on
+// My profile.
+router.post("/logout-all", verifyClient, async (req, res) => {
+    const done = await signout.signOutEverywhere(req.actor);
+    if (!done.ok) {
+        return res.status(503).json({ message: "Could not do that just now. Try again shortly." });
+    }
     clearClientSession(res);
     res.json({ ok: true });
 });

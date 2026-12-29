@@ -5,7 +5,12 @@
 //  team", each row a face with a dot, the person's side, their status
 //  message and the time it is where they are. On the right, the person's own
 //  card: Status, Status message, Time zone (shown to your team),
-//  Notifications, Change password, Sign out.
+//  Notifications, Change password, Sign out of all devices, Sign out.
+//
+//  TWO WAYS OUT, AND THEY ARE NOT THE SAME SIZE. Sign out ends this
+//  browser and leaves the phone in your pocket signed in. Sign out of all
+//  devices ends everything, asks first, and is the one for a laptop you
+//  have handed back.
 //
 //  NOTHING ON THE LEFT IS A DECISION. Every row arrives from the server
 //  already scoped to the workspaces this person is in, and a client is sent
@@ -19,7 +24,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-    FiBell, FiCheck, FiClock, FiKey, FiLogOut, FiMessageSquare, FiShield, FiUsers,
+    FiBell, FiCheck, FiClock, FiKey, FiLogOut, FiMessageSquare, FiShield,
+    FiSmartphone, FiUsers,
 } from "react-icons/fi";
 import { api } from "../api";
 import Avatar from "../chat/Avatar";
@@ -75,6 +81,13 @@ export default function People() {
     const [forgetting, setForgetting] = useState(false);
     const [forgot, setForgot] = useState(false);
 
+    // "Sign out of all devices." Sign out at the bottom of this card ends
+    // THIS browser and nothing else, which is what people mean by it. This
+    // is the other thing they sometimes mean: a phone left somewhere, a
+    // laptop handed back, a password they have just changed. It ends every
+    // session they have, including this one, so it asks first.
+    const [endingAll, setEndingAll] = useState(false);
+
     async function forgetTrusted() {
         const yes = await dzConfirm({
             title: "Ask for a code at the next sign-in?",
@@ -95,6 +108,34 @@ export default function People() {
             setForgetting(false);
         }
     }
+    async function signOutEverywhere() {
+        const yes = await dzConfirm({
+            title: "Sign out of dChat everywhere?",
+            message: "Every browser and phone you are signed in to dChat on will be"
+                + " signed out, including this one. Your other Dolluz apps are not"
+                + " affected, and nothing you have sent is removed.",
+            confirmLabel: "Sign out everywhere",
+            danger: true,
+        });
+        if (!yes) return;
+
+        setEndingAll(true);
+        try {
+            await api.post(
+                viewer && viewer.kind === "client"
+                    ? "/api/v1/client/logout-all"
+                    : "/api/v1/login/logout-all"
+            );
+            // The server has already cleared this browser's cookies. signOut
+            // puts the screen back to sign-in; its own call fails on a
+            // session that has just ended, which it is written to ignore.
+            await signOut();
+        } catch (e) {
+            setProblem(e.message || "Could not do that just now.");
+            setEndingAll(false);
+        }
+    }
+
     const [teams, setTeams] = useState([]);
     const [me, setMe] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -377,9 +418,30 @@ export default function People() {
                             </>
                         )}
 
+                        {/* EVERYBODY, staff and client both. A client signs
+                            in on a phone and a laptop like anybody else, so
+                            the button that reaches both is theirs too. */}
+                        <button
+                            type="button"
+                            className="dz-people-link"
+                            disabled={endingAll}
+                            title="End every dChat session you have, on every device"
+                            onClick={signOutEverywhere}
+                        >
+                            <FiSmartphone aria-hidden="true" />
+                            {endingAll ? "Signing out everywhere..." : "Sign out of all devices"}
+                        </button>
+                        <p className="dz-people-note">
+                            Signs you out of dChat on every browser and phone,
+                            this one included. Use it if you have left yourself
+                            signed in somewhere you cannot reach.
+                        </p>
+
                         <button
                             type="button"
                             className="dz-people-link dz-people-out"
+                            disabled={endingAll}
+                            title="End this browser's session. Your other devices stay signed in."
                             onClick={signOut}
                         >
                             <FiLogOut aria-hidden="true" />

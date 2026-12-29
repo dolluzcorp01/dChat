@@ -54,4 +54,48 @@ function toMembers(memberKeys, event, payload) {
     return true;
 }
 
-module.exports = { set, toTeam, toMembers, isAttached: () => Boolean(attached) };
+// Every connection one person has, told why and then closed. Used by the
+// sign-out, which must not leave a socket listening in another tab after
+// the token behind it has been cut. The sweep would catch it inside a
+// minute anyway; this is the same thing without the wait.
+//
+// It takes a member key, like toMembers, so the room it reaches is the one
+// the gateway built from that person's own actor and nothing else.
+// With a session name in `only`, it reaches the connections of THAT
+// session and leaves the person's other browsers alone. That is what the
+// quiet Sign out needs: one browser out, the desk upstairs untouched.
+// Without one, every connection that person has.
+function endFor(memberKey, message, only = null) {
+    if (!attached) return false;
+    if (typeof memberKey !== "string" || !memberKey) return false;
+
+    const room = `user:${memberKey}`;
+
+    if (!only || !only.sid) {
+        attached.io.to(room).emit("session:ended", { message });
+        // After the telling, not before: a socket disconnected first would
+        // never receive the sentence that explains it.
+        attached.io.in(room).disconnectSockets(true);
+        return true;
+    }
+
+    // One session. The name is on the socket because the handshake read it
+    // off the same token the browser is using, so this cannot reach a
+    // connection whose right to be closed has not been established.
+    //
+    // Asynchronous, and deliberately not waited for: the sweep is the
+    // guarantee and this is the hurry. A socket missed here is gone within
+    // the minute anyway.
+    attached.io.in(room).fetchSockets().then((sockets) => {
+        for (const socket of sockets) {
+            const principal = socket.data && socket.data.principal;
+            if (!principal || principal.sid !== only.sid) continue;
+            socket.emit("session:ended", { message });
+            socket.disconnect(true);
+        }
+    }).catch(() => {});
+
+    return true;
+}
+
+module.exports = { set, toTeam, toMembers, endFor, isAttached: () => Boolean(attached) };

@@ -56,6 +56,8 @@ const { rateLimit } = require("express-rate-limit");
 const dadmin = require("../../server/auth/dadmin");
 const sessionGate = require("../../server/auth/session");
 const clientToken = require("../../server/auth/client_token");
+const deviceTrust = require("../../server/auth/device_trust");
+const signout = require("../../server/auth/signout");
 const attempts = require("./utils/login_attempts");
 const { sendTemplate, forLog } = require("./utils/mailer");
 const settings = require("./utils/settings");
@@ -231,6 +233,12 @@ function ownCookieOptions(remember, days = SESSION_DAYS_FALLBACK) {
 // shortening the setting cannot throw anybody out where they are sitting.
 // Cutting somebody off now is a revoke, which is a different thing and
 // bites within a minute.
+// THE SESSION'S OWN NAME. 24 random bytes, base64url, which is the 32
+// characters session_revoked.sid is sized for. It is what makes Sign out
+// mean THIS BROWSER: the name goes on the ended list and the gate refuses
+// that one session, leaving the same person's other browsers alone.
+const newSid = () => crypto.randomBytes(24).toString("base64url");
+
 async function issueSession(res, emp_id, remember) {
     let days = SESSION_DAYS_FALLBACK;
     try {
@@ -238,11 +246,24 @@ async function issueSession(res, emp_id, remember) {
     } catch (e) {
         console.error("session length read failed, using the shipped value:", e.message);
     }
-    const token = jwt.sign({ emp_id }, JWT_SECRET, { expiresIn: `${days}d` });
-    res.cookie("dChat_token", token, ownCookieOptions(remember, days));
+
+    // TWO TOKENS, AND THE DIFFERENCE IS ONE CLAIM.
+    //
+    // dChat's own cookie carries the session name. The shared portal
+    // cookie does NOT: it is written exactly as Inside D writes it, payload
+    // included, and that is the one piece of coupling in this app. Adding a
+    // claim to a token four other apps read is not dChat's call to make.
+    //
+    // Which one dChat reads is settled: principalFromCookies takes
+    // dChat_token first, so a dChat session always has its name.
+    const sid = newSid();
+    const own = jwt.sign({ emp_id, sid }, JWT_SECRET, { expiresIn: `${days}d` });
+    const portal = jwt.sign({ emp_id }, JWT_SECRET, { expiresIn: `${days}d` });
+
+    res.cookie("dChat_token", own, ownCookieOptions(remember, days));
     // The shared portal cookie carries no maxAge and never has: it lasts
     // as long as the browser is open, whatever the token inside says.
-    res.cookie("dolluzcorp_token", token, portalCookieOptions());
+    res.cookie("dolluzcorp_token", portal, portalCookieOptions());
 }
 
 function clearSession(res) {
@@ -313,7 +334,18 @@ function principalFromCookies(cookies) {
         return { error: { status: 401, message: sessionGate.SESSION_OVER, clear: true } };
     }
 
-    return { principal: { kind: "employee", id: decoded.emp_id, iat: decoded.iat } };
+    return {
+        principal: {
+            kind: "employee",
+            id: decoded.emp_id,
+            iat: decoded.iat,
+            // Undefined on a token handed out before sessions had names,
+            // and on the shared portal cookie. The gate reads it only when
+            // it is there, so neither case is refused.
+            sid: decoded.sid,
+            exp: decoded.exp,
+        },
+    };
 }
 
 // Cookie to allowed actor, in one call. Used by verifyJWT below and by
@@ -321,7 +353,11 @@ function principalFromCookies(cookies) {
 async function resolveSession(req) {
     const read = principalFromCookies(req.cookies);
     if (read.error) return { ok: false, ...read.error };
-    return sessionGate.gate(read.principal);
+    const decision = await sessionGate.gate(read.principal);
+    // The principal travels with the answer so a route can know WHICH
+    // session it is serving, not only whose. Sign out is the one that
+    // needs it: it ends this browser's session by name.
+    return { ...decision, principal: read.principal };
 }
 
 // Exported for every later route and for the socket gateway.
@@ -333,6 +369,12 @@ function verifyJWT(req, res, next) {
         }
         req.actor = s.actor;
         req.emp_id = s.actor.emp_id;
+        // The name and expiry of the session this request came in on.
+        // Empty on a token handed out before sessions had names.
+        req.session_token = {
+            sid: s.principal && s.principal.sid,
+            exp: s.principal && s.principal.exp,
+        };
         // The caller's teams, read on this request and not a moment earlier.
         // Every scoped query uses this rather than asking again, so one
         // request cannot see two different team lists part way through.
@@ -385,10 +427,51 @@ function challengeFor(emp_id, remember) {
     );
 }
 
+// THE DECOY. An address nobody has an account for is handed one of these
+// instead of nothing at all.
+//
+// WHY. The words were already identical for a stranger and for a real
+// employee, but the SHAPE was not: a real one came back with a challenge
+// in it and a stranger's did not, so anybody could tell a live dChat
+// address from a made-up one by looking for that one field. Found in the
+// security review of 29 December.
+//
+// It is signed the same way and has the same shape, and it carries no
+// employee id, so there is nothing in it to use. Presented to the verify
+// step it fails exactly as a wrong code does, with the same words and the
+// same status, after the same bcrypt comparison so it takes the same time.
+function decoyChallenge() {
+    return jwt.sign(
+        { decoy: true, app: dadmin.APP_KEY, stage: "otp" },
+        JWT_SECRET,
+        { expiresIn: CHALLENGE_TTL }
+    );
+}
+
+// A bcrypt comparison against a hash of nothing anybody has. Burned so the
+// decoy path costs what the real one costs rather than answering early,
+// which would put back the difference the decoy is there to remove.
+const NOBODY_HASH = bcrypt.hashSync(crypto.randomBytes(18).toString("base64url"), 10);
+
+function burnSameTime(code) {
+    try {
+        bcrypt.compareSync(String(code || ""), NOBODY_HASH);
+    } catch (e) {
+        // Nothing to do and nothing to say: the comparison exists only for
+        // the time it takes.
+    }
+}
+
 function readChallenge(token) {
     try {
         const decoded = jwt.verify(token, JWT_SECRET);
-        if (decoded.stage !== "otp" || decoded.app !== dadmin.APP_KEY || !decoded.emp_id) return null;
+        if (decoded.stage !== "otp" || decoded.app !== dadmin.APP_KEY) return null;
+        // A decoy is a real, valid challenge that names nobody. It is
+        // returned so the verify step can fail it like a wrong code
+        // rather than like an expired sign-in, which would be the tell
+        // all over again.
+        if (decoded.decoy === true) return decoded;
+        if (!decoded.emp_id) return null;
         return decoded;
     } catch (e) {
         return null;
@@ -446,7 +529,12 @@ router.post("/password", signInLimiter, async (req, res) => {
         await attempts.clear(email);
 
         const config = await dadmin.loginConfig();
-        const trusted = await dadmin.hasValidTrust(actor.emp_id);
+        // THIS BROWSER, not this person. The cookie names the browser and
+        // the row has to match both; no cookie means no trust and a code
+        // is sent. See server/auth/device_trust.js.
+        const trusted = await deviceTrust.isTrusted(
+            actor.emp_id, deviceTrust.idFromCookies(req.cookies)
+        );
 
         if (config.two_factor_enabled !== 1 || trusted) {
             // SAID OUT LOUD, because "no code arrived" and "no code was
@@ -454,7 +542,7 @@ router.post("/password", signInLimiter, async (req, res) => {
             console.log(`🔑 ${forLog(actor.email)} signed in without a code: `
                 + (config.two_factor_enabled !== 1
                     ? "two factor is switched off for dChat in login_app_config."
-                    : "this browser is on the trusted list, so no code is sent."));
+                    : "this browser is on its own trusted list, so no code is sent."));
             await issueSession(res, actor.emp_id, remember);
             return res.json({ stage: "signed-in" });
         }
@@ -485,6 +573,13 @@ router.post("/code/verify", codeLimiter, async (req, res) => {
 
     const code = typeof req.body?.code === "string" ? req.body.code.trim() : "";
     if (!/^\d{6}$/.test(code)) {
+        return res.status(401).json({ message: CODE_FAILED });
+    }
+
+    // A challenge handed to an address nobody has an account for. It fails
+    // here, as a wrong code, with the same words and after the same work.
+    if (decoded.decoy === true) {
+        burnSameTime(code);
         return res.status(401).json({ message: CODE_FAILED });
     }
 
@@ -526,7 +621,10 @@ router.post("/code/verify", codeLimiter, async (req, res) => {
 
         if (req.body?.trustDevice) {
             const config = await dadmin.loginConfig();
-            await dadmin.grantTrust(actor.emp_id, config.trust_days);
+            // The browser names itself here and nowhere else: the cookie is
+            // written on the way out and the row stores only its hash.
+            const deviceId = deviceTrust.nameThisBrowser(req, res);
+            await deviceTrust.trust(actor.emp_id, deviceId, config.trust_days);
         }
 
         await attempts.clear(actor.email);
@@ -543,6 +641,11 @@ router.post("/code/resend", codeLimiter, async (req, res) => {
     const decoded = readChallenge(req.body?.challenge);
     if (!decoded) {
         return res.status(401).json({ message: "That sign-in has expired. Start again." });
+    }
+
+    // Nobody to resend to, and the answer is the one a real resend gives.
+    if (decoded.decoy === true) {
+        return res.json({ sentTo: "your work address", expiresInMinutes: OTP_TTL_MINUTES });
     }
 
     try {
@@ -591,7 +694,12 @@ router.post("/code/request", codeLimiter, async (req, res) => {
     if (!isText(email, 255)) {
         console.log("🔑 code requested with no usable address. Nothing sent, and the screen"
             + " says the same as it would to anybody.");
-        return res.json({ stage: "code", sentTo: "your work address", expiresInMinutes: OTP_TTL_MINUTES });
+        return res.json({
+            stage: "code",
+            challenge: decoyChallenge(),
+            sentTo: "your work address",
+            expiresInMinutes: OTP_TTL_MINUTES,
+        });
     }
 
     const lock = await attempts.check(email);
@@ -622,7 +730,12 @@ router.post("/code/request", codeLimiter, async (req, res) => {
                 + " employee: no such address in Manage Employees, or dChat is switched off"
                 + " for them in Access Center, or they are deactivated or revoked."
                 + " NOTHING WAS EMAILED. The screen is told the same thing either way.");
-            return res.json({ stage: "code", sentTo: maskEmail(email), expiresInMinutes: OTP_TTL_MINUTES });
+            return res.json({
+                stage: "code",
+                challenge: decoyChallenge(),
+                sentTo: maskEmail(email),
+                expiresInMinutes: OTP_TTL_MINUTES,
+            });
         }
 
         const sentTo = await issueCode(actor);
@@ -841,10 +954,23 @@ router.post("/me/forget-trusted", verifyJWT, async (req, res) => {
         });
     }
     try {
-        await dadmin.clearTrust(req.actor.emp_id);
-        console.log(`🔑 ${forLog(req.actor.email)} asked dChat to forget their trusted browsers.`
-            + " The next dChat sign-in will email a code.");
-        res.json({ ok: true });
+        // ALL OF THEM, which is what the button says: every browser this
+        // person has ever trusted, not the one they are sitting at. The
+        // usual reason to press it is a laptop that is no longer theirs.
+        const forgotten = await deviceTrust.forgetAll(req.actor.emp_id);
+
+        // And the browser in front of them stops claiming to be a browser
+        // dChat has seen before, so the next sign-in here is a new one too.
+        deviceTrust.forgetThisBrowser(res);
+
+        // The old shared row, from before trust was per browser. Nothing
+        // reads it any more, but leaving it behind would mean a row that
+        // says "trusted" outliving the press of a button that says forget.
+        await dadmin.clearTrust(req.actor.emp_id).catch(() => {});
+
+        console.log(`🔑 ${forLog(req.actor.email)} asked dChat to forget their trusted browsers`
+            + ` (${forgotten}). The next dChat sign-in will email a code.`);
+        res.json({ ok: true, forgotten });
     } catch (e) {
         console.error("forget trusted devices failed:", e.message);
         res.status(503).json({ message: "Could not do that just now. Try again shortly." });
@@ -859,8 +985,47 @@ router.post("/me/forget-trusted", verifyJWT, async (req, res) => {
 // No session is required to call it. Somebody holding a cookie that is
 // already dead still needs it cleared, and refusing them would leave it in
 // the browser.
-router.post("/logout", (req, res) => {
+// A SESSION IS REQUIRED, because this now does something: it writes the
+// moment the person signed out, and the gate refuses every token issued
+// before it. Something that cuts sessions cannot be open to an unsigned
+// caller.
+//
+// Nobody is left holding a dead cookie by that. verifyJWT clears the
+// cookies itself on a session it refuses, so a stale one is cleared on the
+// way to the 401 and the browser ends up in the same state either way.
+router.post("/logout", verifyJWT, async (req, res) => {
+    // The record first, then the cookies. The other way round would leave a
+    // moment where the browser is signed out and the token is not, which is
+    // the exact gap this closes.
+    //
+    // THIS BROWSER ONLY. The session's own name comes off the token this
+    // request arrived with, so the desk upstairs stays signed in.
+    const done = await signout.signOut(req.actor, req.session_token || {});
     clearSession(res);
+    res.json({ ok: true, scope: done.named ? "this-browser" : "cookies-only" });
+});
+
+// ── POST /logout-all ─────────────────────────────────────────────────────
+// WHAT SIGN OUT USED TO DO, and now a button of its own on My profile,
+// next to Forget trusted browsers. Every session this person has, on every
+// device, ends at once: the stamp is compared against the issue time of
+// every token they hold, so one that is sitting in a drawer is as dead as
+// the one in front of them.
+//
+// It serves clients too. verifyJWT resolves either kind, and the helper
+// writes to whichever stamp belongs to them.
+router.post("/logout-all", verifyJWT, async (req, res) => {
+    const done = await signout.signOutEverywhere(req.actor);
+    if (!done.ok) {
+        return res.status(503).json({ message: "Could not do that just now. Try again shortly." });
+    }
+
+    // The browser that asked is signed out like all the others, so its
+    // cookies go with it rather than being left to fail on the next call.
+    clearSession(res);
+
+    const who = req.actor.kind === "client" ? req.actor.email : req.actor.email;
+    console.log(`🔑 ${forLog(who)} signed out of every device.`);
     res.json({ ok: true });
 });
 

@@ -14,6 +14,7 @@
 //  nothing else, and neither can mint a token for the other side.
 // ============================================================================
 
+const crypto = require("crypto");
 const jwt = require("jsonwebtoken");
 
 const COOKIE = "dChat_client_token";
@@ -60,6 +61,12 @@ function cookieOptions(remember, days) {
 // ASYNC, because the length is asked for rather than known. A token
 // already issued is never reissued, so changing the setting applies to
 // new sign-ins and throws nobody out where they are sitting.
+// THE SESSION'S OWN NAME, exactly as the staff side writes one: 24 random
+// bytes, base64url, 32 characters, which is what session_revoked.sid
+// holds. It is what makes Sign out mean THIS BROWSER rather than every
+// browser the person owns.
+const newSid = () => crypto.randomBytes(24).toString("base64url");
+
 async function issue(res, clientUserId, { remember = true, mobile = false } = {}) {
     let days = mobile ? MOBILE_DAYS : WEB_DAYS;
     try {
@@ -69,7 +76,7 @@ async function issue(res, clientUserId, { remember = true, mobile = false } = {}
         console.error("session length read failed, using the shipped value:", e.message);
     }
     const token = jwt.sign(
-        { client_user_id: clientUserId, aud: AUDIENCE },
+        { client_user_id: clientUserId, aud: AUDIENCE, sid: newSid() },
         secret(),
         { expiresIn: `${days}d` }
     );
@@ -105,7 +112,16 @@ function principalFromCookies(cookies) {
         return { error: { status: 401, message: "Your session has ended. Sign in again.", clear: true } };
     }
 
-    return { principal: { kind: "client", id: decoded.client_user_id, iat: decoded.iat } };
+    return {
+        principal: {
+            kind: "client",
+            id: decoded.client_user_id,
+            iat: decoded.iat,
+            // Undefined on a token handed out before sessions had names.
+            sid: decoded.sid,
+            exp: decoded.exp,
+        },
+    };
 }
 
 module.exports = {

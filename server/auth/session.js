@@ -14,10 +14,17 @@
 //  they are reading. So the token is only ever used to learn an id, and
 //  everything that matters is asked again, of the directory, now.
 //
-//  THREE QUESTIONS, EVERY TIME:
+//  FIVE QUESTIONS, EVERY TIME:
 //    1. Has a session revoke happened since this token was issued?
-//    2. Is this person still live and still allowed dChat?
-//    3. Which teams are they in at this moment?
+//    2. Has THIS SESSION been signed out? Every token handed out carries a
+//       name of its own, and pressing Sign out puts that one name on the
+//       ended list. The same person's other browser is untouched.
+//    3. Has this person signed out of ALL DEVICES since this token was
+//       issued? That is the separate, louder button, and it is a stamp
+//       rather than a name because it has to reach sessions nobody is
+//       holding.
+//    4. Is this person still live and still allowed dChat?
+//    5. Which teams are they in at this moment?
 //
 //  FAILS CLOSED. Every path that cannot get an answer refuses. A database
 //  that is briefly unreachable means "try again shortly", never "let them in
@@ -25,6 +32,7 @@
 // ============================================================================
 
 const dadmin = require("./dadmin");
+const signout = require("./signout");
 const getDBConnection = require("../../config/db");
 const { teamIdsFor } = require("../../src/backend_routes/utils/teams");
 
@@ -65,6 +73,10 @@ const cannotCheck = () => ({
 const ENDED_BY_ADMIN = "Your session was ended by an administrator.";
 const ACCESS_OFF = "Your dChat access has been switched off.";
 const SESSION_OVER = "Your session has ended. Sign in again.";
+// Pressing Sign out ends every session that person has, so the next
+// request from another tab lands here. It says what happened rather than
+// reading as a fault.
+const SIGNED_OUT_ALREADY = "You signed out. Sign in again to carry on.";
 
 // ── Staff ────────────────────────────────────────────────────────────────
 async function gateEmployee(principal) {
@@ -85,7 +97,25 @@ async function gateEmployee(principal) {
         return deny(ENDED_BY_ADMIN, "revoked");
     }
 
-    // 2. Still live, still allowed.
+    // 2. This one session.
+    if (principal.sid && await signout.isSessionEnded(principal.sid)) {
+        return deny(SIGNED_OUT_ALREADY, "signed-out");
+    }
+
+    // 3. Their own sign-out, everywhere.
+    //
+    // dChat's own stamp, in dChat's own database, written when they press
+    // Sign out. Read with the same rule as the revoke above and to the
+    // same millisecond, so a token issued and a sign-out pressed inside
+    // the same second cannot pass each other. A failure throws, and the
+    // caller turns that into "try again shortly" rather than letting a
+    // signed-out token through because a query did not answer.
+    const signedOutSec = await signout.cutAtSeconds(principal.id);
+    if (signedOutSec !== null && principal.iat && signedOutSec > principal.iat) {
+        return deny(SIGNED_OUT_ALREADY, "signed-out");
+    }
+
+    // 4. Still live, still allowed.
     //
     // liveEmployee is the access rule in one place: the row exists, is not
     // deleted, is active, and app_dChat is on. Deactivating somebody in
@@ -93,7 +123,7 @@ async function gateEmployee(principal) {
     const actor = await dadmin.liveEmployee(principal.id);
     if (!actor) return deny(ACCESS_OFF, "no-access");
 
-    // 3. Teams.
+    // 5. Teams.
     const teams = await teamIdsFor({ kind: "employee", id: principal.id });
 
     return allow(actor, teams);
@@ -121,6 +151,12 @@ async function gateClient(principal) {
 
     const row = rows[0];
     if (!row || row.deleted_time) return deny(ACCESS_OFF, "no-access");
+
+    // This one session, exactly as for an employee. A client signs in on a
+    // phone and a laptop like anybody else.
+    if (principal.sid && await signout.isSessionEnded(principal.sid)) {
+        return deny(SIGNED_OUT_ALREADY, "signed-out");
+    }
 
     // 'invited' means they have not finished setting up, 'deactivated' and
     // 'blocked' both mean out. Only 'active' is in, and naming the one that
@@ -175,6 +211,7 @@ async function gate(principal) {
 
 module.exports = {
     gate,
+    SIGNED_OUT_ALREADY,
     ENDED_BY_ADMIN,
     ACCESS_OFF,
     SESSION_OVER,
