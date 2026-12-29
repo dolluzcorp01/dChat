@@ -1,0 +1,393 @@
+// ============================================================================
+//  PEOPLE, AND MY PROFILE. F1 page 6, drawn the way sir's screen draws it.
+//
+//  Two columns. On the left, one list per workspace, headed "Your <client>
+//  team", each row a face with a dot, the person's side, their status
+//  message and the time it is where they are. On the right, the person's own
+//  card: Status, Status message, Time zone (shown to your team),
+//  Notifications, Change password, Sign out.
+//
+//  NOTHING ON THE LEFT IS A DECISION. Every row arrives from the server
+//  already scoped to the workspaces this person is in, and a client is sent
+//  a dot and nothing else. The screen cannot leak what it was never given.
+//
+//  THE TIME ZONE IS A REPORT, NOT A CHOOSER. It is whatever this person's
+//  browser last told the server, rewritten on every connection, so there is
+//  nothing here to pick. The screen says that out loud rather than offering
+//  a dropdown that would silently lose whatever somebody set.
+// ============================================================================
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+    FiBell, FiCheck, FiClock, FiKey, FiLogOut, FiMessageSquare, FiShield, FiUsers,
+} from "react-icons/fi";
+import { api } from "../api";
+import Avatar from "../chat/Avatar";
+import { getSocket } from "../realtime";
+import { useSession } from "../session";
+import { dzConfirm } from "../ui/Confirm";
+import "./People.css";
+
+const CHOICES = [
+    { key: "auto", label: "Online" },
+    { key: "away", label: "Away" },
+    { key: "dnd", label: "Do not disturb - 1 hour" },
+];
+
+const SWITCHES = [
+    { key: "notify_browser", label: "Browser notifications" },
+    {
+        key: "notify_unread_email",
+        label: "Email me if a mention or DM is unread for 15 min",
+    },
+    { key: "notify_escalations", label: "Escalation updates" },
+];
+
+const MAX_SAID = 80;
+
+function Row({ person }) {
+    const bits = [person.side];
+    const dot = { online: "Online", away: "Away", dnd: "Do not disturb" }[person.status];
+    if (dot) bits.push(dot);
+    if (person.their_time) bits.push(person.their_time);
+    return (
+        <li className="dz-person">
+            <Avatar name={person.name} seed={person.member_key} status={person.status} size={36} />
+            <span className="dz-person-text">
+                <span className="dz-person-name">{person.name}</span>
+                <span className="dz-person-sub">{bits.join(" - ")}</span>
+                {person.status_message && (
+                    <span className="dz-person-said">{person.status_message}</span>
+                )}
+            </span>
+        </li>
+    );
+}
+
+export default function People() {
+    const { viewer, signOut } = useSession();
+
+    // "Ask me for a code again." Ticking "trust this device" after a code
+    // means the next sign-in skips the code step and sends no email, and
+    // until now there was no way back from that inside dChat. Employees
+    // only: a client is asked for a code every time and has nothing to
+    // forget.
+    const [forgetting, setForgetting] = useState(false);
+    const [forgot, setForgot] = useState(false);
+
+    async function forgetTrusted() {
+        const yes = await dzConfirm({
+            title: "Ask for a code at the next sign-in?",
+            message: "This browser is trusted, so dChat signs you straight in without"
+                + " emailing a code. Forgetting it means the next sign-in emails one"
+                + " again. You stay signed in now, and your other Dolluz apps are"
+                + " not affected.",
+            confirmLabel: "Forget this browser",
+        });
+        if (!yes) return;
+        setForgetting(true);
+        try {
+            await api.post("/api/v1/login/me/forget-trusted");
+            setForgot(true);
+        } catch (e) {
+            setProblem(e.message || "Could not do that just now.");
+        } finally {
+            setForgetting(false);
+        }
+    }
+    const [teams, setTeams] = useState([]);
+    const [me, setMe] = useState(null);
+    const [loading, setLoading] = useState(true);
+    const [problem, setProblem] = useState("");
+    const [said, setSaid] = useState("");
+    const [saving, setSaving] = useState(false);
+    const [saved, setSaved] = useState(false);
+    const typed = useRef(false);
+
+    const load = useCallback(async () => {
+        try {
+            const answer = await api.get("/api/v1/people");
+            setTeams(answer.teams || []);
+            setMe(answer.me || null);
+            if (!typed.current) setSaid((answer.me && answer.me.status_message) || "");
+            setProblem("");
+        } catch (e) {
+            setProblem(e.message || "That did not load.");
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useEffect(() => { load(); }, [load]);
+
+    // A dot that moves while this screen is open moves here too, and so does
+    // somebody else's status message. The row is patched in place rather
+    // than the whole list reloaded: a list that flickered every time anybody
+    // opened a laptop would be unreadable.
+    useEffect(() => {
+        const socket = typeof getSocket === "function" ? getSocket() : null;
+        if (!socket || typeof socket.on !== "function") return undefined;
+        const onPresence = (detail) => {
+            if (!detail || !detail.member_key) return;
+            setTeams((was) => was.map((team) => ({
+                ...team,
+                people: team.people.map((p) => (
+                    p.member_key === detail.member_key
+                        ? {
+                            ...p,
+                            status: detail.status || p.status,
+                            status_message: detail.status_message !== undefined
+                                ? detail.status_message
+                                : p.status_message,
+                        }
+                        : p
+                )),
+            })));
+        };
+        socket.on("presence:changed", onPresence);
+        return () => { socket.off("presence:changed", onPresence); };
+    }, []);
+
+    const save = useCallback(async (patch) => {
+        setSaving(true);
+        setProblem("");
+        try {
+            const answer = await api.patch("/api/v1/people/me", patch);
+            setMe(answer.me || null);
+            setSaved(true);
+            window.setTimeout(() => setSaved(false), 1800);
+        } catch (e) {
+            setProblem(e.message || "That did not save.");
+        } finally {
+            setSaving(false);
+        }
+    }, []);
+
+    if (loading) {
+        return (
+            <div className="dz-page dz-people">
+                <p className="dz-people-empty">Loading the people on your teams...</p>
+            </div>
+        );
+    }
+
+    const nobody = !teams.some((t) => (t.people || []).length);
+    const dirty = me ? said.trim() !== (me.status_message || "") : false;
+
+    return (
+        <div className="dz-page dz-people">
+            <header className="dz-page-head">
+                <h1 className="dz-page-title">People</h1>
+                <p className="dz-page-summary">
+                    The people on your teams, and your own status.
+                </p>
+            </header>
+
+            {problem && <p className="dz-people-problem">{problem}</p>}
+
+            <div className="dz-people-split">
+                <section className="dz-people-teams">
+                    {nobody && (
+                        <p className="dz-people-empty">
+                            Nobody else is on your teams yet.
+                        </p>
+                    )}
+                    {teams.map((team) => (
+                        <div className="dz-people-team" key={team.team_id}>
+                            <h2 className="dz-people-heading">
+                                <FiUsers aria-hidden="true" />
+                                {team.heading}
+                            </h2>
+                            {(team.people || []).length === 0 ? (
+                                <p className="dz-people-empty">
+                                    You are the only person in this workspace so far.
+                                </p>
+                            ) : (
+                                <ul className="dz-people-list">
+                                    {team.people.map((p) => (
+                                        <Row key={`${team.team_id}:${p.member_key}`} person={p} />
+                                    ))}
+                                </ul>
+                            )}
+                        </div>
+                    ))}
+                    <p className="dz-people-foot">
+                        You see an online or away dot only. Your Dolluz admin manages
+                        who is on your team.
+                    </p>
+                </section>
+
+                <aside className="dz-people-me">
+                    <h2 className="dz-people-me-title">My profile</h2>
+                    {me && (
+                        <div className="dz-people-me-head">
+                            <Avatar name={me.name} seed={me.member_key} size={44} />
+                            <span className="dz-person-text">
+                                <span className="dz-person-name">{me.name}</span>
+                                <span className="dz-person-sub">{me.org || me.email}</span>
+                            </span>
+                        </div>
+                    )}
+
+                    <div className="dz-people-card">
+                        <h3 className="dz-people-card-title">
+                            <FiMessageSquare aria-hidden="true" />
+                            Status
+                        </h3>
+                        <div className="dz-people-choices">
+                            {CHOICES.map((c) => (
+                                <button
+                                    type="button"
+                                    key={c.key}
+                                    className={`dz-people-choice${me && me.choice === c.key ? " is-on" : ""}`}
+                                    disabled={saving}
+                                    onClick={() => save({ choice: c.key })}
+                                >
+                                    <span className={`dz-people-dot is-${c.key}`} aria-hidden="true" />
+                                    {c.label}
+                                    {me && me.choice === c.key && <FiCheck aria-hidden="true" />}
+                                </button>
+                            ))}
+                        </div>
+                        {me && me.choice === "dnd" && me.dnd_until_ms > Date.now() && (
+                            <p className="dz-people-note">
+                                Do not disturb runs for an hour, then your dot goes back
+                                to what you are actually doing.
+                            </p>
+                        )}
+                    </div>
+
+                    <div className="dz-people-card">
+                        <h3 className="dz-people-card-title">Status message</h3>
+                        <input
+                            className="dz-people-input"
+                            type="text"
+                            maxLength={MAX_SAID}
+                            value={said}
+                            placeholder="In a review until 4"
+                            onChange={(e) => { typed.current = true; setSaid(e.target.value); }}
+                        />
+                        <div className="dz-people-row">
+                            <button
+                                type="button"
+                                className="dz-button dz-button--primary"
+                                disabled={saving || !dirty}
+                                title={
+                                    saving ? "Saving" : (!dirty ? "Nothing changed yet" : "")
+                                }
+                                onClick={() => {
+                                    typed.current = false;
+                                    save({ status_message: said.trim() });
+                                }}
+                            >
+                                Save
+                            </button>
+                            {said && (
+                                <button
+                                    type="button"
+                                    className="dz-button dz-button--quiet"
+                                    disabled={saving}
+                                    onClick={() => {
+                                        typed.current = false;
+                                        setSaid("");
+                                        save({ status_message: "" });
+                                    }}
+                                >
+                                    Clear
+                                </button>
+                            )}
+                            {saved && <span className="dz-people-saved">Saved</span>}
+                        </div>
+                    </div>
+
+                    <div className="dz-people-card">
+                        <h3 className="dz-people-card-title">
+                            <FiClock aria-hidden="true" />
+                            Time zone (shown to your team)
+                        </h3>
+                        <p className="dz-people-zone">
+                            {me && me.zone ? me.zone : "Not known yet"}
+                        </p>
+                        <p className="dz-people-note">
+                            Taken from this device, so your team sees the time where you
+                            are. There is nothing to pick.
+                        </p>
+                    </div>
+
+                    <div className="dz-people-card">
+                        <h3 className="dz-people-card-title">
+                            <FiBell aria-hidden="true" />
+                            Notifications
+                        </h3>
+                        {SWITCHES.map((s) => (
+                            <label className="dz-people-switch" key={s.key}>
+                                <input
+                                    type="checkbox"
+                                    checked={Boolean(me && me[s.key])}
+                                    disabled={saving}
+                                    onChange={(e) => save({ [s.key]: e.target.checked })}
+                                />
+                                <span>{s.label}</span>
+                            </label>
+                        ))}
+                    </div>
+
+                    <div className="dz-people-card">
+                        <a
+                            className="dz-people-link"
+                            href={
+                                process.env.REACT_APP_DADMIN_URL
+                                || "https://dadmin.dolluzcorp.com"
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                        >
+                            <FiKey aria-hidden="true" />
+                            Change password (dAdmin)
+                        </a>
+
+                        {/* EMPLOYEES ONLY. A client is asked for a code at
+                            every sign-in and has no trusted browser to
+                            forget, so the row is not drawn for them at all
+                            rather than drawn and refused. */}
+                        {viewer && viewer.kind !== "client" && (
+                            <>
+                                <button
+                                    type="button"
+                                    className="dz-people-link"
+                                    disabled={forgetting || forgot}
+                                    title={forgot
+                                        ? "Already done. The next sign-in will email a code."
+                                        : "Make the next sign-in email a code again"}
+                                    onClick={forgetTrusted}
+                                >
+                                    <FiShield aria-hidden="true" />
+                                    {forgetting
+                                        ? "Forgetting..."
+                                        : forgot ? "Trusted browsers forgotten" : "Forget trusted devices"}
+                                </button>
+                                <p className="dz-people-note">
+                                    {forgot
+                                        ? "Done. The next time you sign in to dChat we will email"
+                                          + " you a code. You are still signed in now."
+                                        : "If you ticked \"trust this device\", dChat signs you in"
+                                          + " without emailing a code. This asks for one again,"
+                                          + " for dChat only."}
+                                </p>
+                            </>
+                        )}
+
+                        <button
+                            type="button"
+                            className="dz-people-link dz-people-out"
+                            onClick={signOut}
+                        >
+                            <FiLogOut aria-hidden="true" />
+                            Sign out
+                        </button>
+                    </div>
+                </aside>
+            </div>
+        </div>
+    );
+}

@@ -1,0 +1,284 @@
+/* The People page, as F1 page 6 draws it: the team lists on the left and
+   the person's own card on the right, on the warm paper the rest of the app
+   uses. Nothing here is decorative for its own sake - every line on the
+   screen is a line on sir's screen. */
+
+.dz-people {
+    padding: var(--dz-space-5);
+}
+
+.dz-people-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    gap: var(--dz-space-5);
+    align-items: start;
+}
+
+.dz-people-teams {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-4);
+}
+
+.dz-people-team {
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-lg);
+    padding: var(--dz-space-4);
+}
+
+.dz-people-heading {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    margin: 0 0 var(--dz-space-3);
+    font-size: var(--dz-text-md);
+    color: var(--dz-navy);
+}
+
+.dz-people-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.dz-person {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-2) var(--dz-space-2);
+    border-radius: var(--dz-radius-md);
+}
+
+.dz-person + .dz-person {
+    border-top: 1px solid var(--dz-line);
+}
+
+.dz-person-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.dz-person-name {
+    font-size: var(--dz-text-base);
+    color: var(--dz-ink);
+    font-weight: 600;
+}
+
+.dz-person-sub {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-person-said {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-faint);
+    font-style: italic;
+}
+
+.dz-people-empty,
+.dz-people-foot {
+    margin: 0;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-people-foot {
+    color: var(--dz-faint);
+}
+
+.dz-people-problem {
+    margin: 0 0 var(--dz-space-3);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-red-bg);
+    color: var(--dz-red);
+    font-size: var(--dz-text-sm);
+}
+
+/* ── My profile ────────────────────────────────────────────────────────── */
+
+.dz-people-me {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-3);
+}
+
+.dz-people-me-title {
+    margin: 0;
+    font-size: var(--dz-text-md);
+    color: var(--dz-navy);
+}
+
+.dz-people-me-head {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+}
+
+.dz-people-card {
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-lg);
+    padding: var(--dz-space-4);
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+}
+
+.dz-people-card-title {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    margin: 0;
+    font-size: var(--dz-text-sm);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--dz-faint);
+}
+
+.dz-people-choices {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-1);
+}
+
+.dz-people-choice {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-surface);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    cursor: pointer;
+    text-align: left;
+}
+
+.dz-people-choice:hover:not(:disabled) {
+    background: var(--dz-surface-2);
+}
+
+.dz-people-choice.is-on {
+    border-color: var(--dz-orange);
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+}
+
+.dz-people-choice:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.dz-people-choice svg:last-child {
+    margin-left: auto;
+}
+
+.dz-people-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: var(--dz-radius-pill);
+    flex: none;
+}
+
+.dz-people-dot.is-auto { background: var(--dz-green); }
+.dz-people-dot.is-away { background: var(--dz-amber); }
+.dz-people-dot.is-dnd { background: var(--dz-red); }
+
+.dz-people-input {
+    width: 100%;
+    box-sizing: border-box;
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-md);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    background: var(--dz-surface);
+}
+
+.dz-people-row {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+}
+
+.dz-people-saved {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-green);
+}
+
+.dz-people-zone {
+    margin: 0;
+    font-size: var(--dz-text-base);
+    color: var(--dz-ink);
+}
+
+.dz-people-note {
+    margin: 0;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+.dz-people-switch {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--dz-space-2);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    cursor: pointer;
+}
+
+.dz-people-switch input {
+    margin-top: 2px;
+    cursor: pointer;
+    accent-color: var(--dz-orange);
+}
+
+.dz-people-link {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-2) 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-orange-ink);
+    text-decoration: none;
+    cursor: pointer;
+    text-align: left;
+}
+
+.dz-people-link:hover {
+    text-decoration: underline;
+}
+
+.dz-people-out {
+    color: var(--dz-red);
+}
+
+@media (max-width: 980px) {
+    .dz-people-split {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* A disabled link-button still has to say it is disabled, and it must stop
+   looking clickable: "Trusted browsers forgotten" is a finished state, not
+   something to press again. */
+.dz-people-link:disabled {
+    color: var(--dz-muted);
+    cursor: not-allowed;
+    text-decoration: none;
+}
+
+.dz-people-link:disabled:hover {
+    text-decoration: none;
+}

@@ -128,6 +128,46 @@ function snippetOf(text, words) {
     return `${start > 0 ? "\u2026" : ""}${flat.slice(start, end)}${end < flat.length ? "\u2026" : ""}`;
 }
 
+// ── The four filters on sir's search panel (F1 page 7) ───────────────────
+//
+// "From: anyone", "In: any chat", "Has file" and "Last 30 days". Each one
+// NARROWS the wall, it never widens it: the conversation list is worked out
+// first and every filter is an extra AND on top of it. A filter that named
+// a person outside the wall finds nothing, which is the right answer and
+// not an error.
+//
+// `from` is a member key, so it is compared as a string and never built
+// into the SQL. `days` is a whole number of days, clamped, and turned into
+// a moment on the server rather than taken from the browser: a browser that
+// sent a date in the future would otherwise choose its own window.
+const MAX_DAYS = 3650;
+
+function filtersOf(query) {
+    const clauses = [];
+    const params = [];
+
+    const from = String(query.from || "").trim().slice(0, 40);
+    if (from) {
+        clauses.push("m.sender_key = ?");
+        params.push(from);
+    }
+
+    if (String(query.has_file || "") === "1") {
+        clauses.push(
+            "EXISTS (SELECT 1 FROM message_attachment a"
+            + " WHERE a.message_id = m.message_id AND a.deleted_time IS NULL)"
+        );
+    }
+
+    const days = Math.floor(Number(query.days));
+    if (Number.isFinite(days) && days > 0) {
+        clauses.push("m.created_time >= DATE_SUB(NOW(), INTERVAL ? DAY)");
+        params.push(Math.min(days, MAX_DAYS));
+    }
+
+    return { clauses, params };
+}
+
 // ── GET /messages?q= ─────────────────────────────────────────────────────
 router.get("/messages", searchLimiter, async (req, res) => {
     const raw = String(req.query.q || "").slice(0, 200);
@@ -159,6 +199,13 @@ router.get("/messages", searchLimiter, async (req, res) => {
         const asked = Number(req.query.limit);
         const limit = Math.min(Math.max(asked || (boolean ? 20 : 50), 1), 50);
 
+        // Built once and bound as parameters, never pasted in. The only
+        // thing interpolated is the clause text this file wrote itself.
+        const filters = filtersOf(req.query);
+        const narrow = filters.clauses.length
+            ? `AND ${filters.clauses.join(" AND ")}`
+            : "";
+
         // Both queries are scoped by the same conversation_id IN (?) list,
         // which is the wall. Neither of them can be made to look outside it.
         const rows = boolean
@@ -170,9 +217,10 @@ router.get("/messages", searchLimiter, async (req, res) => {
                   WHERE m.conversation_id IN (?)
                     AND m.deleted_time IS NULL
                     AND MATCH(m.body_text) AGAINST (? IN BOOLEAN MODE)
+                    ${narrow}
                   ORDER BY score DESC, m.message_id DESC
                   LIMIT ${limit}`,
-                [boolean, allowed, boolean]
+                [boolean, allowed, boolean, ...filters.params]
             )
             : await q(
                 // Every word must appear, the way the boolean query requires
@@ -184,9 +232,10 @@ router.get("/messages", searchLimiter, async (req, res) => {
                   WHERE m.conversation_id IN (?)
                     AND m.deleted_time IS NULL
                     AND ${words.map(() => "m.body_text LIKE ? ESCAPE '\\\\'").join(" AND ")}
+                    ${narrow}
                   ORDER BY m.message_id DESC
                   LIMIT ${limit}`,
-                [allowed, ...words.map(likeTerm)]
+                [allowed, ...words.map(likeTerm), ...filters.params]
             );
 
         if (!rows.length) return res.json({ results: [], note: "" });

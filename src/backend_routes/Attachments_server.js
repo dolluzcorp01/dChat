@@ -42,6 +42,9 @@ const conv = require("./utils/conversations");
 const storage = require("../../server/files/storage");
 const inspect = require("../../server/files/inspect");
 const links = require("../../server/files/links");
+const bus = require("../../server/realtime/bus");
+const { namerFor } = require("./utils/people");
+const msg = require("./utils/messages");
 
 const getDb = () => getDBConnection(process.env.DB_NAME);
 
@@ -114,6 +117,11 @@ function present(row) {
         height_px: row.height_px === null ? null : Number(row.height_px),
         duration_ms: row.duration_ms === null ? null : Number(row.duration_ms),
         is_image: String(row.mime_type || "").startsWith("image/"),
+        // A RECORDING, NOT A FILE. Read from the column rather than guessed
+        // from the mime type: an .m4a somebody attached on purpose is a
+        // file and must not turn into a player.
+        is_voice: Boolean(row.is_voice),
+        waveform: row.waveform || "",
         // Said out loud rather than implied. The scanner is off until the
         // server has the memory for one, so every row says "skipped" and
         // means it.
@@ -138,6 +146,126 @@ async function limitsNow() {
 // The sentence somebody sees when they pick one too many. Written once, so
 // the upload route and the send route cannot disagree about the number.
 const tooManyFiles = (n) => `Up to ${n} ${n === 1 ? "file" : "files"} per message.`;
+
+// ── VOICE NOTES ──────────────────────────────────────────────────────────
+//
+// A voice note is an attachment and goes up the same way: uploaded first,
+// sent with a message afterwards, through the same claim. Only four things
+// differ, and all four are here.
+//
+//   ONE AT A TIME. A message carries one recording. Somebody with two
+//   things to say records twice.
+//
+//   ITS OWN TYPES. inspect.VOICE_KINDS, never the admin's file types list:
+//   these are browser recording containers and an admin allowing "webm"
+//   for files must not be allowing video uploads.
+//
+//   ITS OWN LIMITS, from sir's screen: five minutes and 10 MB. The file
+//   setting is 25 MB and the smaller one wins for a recording, which is
+//   what the message says when it is hit.
+//
+//   A DURATION AND A WAVEFORM, measured in the browser while recording.
+//   Reading them on the server would mean decoding every note.
+//
+// THE DURATION IS NOT TRUSTED, it is capped. A browser that claimed four
+// hours gets five minutes written down, and the audio itself is already
+// bounded by the byte limit.
+const VOICE_MAX_MS = 5 * 60 * 1000;
+const VOICE_MAX_BYTES = 10 * 1024 * 1024;
+
+// One digit per bar, and at most sixty bars. Anything else in the string is
+// dropped rather than refused: the bars are decoration and a note with a
+// strange waveform still plays.
+function cleanWave(raw) {
+    const digits = String(raw || "").replace(/[^0-9]/g, "");
+    return digits.slice(0, 60);
+}
+
+byConversation.post("/voice", uploadLimiter, upload.single("voice"), async (req, res) => {
+    try {
+        const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!conversation) return res.status(404).json({ message: "Conversation not found." });
+
+        const rights = conv.can(conversation, req.actor);
+        if (!rights.post) {
+            return res.status(403).json({
+                message: conversation.archived_time
+                    ? "This conversation is archived."
+                    : "You cannot post here. Join the channel first.",
+            });
+        }
+
+        const file = req.file;
+        if (!file || !file.buffer || !file.buffer.length) {
+            return res.status(400).json({ message: "That recording did not arrive. Try again." });
+        }
+
+        const store = await storage.ensure();
+        if (!store.ready) {
+            console.error(`voice note refused, storage not ready: ${store.reason}`);
+            return res.status(503).json({
+                message: "Voice notes are not set up yet. Your message can still be sent as text.",
+            });
+        }
+
+        const asked = Math.floor(Number(req.body.duration_ms) || 0);
+        if (asked <= 0) {
+            return res.status(400).json({ message: "That recording is empty." });
+        }
+        const duration = Math.min(asked, VOICE_MAX_MS);
+
+        const verdict = await inspect.examine({
+            buffer: file.buffer,
+            name: file.originalname || "voice-note.webm",
+            declaredType: file.mimetype,
+            allowed: inspect.VOICE_KINDS,
+            maxBytes: VOICE_MAX_BYTES,
+        });
+        if (!verdict.ok) {
+            return res.status(400).json({
+                message: verdict.not_allowed
+                    ? "That recording is not in a format dChat can play."
+                    : verdict.reason,
+            });
+        }
+
+        const me = conv.memberKeyOf(req.actor);
+        const checksum = crypto
+            .createHash("sha256").update(verdict.bytes).digest("hex");
+        const put = await storage.put(verdict.bytes);
+
+        const made = await q(
+            `INSERT INTO message_attachment
+                  (message_id, conversation_id, uploaded_by, storage_key, original_name,
+                   mime_type, size_bytes, checksum_sha256, duration_ms, is_voice,
+                   waveform, scan_status)
+             VALUES (NULL, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, 'skipped')`,
+            [
+                conversation.conversation_id, me, put.storage_key,
+                inspect.safeName(file.originalname || `voice-note.${verdict.kind}`, verdict.kind),
+                verdict.mime, put.size_bytes, checksum, duration,
+                cleanWave(req.body.waveform),
+            ]
+        );
+
+        const row = await q(
+            `SELECT * FROM message_attachment WHERE attachment_id = ?`,
+            [made.insertId]
+        );
+
+        // The id and the length. Never the room, never the person.
+        console.log(`voice note ${made.insertId} stored, ${Math.round(duration / 1000)}s`);
+        return res.status(201).json({ attachment: row[0] ? present(row[0]) : null });
+    } catch (e) {
+        if (e && e.code === "LIMIT_FILE_SIZE") {
+            return res.status(413).json({
+                message: "That recording is larger than the 10 MB limit. Record a shorter one.",
+            });
+        }
+        console.error("voice note upload failed:", e.code || e.message);
+        return res.status(503).json({ message: "Could not send that recording. Try again shortly." });
+    }
+});
 
 // ── POST /api/v1/conversations/:id/attachments ───────────────────────────
 // One or more files, multipart, field name "files".
@@ -488,4 +616,101 @@ byId.delete("/:id", async (req, res) => {
     }
 });
 
-module.exports = { byConversation, byId, present, limitsNow, tooManyFiles, ABSOLUTE_MAX_FILES };
+// ── POST /api/v1/attachments/:id/played ──────────────────────────────────
+//
+// PLAYED IS NOT SEEN, which is sir's own line on F1 page 14: seen means the
+// message was on the screen, played means somebody listened. So it is its
+// own tick, its own table and its own moment, and nothing about reading a
+// conversation writes one.
+//
+// IT GOES THROUGH THE SAME DOOR as the bytes do. A person who may not read
+// the conversation gets "File not found", not "not allowed", exactly as
+// every other route in this file answers.
+//
+// SENT ONCE, IN THE DATABASE. INSERT IGNORE against the unique key, rather
+// than read-then-write: two taps a second apart would both get past a read.
+// A second play is not a second tick and does not move the moment - the
+// tick says "has listened", not "last listened".
+byId.post("/:id/played", async (req, res) => {
+    try {
+        const found = await reachable(req.params.id, req);
+        if (!found) return res.status(404).json({ message: NOT_FOUND });
+
+        const { row } = found;
+        if (!row.is_voice) {
+            return res.status(400).json({ message: "That is not a voice note." });
+        }
+
+        const me = conv.memberKeyOf(req.actor);
+
+        // YOUR OWN NOTE IS NOT PLAYED BY YOU. Listening back to what you
+        // just recorded is not a receipt, and "Played by 1" the moment you
+        // check your own note would be the feature lying.
+        if (row.uploaded_by !== me) {
+            await q(
+                `INSERT IGNORE INTO attachment_play (attachment_id, member_key)
+                 VALUES (?, ?)`,
+                [row.attachment_id, me]
+            );
+        }
+
+        const played = await playedOn([row.attachment_id], me);
+        const mine = played.get(Number(row.attachment_id)) || { names: [], count: 0, me: false };
+
+        // Everybody who may read the message sees the tick move, with no
+        // reload. The payload carries names the audience may already see
+        // on every message in the room.
+        try {
+            // THE AUDIENCE IS THE MESSAGE'S OWN, worked out the same way
+            // every message event's is. A played tick must never reach
+            // somebody who could not read the note it is about.
+            const audience = await msg.audienceOf(row.conversation_id);
+            bus.toMembers(audience, "attachment:played", {
+                attachment_id: Number(row.attachment_id),
+                message_id: row.message_id === null ? null : Number(row.message_id),
+                conversation_id: Number(row.conversation_id),
+                played: mine,
+            });
+        } catch (e) {
+            console.error("played tick: could not reach the socket:", e.message);
+        }
+
+        return res.json({ played: mine });
+    } catch (e) {
+        console.error("played tick failed:", e.code || e.message);
+        return res.status(503).json({ message: "Could not record that. Try again shortly." });
+    }
+});
+
+// Who has played each of these notes. One query for a whole page of
+// messages, because a list that asked per bubble would ask forty times.
+// Returns names, a count and whether the asker is among them.
+async function playedOn(attachmentIds, meKey) {
+    const out = new Map();
+    const ids = [...new Set(attachmentIds.map(Number).filter(Boolean))];
+    if (!ids.length) return out;
+
+    const rows = await q(
+        `SELECT attachment_id, member_key FROM attachment_play
+          WHERE attachment_id IN (?)
+          ORDER BY played_time`,
+        [ids]
+    );
+    if (!rows.length) return out;
+
+    const nameOf = await namerFor(rows.map((r) => r.member_key));
+    for (const r of rows) {
+        const id = Number(r.attachment_id);
+        if (!out.has(id)) out.set(id, { names: [], count: 0, me: false });
+        const one = out.get(id);
+        one.count += 1;
+        if (r.member_key === meKey) one.me = true;
+        else one.names.push(nameOf(r.member_key));
+    }
+    return out;
+}
+
+module.exports = {
+    byConversation, byId, present, limitsNow, tooManyFiles, playedOn,
+    ABSOLUTE_MAX_FILES, VOICE_MAX_MS, VOICE_MAX_BYTES,
+};

@@ -1,0 +1,244 @@
+/* The Ctrl K search panel, as F1 page 7 draws it: a wide white card dropped
+   over a dimmed app, with the box at the top, the three counted tabs under
+   it, a row of filters, the results, and the line that says what the search
+   can reach. */
+
+.dz-find-back {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: rgba(13, 27, 42, 0.38);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 8vh var(--dz-space-4) var(--dz-space-4);
+}
+
+.dz-find {
+    width: min(720px, 100%);
+    max-height: 80vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-xl);
+    box-shadow: 0 24px 60px rgba(13, 27, 42, 0.26);
+    overflow: hidden;
+}
+
+.dz-find-top {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    padding: var(--dz-space-4);
+    border-bottom: 1px solid var(--dz-line);
+    color: var(--dz-muted);
+}
+
+.dz-find-box {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    outline: none;
+    font: inherit;
+    font-size: var(--dz-text-md);
+    color: var(--dz-ink);
+    background: none;
+}
+
+.dz-find-close {
+    border: 0;
+    background: none;
+    color: var(--dz-muted);
+    cursor: pointer;
+    display: flex;
+    padding: var(--dz-space-1);
+}
+
+.dz-find-close:hover {
+    color: var(--dz-ink);
+}
+
+.dz-find-tabs {
+    display: flex;
+    gap: var(--dz-space-1);
+    padding: var(--dz-space-2) var(--dz-space-4) 0;
+}
+
+.dz-find-tab {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: none;
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    padding: var(--dz-space-2) var(--dz-space-2);
+    cursor: pointer;
+}
+
+.dz-find-tab.is-on {
+    color: var(--dz-orange-ink);
+    border-bottom-color: var(--dz-orange);
+}
+
+.dz-find-count {
+    color: var(--dz-faint);
+}
+
+.dz-find-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dz-space-2);
+    padding: var(--dz-space-3) var(--dz-space-4);
+    border-bottom: 1px solid var(--dz-line);
+}
+
+.dz-find-filter {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-find-filter select {
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-pill);
+    padding: 3px var(--dz-space-2);
+    max-width: 180px;
+    cursor: pointer;
+}
+
+.dz-find-chip {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-pill);
+    padding: 3px var(--dz-space-3);
+    cursor: pointer;
+}
+
+.dz-find-chip:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-find-chip.is-on {
+    border-color: var(--dz-orange);
+    background: var(--dz-orange-wash);
+    color: var(--dz-orange-ink);
+}
+
+.dz-find-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--dz-space-2) var(--dz-space-2);
+}
+
+.dz-find-note {
+    margin: 0;
+    padding: var(--dz-space-4);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-find-row {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--dz-space-3);
+    width: 100%;
+    text-align: left;
+    border: 0;
+    background: none;
+    font: inherit;
+    padding: var(--dz-space-2) var(--dz-space-3);
+    border-radius: var(--dz-radius-md);
+    cursor: pointer;
+}
+
+.dz-find-row:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-find-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-grey-bg);
+    color: var(--dz-muted);
+    flex: none;
+}
+
+.dz-find-text {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1;
+}
+
+.dz-find-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--dz-space-2);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-ink);
+}
+
+.dz-find-where,
+.dz-find-when {
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+}
+
+.dz-find-snip {
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-find-go {
+    color: var(--dz-faint);
+    flex: none;
+    margin-top: 6px;
+}
+
+.dz-find-more {
+    display: block;
+    width: 100%;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    color: var(--dz-orange-ink);
+    padding: var(--dz-space-3);
+    cursor: pointer;
+}
+
+.dz-find-more:hover {
+    text-decoration: underline;
+}
+
+.dz-find-foot {
+    margin: 0;
+    padding: var(--dz-space-3) var(--dz-space-4);
+    border-top: 1px solid var(--dz-line);
+    font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+    background: var(--dz-paper);
+}

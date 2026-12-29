@@ -146,6 +146,12 @@ router.get("/", listLimiter, async (req, res) => {
             "a.message_id IS NOT NULL",
             "a.deleted_time IS NULL",
             "m.deleted_time IS NULL",
+            // A VOICE NOTE IS NOT A FILE ON THIS PAGE. It is part of a
+            // conversation, it has no name anybody chose, and a Files
+            // screen full of "voice-note.webm" would bury the documents
+            // this page exists to find. It is still an attachment and
+            // still reachable through the message it belongs to.
+            "a.is_voice = 0",
         ];
         const params = [allowed];
 

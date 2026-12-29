@@ -154,6 +154,8 @@ function answer(sql, params) {
     }
 
     if (/FROM conversation c JOIN team t/.test(s)) {
+        // key (unread), key (the membership join), then the scope. The
+        // chips are a separate query now and bind nothing here.
         const [key, , teams] = params;
         const wanted = list(teams).map(Number);
         return CONVERSATIONS.filter((c) => {

@@ -13,10 +13,27 @@ import fs from "fs";
 import path from "path";
 import { fileType, typeLabel, APPEARANCE_KEYS, EXTENSION_KEYS } from "./fileType";
 
+// Line endings are not part of the code. A Windows checkout has CRLF, and
+// the patterns below read the server's table line by line with $ at the
+// end: a stray carriage return made every one of them miss, and the table
+// came back empty rather than wrong.
 const SOURCE = fs.readFileSync(
     path.join(__dirname, "..", "..", "server", "files", "inspect.js"),
     "utf8"
-);
+).replace(/\r\n/g, "\n");
+
+// A VOICE FORMAT IS NOT A FILE TILE, and that is why these two functions
+// leave them out. A recording is drawn as a player inside its message, it
+// is kept off the Files page on purpose, and an admin cannot put one in
+// the allowed file types setting however it is spelled. Asking the file
+// type table for an appearance for "webm" would be asking it to describe
+// something it must never be handed.
+function isVoice(body, key) {
+    const at = body.indexOf(`\n    ${key}: {`);
+    if (at < 0) return false;
+    const block = body.slice(at, body.indexOf("\n    },", at));
+    return block.includes("voice: true");
+}
 
 // The keys of FORMATS, read out of the one object literal.
 function serverFormats() {
@@ -26,7 +43,7 @@ function serverFormats() {
     const keys = [];
     for (const line of body.split("\n")) {
         const m = line.match(/^ {4}([a-z0-9]+): \{$/);
-        if (m) keys.push(m[1]);
+        if (m && !isVoice(body, m[1])) keys.push(m[1]);
     }
     return keys;
 }
@@ -40,7 +57,7 @@ function serverExtensions() {
     let current = null;
     for (const line of body.split("\n")) {
         const key = line.match(/^ {4}([a-z0-9]+): \{$/);
-        if (key) { current = key[1]; continue; }
+        if (key) { current = isVoice(body, key[1]) ? null : key[1]; continue; }
         const exts = line.match(/^ {8}extensions: \[([^\]]*)\]/);
         if (exts && current) {
             out[current] = exts[1].split(",")
@@ -156,7 +173,7 @@ describe("one source for the type label", () => {
     const SERVER = fs.readFileSync(
         path.join(__dirname, "..", "..", "src", "backend_routes", "Conversations_server.js"),
         "utf8"
-    );
+    ).replace(/\r\n/g, "\n");
 
     test("the server no longer spells out a file type for the sidebar", () => {
         expect(SERVER).not.toMatch(/slice\(dot \+ 1\)\.toUpperCase\(\)/);

@@ -132,6 +132,47 @@ const FORMATS = {
         mimes: ["application/vnd.openxmlformats-officedocument.presentationml.presentation"],
         magic: [[0, "504b0304"], [0, "504b0506"], [0, "504b0708"]],
     },
+    // ── VOICE NOTES ──────────────────────────────────────────────────
+    //
+    // THREE FORMATS BECAUSE THERE ARE THREE BROWSERS, not because anybody
+    // chose a menu. A MediaRecorder writes webm with Opus in Chrome and
+    // Edge, ogg with Opus in Firefox, and mp4 in Safari, and the browser
+    // does not offer to write any of the others. Allowing one of them
+    // would mean voice notes working on some laptops and not others.
+    //
+    // THEY ARE NOT IN THE FILE TYPES SETTING and must not be. The allowed
+    // types an admin edits in dAdmin is about files people attach; these
+    // are only ever reached by the voice note route, which passes its own
+    // list. An admin who allowed "webm" for files would otherwise be
+    // allowing video uploads without meaning to.
+    //
+    // NOT RE-ENCODED, and nothing is stripped. An audio file recorded by
+    // the browser in the moment it is sent carries no author, no camera
+    // and no location: there is no metadata here of the kind the image
+    // stripper exists for, and re-encoding would need ffmpeg on the
+    // server for no gain.
+    webm: {
+        label: "Voice note",
+        extensions: ["webm"],
+        mimes: ["audio/webm", "video/webm"],
+        magic: [[0, "1a45dfa3"]],                       // EBML
+        voice: true,
+    },
+    ogg: {
+        label: "Voice note",
+        extensions: ["ogg", "oga"],
+        mimes: ["audio/ogg", "application/ogg"],
+        magic: [[0, "4f676753"]],                       // OggS
+        voice: true,
+    },
+    m4a: {
+        label: "Voice note",
+        extensions: ["m4a", "mp4"],
+        mimes: ["audio/mp4", "audio/x-m4a", "video/mp4"],
+        magic: [[4, "66747970"]],                       // ftyp
+        voice: true,
+    },
+
     // Text formats have no signature. There is nothing to check, so what is
     // checked instead is that the bytes are text: no NUL, and valid UTF-8.
     // That refuses a binary renamed to .csv, which is the case that matters.
@@ -148,6 +189,13 @@ const FORMATS = {
         text: true,
     },
 };
+
+// THE VOICE LIST, built from the table rather than written out again, so
+// a format added above cannot be forgotten here. The voice note route
+// passes this as its `allowed` set; nothing else may.
+const VOICE_KINDS = new Set(
+    Object.keys(FORMATS).filter((k) => FORMATS[k].voice)
+);
 
 // Names an admin may put in the allowed types setting. "jpeg" is accepted
 // as a spelling of "jpg" because somebody will write it.
@@ -170,7 +218,10 @@ function allowedFrom(setting) {
     const out = new Set();
     for (const word of String(setting || "").split(/[,\s]+/)) {
         const name = formatNamed(word);
-        if (name) out.add(name);
+        // A VOICE FORMAT IS NEVER REACHED FROM THE SETTING, however it is
+        // spelled there. They are browser recording containers, and webm
+        // or mp4 in the file types list would quietly allow video uploads.
+        if (name && !FORMATS[name].voice) out.add(name);
     }
     return out;
 }
@@ -374,5 +425,6 @@ function allowedLabels(allowed) {
 }
 
 module.exports = {
-    FORMATS, allowedFrom, allowedLabels, formatNamed, examine, safeName, sniff, extensionOf,
+    FORMATS, VOICE_KINDS, allowedFrom, allowedLabels, formatNamed, examine, safeName, sniff,
+    extensionOf,
 };
