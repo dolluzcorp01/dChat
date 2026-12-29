@@ -145,3 +145,7 @@ PLAN.md
 # addresses, account names and who decides what. This repository is
 # public, so it never goes in it.
 dchat-handoff.md
+
+# What the last fast e2e run wrote down. A machine artifact: it carries
+# local paths and whoever was signed in at the time. Never committed.
+e2e/last-run.json

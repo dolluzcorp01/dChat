@@ -5,13 +5,26 @@ Read this file at the start of every session. These rules win over anything olde
 ## SIR'S SCREENS WIN
 The PDFs in `C:\Users\91638\Desktop\Dolluzcorp\dApps\dChat\Form sir\Screens` (F1, F2, dAdmin) are the spec. Never add a feature, an option or any UI that is not in them unless Pavithran asks for it. The only other exception is a later written instruction from sir, which overrides the screen it touches (for example: no member limit on a group, and sir is not auto-added to groups). Never copy the PDFs into the repo: it is public. Read them where they are.
 
-### Channels, the way the screens have them
-Channels are in sir's screens (F2 pages 6, 7, 9 and 10; F1 pages 2, 4 and 7) and they stay. What the screens never show is a user creating one, so:
+### One team chat per team (replaces channels), approved by Pavithran 28 Dec
 
-- A channel is created in dAdmin only. The Create workspace form carries "Starter channels", pre-filled with `# general` and `# daily-updates` (F2 page 6), and a workspace card shows its channel count.
-- Who may create one follows the "Who can create channels" setting (F2 page 9).
-- Every member of a workspace is in all of its channels automatically, new members included, and nobody can leave one. A channel is the workspace talking to itself.
-- The New chat dialog inside dChat offers Direct message and Group only (F1 page 3). There is no way to make a channel from inside dChat.
+Channels are in sir's screens (F2 pages 6, 7, 9 and 10; F1 pages 2, 4 and 7)
+and they are REPLACED. Pavithran built them, tested them and decided against
+them on 28 December: two rooms nobody asked for on every new workspace, both
+empty. What stands in their place:
+
+- Every active team has exactly ONE group chat, carrying the team's own name
+  ("Team meeting" in dAdmin is "Team meeting" in the chat list). It shows in
+  the chat list with a team marker and the label "Team chat".
+- Every member of the team is in it automatically and stays in step: added in
+  Teams and Mapping means added to the chat, removed means removed, and the
+  Include leadership switch applies the same way.
+- Nobody can leave it or rename it from inside dChat. Renaming the team in
+  dAdmin renames the chat. Archiving the team makes the chat read-only.
+- There is no # general, no # daily-updates, and NO WAY TO CREATE A CHANNEL
+  ANYWHERE, on any screen or any route. The channels that already exist are
+  left alone, still readable, still kept in step with their team.
+- The New chat dialog inside dChat offers Direct message and Group only
+  (F1 page 3), exactly as before.
 
 ## What dChat is
 - Private, invite-only chat for Dolluz Corp: clients talk with the Dolluz employees mapped to their team, and with Dolluz leadership. Main purpose: resolve escalations fast.
@@ -57,6 +70,7 @@ Channels are in sir's screens (F2 pages 6, 7, 9 and 10; F1 pages 2, 4 and 7) and
 - Brand: orange #E8520A (large/decorative), #C4430A (text on white), navy #0D1B2A, warm paper #FBFAF7. Fonts as in the F1 screens.
 - Left rail shows icon + label on every page (Chats, Escalations, Files, People, Mailbox, Apps, Command centre).
 - Think like a basic user: anything a user can create, they can edit, remove or cancel. Disabled buttons say what is missing. Every clickable thing has a pointer cursor and hover.
+- **Every date and time field opens its picker on a click anywhere in the field**, not only on the little calendar or clock icon at its end, and it opens on focus and on Enter or Space too. Use the one shared component (`src/utils/DateField.js` in dChat, `src/utils/dChat_DateField.js` for the dChat pages in dAdmin) rather than writing the handler again: a field that misses it looks broken and nobody finds out until somebody clicks. A field that picks a future moment, like Send later or a task ETA, also refuses the past: past days are not offered by the calendar, and a time today that has gone is refused in words.
 
 ## "NO FILL" and "HAS FILL" are notes to me, not instructions to you
 Every prompt written for me starts with one of these two words. They tell me
@@ -70,11 +84,16 @@ They say nothing about how to do the work, and by the time you read one I have
 already done what it asks of me. Ignore the word and read the rest.
 
 ## Working rules
+- **NO SMOKE RUNS AT ALL UNTIL THE PHASE 4 BUILD IS COMPLETE.** Not one,
+  not a single file, not "just to check". There is exactly ONE full smoke
+  run, at the very end of phase 4, before the final push. Until then the bar
+  is lint and the build, and Pavithran tests by hand. Writing a smoke step
+  is still required (see Quality rules); running it is not. This rule wins
+  over every other smoke or screenshot rule in this file, including the one
+  further down that says "once before a push at the end of a phase".
 - **IMPLEMENT ONLY. No smoke runs, no screenshots, no full test suites
   unless I ask for them.** Lint and the build must pass, and that is the
-  bar before you report. I test by hand. One full smoke run only, before a
-  push at the end of a phase. This rule wins over the screenshot and smoke
-  rules further down.
+  bar before you report. I test by hand.
 - Plan first, code second. Send the plan and wait for "OK" before coding.
 - Small commits on branch feature/dchat. No push to production, no deploy, until Shoban says so.
 - **Never push. Never open a pull request. Never merge.** Local work stays local. Commit only when asked.
@@ -103,8 +122,10 @@ already done what it asks of me. Ignore the word and read the rest.
 
 ## Quality rules
 - There is a Playwright smoke test in the repo, `npm run test:smoke`. It drives the real app in a browser with two accounts, staff and client, whose logins come from a seed or fixture file and are never real passwords. It checks the basics: sign-in (empty form = button disabled, no error on load, autofill enables it, wrong password shows an error, sign-out ends the session), send/edit/delete a message with both sides seeing it live, hover a message and move to the toolbar to add and remove a reaction, upload/preview/download/delete a file, the unread badge on the Chats rail and in the tab title clearing when read, raise/acknowledge/resolve an escalation with its badges and toast, every disabled button saying what is missing, and a pointer cursor on everything clickable.
-- Run `npm run test:smoke` when I ask, and once before a push at the end of
-  a phase. Not before every report: see the implement-only rule above.
+- **Do not run `npm run test:smoke`.** See the no-smoke-runs rule in Working
+  rules, which wins: nothing runs until the end of phase 4. A run takes 45
+  minutes, and two of them in one afternoon on 25 December found one real
+  bug and cost more than the day's building did.
 - Every new feature adds its own smoke step in the same round it is built.
   The step is written then, even though it is not run then.
 - Keep rounds small: at most 3 BIG items per round unless I say otherwise.

@@ -165,6 +165,24 @@ test("favicon.ico really holds three sizes", () => {
     assert.deepEqual(widths, [16, 32, 48]);
 });
 
+test("the email logo is big enough to be a logo", () => {
+    // It was 30px against a 21px wordmark over an 11px line, and in a real
+    // inbox it read as a bullet point rather than a mark. Pavithran asked
+    // for it bigger on 28 December.
+    const src = read("src/backend_routes/utils/mailer.js");
+    const tag = src.slice(src.indexOf("const logoTag ="), src.indexOf("const shell ="));
+
+    const attr = Number((tag.match(/width="(\d+)"/) || [])[1]);
+    const css = Number((tag.match(/width:(\d+)px/) || [])[1]);
+    assert.ok(attr >= 40, `the mark is ${attr}px and reads as a bullet point`);
+
+    // Outlook reads the attributes and ignores the style; some clients do
+    // the reverse. They have to say the same number or one of them
+    // stretches it.
+    assert.equal(attr, css, "the attribute and the style disagree about the size");
+    assert.match(tag, new RegExp(`height="${attr}"`), "the mark is not square");
+});
+
 test("the email logo is carried, never fetched", () => {
     const src = read("src/backend_routes/utils/mailer.js");
 

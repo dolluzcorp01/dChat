@@ -698,26 +698,33 @@ test("every DELETE and UPDATE turns safe update mode off and puts it back", () =
     for (const [file, sql] of everySqlFile()) {
         // ON DUPLICATE KEY UPDATE is part of an INSERT, not an UPDATE
         // statement, and safe update mode has nothing to say about it.
-        const bare = sql.replace(/ON DUPLICATE KEY UPDATE/gi, "ON DUPLICATE KEY ___");
+        // COMMENTS ARE NOT STATEMENTS. A file is allowed to TELL the person
+        // running it to put the guard back by hand after a crash - the
+        // cleanup script does exactly that in its first paragraph - and a
+        // rule that read the prose would forbid the advice along with the
+        // mistake it warns about.
+        const bare = sql
+            .replace(/^\s*--.*$/gm, " ")
+            .replace(/ON DUPLICATE KEY UPDATE/gi, "ON DUPLICATE KEY ___");
         const writes = (bare.match(/^\s*(DELETE\s+FROM|UPDATE)\s/gim) || []).length;
         if (!writes) continue;
 
-        assert.match(sql, /SET\s+@\w+\s*=\s*@@SQL_SAFE_UPDATES/i,
+        assert.match(bare, /SET\s+@\w+\s*=\s*@@SQL_SAFE_UPDATES/i,
             `${file} writes but never saves @@SQL_SAFE_UPDATES`);
-        assert.match(sql, /SET\s+SQL_SAFE_UPDATES\s*=\s*0/i,
+        assert.match(bare, /SET\s+SQL_SAFE_UPDATES\s*=\s*0/i,
             `${file} writes but never turns safe update mode off`);
-        assert.match(sql, /SET\s+SQL_SAFE_UPDATES\s*=\s*@\w+/i,
+        assert.match(bare, /SET\s+SQL_SAFE_UPDATES\s*=\s*@\w+/i,
             `${file} turns safe update mode off and never puts it back`);
 
         // Off as many times as it is put back, so no path leaves it off.
-        const off = (sql.match(/SET\s+SQL_SAFE_UPDATES\s*=\s*0/gi) || []).length;
-        const back = (sql.match(/SET\s+SQL_SAFE_UPDATES\s*=\s*@\w+/gi) || []).length;
+        const off = (bare.match(/SET\s+SQL_SAFE_UPDATES\s*=\s*0/gi) || []).length;
+        const back = (bare.match(/SET\s+SQL_SAFE_UPDATES\s*=\s*@\w+/gi) || []).length;
         assert.equal(off, back,
             `${file} turns the guard off ${off} times and restores it ${back}`);
 
         // And never with a literal, which would switch it ON for somebody
         // who deliberately had it off.
-        assert.ok(!/SET\s+SQL_SAFE_UPDATES\s*=\s*1\s*;/i.test(sql),
+        assert.ok(!/SET\s+SQL_SAFE_UPDATES\s*=\s*1\s*;/i.test(bare),
             `${file} sets SQL_SAFE_UPDATES = 1 instead of restoring what it found`);
     }
 });

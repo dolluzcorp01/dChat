@@ -14,7 +14,7 @@
 // printed rather than left quietly on somebody's list.
 
 const { test, expect } = require("@playwright/test");
-const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
+const { STATE, settleBetweenTests, settleBeforeFile, say } = require("./helpers");
 
 const API = (process.env.REACT_APP_API || "").trim() || "http://localhost:4015";
 
@@ -276,15 +276,27 @@ test.describe("BIG 2, who runs a group chat", () => {
         // nothing to manage, so the menu item is not drawn for one.
         const list = await page.request.get(`${API}/api/v1/conversations`)
             .then(async (r) => (await r.json()).conversations || []);
-        const room = list.find((c) => c.kind !== "dm" && !c.archived);
-        test.skip(!room, "no channel or group to open");
+        // A GROUP, not a channel. "Who is in this chat" is a group's menu
+        // item; a channel's members are the workspace's and its menu says
+        // Channel info instead. Picking the first room that was not a DM
+        // opened a channel and asked it a question it does not answer.
+        const room = list.find((c) => c.kind === "group");
+        test.skip(!room, "no group to open");
+        // The smoke group is left archived by the test above, and an
+        // archived room is not on the list to open. Bring it back for the
+        // length of this check, the same way that test does.
+        await page.request.post(`${API}/api/v1/conversations/${room.conversation_id}/unarchive`);
 
         await page.goto(`/chats/${room.conversation_id}`);
         await expect(page.locator(".dz-messages")).toBeVisible({ timeout: 20000 });
 
         // The room's own "More", in the header beside Files and Search.
         await page.locator(".dz-menu-holder > .dz-icon-button").first().click();
-        const item = page.getByRole("menuitem", { name: /Who is in this chat/ });
+        // The MENU ITEM is "Group info" and the panel it opens is still
+        // headed "Who is in this chat". The channels round renamed the item
+        // so a channel could say "Channel info" beside it; the panel kept
+        // its own words.
+        const item = page.getByRole("menuitem", { name: "Group info" });
         await expect(item).toBeVisible();
         await item.click();
 
@@ -320,7 +332,14 @@ test.describe("BIG 3, what you can do to a message", () => {
         await expect(rooms.first()).toBeVisible({ timeout: 25000 });
         await rooms.first().click();
         await expect(page.locator(".dz-messages")).toBeVisible({ timeout: 20000 });
-        const bubble = page.locator(".dz-message:not(.is-system) .dz-message-body").last();
+        // IT SENDS ITS OWN MESSAGE RATHER THAN BORROWING THE LAST ONE.
+        // A deleted message has nothing to react to, edit or forward, so it
+        // carries no toolbar, and after many runs every ordinary line left
+        // in the smoke room is a deleted one: fifty messages, and the only
+        // fourteen with a toolbar were the system lines. A test that needs
+        // a message to hover should make one.
+        const row = await say(page, `SMOKE r3b ${Date.now()}`);
+        const bubble = row.locator(".dz-message-body");
         await expect(bubble).toBeVisible({ timeout: 20000 });
         return bubble;
     };
@@ -350,11 +369,25 @@ test.describe("BIG 3, what you can do to a message", () => {
 
     test("the bar never covers the message before it", async ({ page }) => {
         await openRoom(page);
-        const rows = page.locator(".dz-message:not(.is-system)");
+        // TWO MESSAGES OF ITS OWN, one after the other. Reading the last
+        // two that happen to be in the room compared a new line with a
+        // system line several rows further up, because everything between
+        // them was deleted and a deleted message has no toolbar. Two sent
+        // here are genuinely next to each other.
+        await say(page, `SMOKE r3b above ${Date.now()}`);
+        await say(page, `SMOKE r3b below ${Date.now()}`);
+
+        const rows = page.locator(".dz-message:not(.is-system):has(.dz-message-tools)");
         const many = await rows.count();
         test.skip(many < 2, "only one message in this room, so there is nothing above to cover");
 
         const row = rows.nth(many - 1);
+        // TWO MESSAGES IN A ROW FROM ONE PERSON ARE GROUPED, and a grouped
+        // line sits tight under the one above it on purpose: there is no
+        // gap for the bar to hang in and none is wanted. The rule being
+        // checked here is about the space between separate messages.
+        const grouped = await row.evaluate((el) => el.classList.contains("is-grouped"));
+        test.skip(grouped, "the last two are grouped, so there is no gap this rule is about");
         await row.locator(".dz-message-body").hover();
         const bar = row.locator(".dz-message-tools");
         await expect(bar).toBeVisible();

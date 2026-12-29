@@ -47,8 +47,12 @@ test("024 and 025 are there, and the run still has no gap in it", () => {
     for (let i = 1; i < numbers.length; i += 1) {
         assert.equal(numbers[i] - numbers[i - 1], 1, `a gap before ${numbers[i]}`);
     }
-    assert.equal(numbers[numbers.length - 1], 26,
-        "026 should be the highest file: it is the one that makes the "
+    // The highest number moves with every round, so what is checked here is
+    // the thing that actually matters - no gap - plus that the two this
+    // suite is about are still in the run. Pinning the top to one number
+    // means every later round comes back to edit a test about R3b.
+    assert.ok(numbers[numbers.length - 1] >= 26,
+        "026 must still be in the run: it is the one that makes the "
         + "Include leadership switch work both ways");
 });
 

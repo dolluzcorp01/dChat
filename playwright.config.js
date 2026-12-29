@@ -14,21 +14,42 @@ const { defineConfig } = require("@playwright/test");
 
 const FRONT = process.env.SMOKE_URL || "http://localhost:3000";
 
+// A number from the environment, or the default. Written out rather than
+// read inline so a typo in a variable name cannot quietly turn a guard off.
+const num = (name, fallback) => {
+    const given = Number(process.env[name]);
+    return Number.isFinite(given) && given >= 0 ? given : fallback;
+};
+
 module.exports = defineConfig({
     testDir: "./e2e",
     // One at a time. Two of these would sign the same person in twice and
     // read each other's unread counts.
     workers: 1,
     fullyParallel: false,
-    timeout: 90000,
-    // One retry, for one reason: dChat allows 300 requests a minute from
-    // one machine, and a suite driving two browsers can spend that in a
-    // burst through no fault of the app. A real fault fails twice. If a
-    // check only ever passes on the retry, treat that as a finding and
-    // not as a pass.
-    retries: 1,
-    expect: { timeout: 10000 },
-    reporter: process.env.CI ? [["list"]] : [["list"]],
+    // NINETY SECONDS WAS FOR A SERVER THAT MADE EVERYTHING WAIT. The limit
+    // counted requests per machine, so the suite spent its own allowance and
+    // then sat out the minute. It counts per person now, nothing waits on
+    // the limiter, and a test that needs more than forty-five seconds is
+    // telling us something rather than being unlucky.
+    timeout: num("SMOKE_TIMEOUT", 45000),
+
+    // NO RETRY WHILE FIXING. A retry doubles the cost of every real failure,
+    // which is exactly when the run is slowest and when the answer is
+    // wanted soonest. The final full run sets SMOKE_RETRIES=1, and there a
+    // check that only ever passes on the retry is a finding, not a pass.
+    retries: num("SMOKE_RETRIES", 0),
+
+    // STOP WHEN IT IS CLEARLY BROKEN. One wrong column name in a shared
+    // query failed sixty-nine tests over two hours and twice; ten failures
+    // say the same thing in minutes. Set SMOKE_MAX_FAILURES=0 for the whole
+    // picture when that is what is wanted.
+    maxFailures: num("SMOKE_MAX_FAILURES", 10),
+
+    expect: { timeout: num("SMOKE_EXPECT", 10000) },
+    // The list as it goes, and a one line per spec summary at the end, which
+    // is what says where the time went.
+    reporter: [["list"], ["json", { outputFile: "e2e/last-run.json" }]],
     projects: [
         // One sign-in each, kept for the rest of the run.
         { name: "setup", testMatch: /auth\.setup\.js/ },
@@ -38,12 +59,24 @@ module.exports = defineConfig({
             dependencies: ["setup"],
         },
     ],
+    // THE BUILT APP, when the fast runner asks for it. Playwright starts the
+    // static server, waits for it, and stops it at the end. It is never the
+    // developer's own 3000 or 4015: see e2e/serve-build.js.
+    webServer: process.env.SMOKE_BUILD
+        ? {
+            command: "node e2e/serve-build.js",
+            url: FRONT,
+            reuseExistingServer: true,
+            timeout: 30000,
+        }
+        : undefined,
+
     use: {
         baseURL: FRONT,
         channel: "chrome",
         headless: process.env.SMOKE_HEADED ? false : true,
         viewport: { width: 1280, height: 900 },
-        actionTimeout: 10000,
+        actionTimeout: num("SMOKE_ACTION", 10000),
         trace: "retain-on-failure",
         video: "off",
     },

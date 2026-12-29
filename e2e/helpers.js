@@ -181,21 +181,26 @@ async function openRoom(page, name) {
 // server allows 300 requests a minute from one machine, quite rightly; a
 // run with no pause in it spends that budget in the first half and then
 // fails checks that have nothing wrong with them.
-function settleBetweenTests(test, ms = 5000) {
-    test.afterEach(async () => {
-        await new Promise((r) => setTimeout(r, ms));
-    });
-}
+// THESE TWO USED TO SLEEP, AND NOW THEY DO NOT.
+//
+// Five seconds after every test and twenty before every file. On a run of
+// a hundred and ninety that is about twenty minutes of a laptop sitting
+// still, which was most of the difference between a suite you run and a
+// suite you avoid running.
+//
+// They were right when they were written. dChat counted its 300 requests a
+// minute per machine, so two browsers driven by one suite spent one
+// person's allowance between them and the only cure was to go slower. The
+// limiter counts per signed-in person now - each account has its own - so
+// the thing these were holding back cannot happen.
+//
+// They are kept as empty functions rather than deleted from the eighty-one
+// places that call them. A spec that needs to wait should wait for the
+// thing it needs, and every one of them now does.
+function settleBetweenTests() {}
 
-// A longer breath before a file that opens two browsers. Opening the app
-// costs seventeen requests and the server allows 300 a minute from one
-// machine; the whole suite spends close to that, so the heavy files are
-// held apart rather than left to collide inside one minute.
-function settleBeforeFile(test, ms = 20000) {
-    test.beforeAll(async () => {
-        await new Promise((r) => setTimeout(r, ms));
-    });
-}
+// The same, before a file. See the note above.
+function settleBeforeFile() {}
 
 async function say(page, words) {
     const box = page.getByLabel("Write a message");
@@ -237,7 +242,137 @@ const STATE = {
     client: path.join(__dirname, ".auth", "client.json"),
 };
 
+
+// ── CLEARING UP THE TASKS A RUN MAKES ────────────────────────────────────
+// Every task these specs create is named "SMOKE ...", and before this
+// existed every one of them stayed. Twenty-nine were sitting In progress
+// by the second full run, which is not only untidy: the Tickets page is a
+// list, and a list that grows by a dozen a run stops being testable.
+//
+// It cancels them the way a person would, through the two step flow: the
+// assigner asks, the owner accepts. No other route exists and none should.
+// Both sides are the smoke accounts, so nobody else's task can be reached
+// by this even in principle - the list it works from is the one the smoke
+// account can see, and it touches nothing whose title it did not write.
+//
+// Never throws. Tidying up is not the test, and a cleanup that failed the
+// run would hide the result the run was for. What it could not clear it
+// says out loud, because a leftover nobody mentions is a leftover nobody
+// fixes.
+const SMOKE_TITLE = /^SMOKE /;
+
+// ── THE NEW TASK FORM MUST BE POINTED AT THE SMOKE WORKSPACE ─────────────
+// The form opens on the viewer's FIRST workspace, and for the smoke staff
+// account that is a real client's, not ours. Left alone, every task these
+// specs made was assigned to a real client's user: forty of them, none of
+// which the smoke client could see, which is why the client side of every
+// Tickets test failed while the staff side passed.
+//
+// It is also the rule: tests touch the Smoke Test Client and nothing else.
+// So the workspace is chosen by name before anything is typed. The picker
+// only appears when the viewer is in more than one workspace, which is why
+// this is allowed to find nothing.
+// ── THE ONE TO ONE CHAT WITH THE SMOKE CLIENT ───────────────────────────
+// A task card lands in the DM between the two people on the task, and the
+// Send dropdown is only drawn in a DM. Both were being looked for in
+// "smoke-room", which matches the word SMOKE and is a channel: no card, no
+// dropdown, and nothing on screen to say why.
+//
+// The room is found through the API rather than by its name on the list,
+// because a DM is named after the other person and that name is theirs to
+// change.
+async function openClientDm(page) {
+    const api = process.env.SMOKE_API || "http://localhost:4015";
+    const rooms = await page.request
+        .get(`${api}/api/v1/conversations`)
+        .then(async (r) => (await r.json()).conversations || [])
+        .catch(() => []);
+
+    const dm = rooms.find(
+        (c) => c.kind === "dm" && !c.archived
+            && (c.members || []).some((m) => String(m.member_key || "").startsWith("c:"))
+    );
+    expect(dm, "no one to one chat with a client account to open").toBeTruthy();
+
+    await page.goto(`/chats/${dm.conversation_id}`);
+    await expect(page.getByLabel("Write a message")).toBeVisible({ timeout: LOAD_WAIT });
+    return dm;
+}
+
+async function pickSmokeWorkspace(page) {
+    const picker = page.getByLabel("Workspace");
+    if (!(await picker.count())) return;
+    const wanted = await picker
+        .locator("option")
+        .filter({ hasText: team })
+        .first()
+        .getAttribute("value")
+        .catch(() => null);
+    if (wanted) await picker.selectOption(wanted);
+}
+
+async function tidySmokeTasks(staffPage, clientPage) {
+    const sides = [staffPage, clientPage].filter(Boolean);
+    if (!sides.length) return;
+
+    const mine = async (page) => {
+        try {
+            const res = await page.request.get("/api/v1/tickets?status=in_progress");
+            if (!res.ok()) return [];
+            const body = await res.json();
+            return (body.tickets || []).filter((t) => SMOKE_TITLE.test(String(t.title || "")));
+        } catch (e) {
+            return [];
+        }
+    };
+
+    const post = async (page, url, data) => {
+        try {
+            const res = await page.request.post(url, { data });
+            return res.ok();
+        } catch (e) {
+            return false;
+        }
+    };
+
+    const seen = new Map();
+    for (const page of sides) for (const t of await mine(page)) seen.set(t.ticket_id, t);
+    if (!seen.size) return;
+
+    const left = [];
+    for (const [id, t] of seen) {
+        // Whoever may ask, asks; whoever may answer, answers. The server
+        // decides which of the two is which, and refuses the other, so
+        // trying both sides is how this stays true however the task was set
+        // up rather than assuming the staff side raised it.
+        let asked = false;
+        for (const page of sides) {
+            if (await post(page, `/api/v1/tickets/${id}/cancel`, { reason: "Smoke test cleanup" })) {
+                asked = true;
+                break;
+            }
+        }
+        let gone = false;
+        if (asked) {
+            for (const page of sides) {
+                if (await post(page, `/api/v1/tickets/${id}/cancel/answer`, { accept: true })) {
+                    gone = true;
+                    break;
+                }
+            }
+        }
+        if (!gone) left.push(`${id} ${t.title}`);
+    }
+
+    if (left.length) {
+        console.log(`smoke cleanup: ${left.length} task(s) left behind: ${left.join(", ")}`);
+    }
+}
+
 module.exports = {
+    tidySmokeTasks,
+    openClientDm,
+    pickSmokeWorkspace,
     signIn, signOut, openRoom, say, remove, uniqueWords, codeFromMailSink, refuseIfThrottled,
     settleBetweenTests, settleBeforeFile, STATE,
 };

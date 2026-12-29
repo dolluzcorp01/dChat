@@ -336,6 +336,10 @@ test("no value from a request is ever pasted into SQL", () => {
         "${blockJoin}",
         "${tileFrom}",
         "${ending ? \", sessions_revoked_at = NOW(3)\" : \"\"}",
+        // A run of placeholders, one per id, and nothing else: the ids
+        // themselves still travel as parameters. Added 28 December with
+        // the email preview, which reads several people at once.
+        "${ids.map(() => \"?\").join(\",\")}",
     ]);
     const interpolations = [...SOURCE.matchAll(/\$\{[^}]*\}/g)].map((m) => m[0]);
 
@@ -579,7 +583,8 @@ test("nothing in the setup routes can write to dEpr", () => {
     assert.ok(calls.length > 0, "the scan found no dEpr calls, so it proves nothing");
     const allowed = new Set([
         "listClients", "listClientsWithDomains", "getClient",
-        "domainsForClient", "listStakeholders", "getStakeholder", "listContacts", "ping",
+        "domainsForClient", "listStakeholders", "primaryContact",
+        "getStakeholder", "listContacts", "ping",
     ]);
     for (const c of calls) {
         assert.ok(allowed.has(c), `an unknown dEpr call: depr.${c}()`);
@@ -663,9 +668,19 @@ test("blocking closes the account as well as the invite", () => {
 test("unblocking gives back both of the things blocking took", () => {
     const un = SOURCE.slice(SOURCE.indexOf('router.post("/blocks/:id/unblock"'));
     assert.match(un, /UPDATE blocked_email SET unblocked_time/);
-    assert.match(un, /UPDATE client_user[\s\S]*?WHEN password_hash IS NULL THEN 'invited' ELSE 'active'/,
+    // Three cases since 28 December: an account comes back as 'active',
+    // somebody who was invited and never finished comes back as 'invited',
+    // and somebody who was only ever added comes back as 'added', because
+    // nobody has told them and the code screen is not theirs yet.
+    const user = un.slice(un.indexOf("UPDATE client_user"));
+    assert.match(user.slice(0, 700), /password_hash IS NOT NULL THEN 'active'/,
         "somebody who is no longer blocked and still cannot sign in has no screen telling them why");
-    assert.match(un, /UPDATE client_invite[\s\S]*?WHEN ci\.joined_time IS NOT NULL THEN 'joined'/,
+    assert.match(user.slice(0, 700), /FROM client_invite ci[\s\S]*?THEN 'invited'/);
+    assert.match(user.slice(0, 700), /ELSE 'added'/);
+    // No `ci.` prefix any more: handover 033 gave the invite its own
+    // client_id, so the statement no longer joins through team and has no
+    // alias to prefix with.
+    assert.match(un, /UPDATE client_invite[\s\S]*?WHEN joined_time IS NOT NULL THEN 'joined'/,
         "the row has to stop saying Blocked");
 });
 
@@ -685,50 +700,52 @@ test("unblocking only touches rows that the block put where they are", () => {
     assert.match(userUpdate, /status = 'blocked'/,
         "a deactivated account must not be switched on by an unblock");
     const inviteUpdate = un.match(/UPDATE client_invite[\s\S]*?`/)[0];
-    assert.match(inviteUpdate, /ci\.status = 'blocked'/);
+    assert.match(inviteUpdate, /status = 'blocked'/);
+    // And by client, which is the column an invite with no team is found by.
+    assert.match(inviteUpdate, /client_id = \?/);
 });
 
-test("the Joined counter does not count somebody the table now calls Blocked", () => {
-    // indexOf from the start of the tile block: res.json({ appears in
-    // plenty of earlier routes, and slicing to the first one ran backwards
-    // and silently gave an empty string, which passes nothing and fails
-    // everything.
-    const from = SOURCE.indexOf("const blockJoin =");
-    const tiles = SOURCE.slice(from, SOURCE.indexOf("res.json({", from));
-    const sums = tiles.match(/SUM\(CASE WHEN[\s\S]*?END\) AS (\w+)/g) || [];
-    const byName = {};
-    for (const sum of sums) byName[sum.match(/AS (\w+)$/)[1]] = sum;
-
-    assert.ok(byName.joined_this_month, "the tile is counted in SQL");
-    assert.match(byName.joined_this_month, /b\.block_id IS NULL/,
-        "a blocked client whose row no longer says Joined must not be counted as joined");
-    assert.match(byName.pending, /b\.block_id IS NULL/,
-        "and a blocked invite is not pending either");
-});
-
-test("the invite list still accepts Blocked as a status filter", () => {
-    assert.match(SOURCE, /\["sent", "joined", "expired", "revoked", "blocked"\]\.includes\(status\)/);
-});
-
-// ── The status is worked out when the page is read ───────────────────────
+// ── Invites and Access lists people, not invite rows ─────────────────────
 //
-// Reported again on 19 December: the block fix only moved rows at block
-// time, so every block made before it left the invite reading "Joined",
-// and the Blocked filter then showed a second row for the same address.
+// Rebuilt on 28 December. The page used to list invites, which could not
+// answer the question an admin actually has - who can get into dChat, and
+// who is waiting to be let in - and said nothing at all about the Dolluz
+// side. It now lists PEOPLE, both sides, with one status column. The tests
+// below are about that list.
 
 const LIST_SQL = SOURCE.slice(
     SOURCE.indexOf('router.get("/invites"'),
-    SOURCE.indexOf('router.get("/invites/badge"')
+    // Up to the preview route, which was added after the list and is not
+    // part of it. Ending at /invites/send would swallow it.
+    SOURCE.indexOf('router.post("/invites/preview"')
 );
 
-test("the list joins the block table and lets a block win", () => {
-    assert.match(LIST_SQL, /LEFT JOIN blocked_email b/);
-    assert.match(LIST_SQL, /b\.unblocked_time IS NULL/);
-    const order = LIST_SQL.slice(LIST_SQL.indexOf("const effective ="), LIST_SQL.indexOf("const having"));
+test("the five statuses are the five that were asked for, and no others", () => {
+    const map = SOURCE.slice(SOURCE.indexOf("const PERSON_STATUS"), SOURCE.indexOf("async function teamsByPerson"));
+    for (const [key, label] of [
+        ["not_invited", "Not invited"],
+        ["invited", "Invited"],
+        ["joined", "Joined"],
+        ["blocked", "Blocked"],
+        ["no_access", "No access"],
+    ]) {
+        assert.ok(map.includes(`${key}: "${label}"`), `${key} is missing or worded differently`);
+    }
+    const keys = (map.match(/^\s{4}(\w+): "/gm) || []).length;
+    assert.equal(keys, 5, "a sixth status would be a state no screen explains");
+});
+
+test("a block beats whatever the person's own row says", () => {
+    const branch = LIST_SQL.slice(LIST_SQL.indexOf("let status = \"not_invited\""));
     assert.ok(
-        order.indexOf("WHEN b.block_id IS NOT NULL THEN 'blocked'") < order.indexOf("ELSE ci.status"),
-        "a block has to beat whatever the invite row says about itself"
+        branch.indexOf("if (block)") < branch.indexOf('u.status === "active"'),
+        "a blocked address cannot get in whatever its status column says, so the block is asked first"
     );
+});
+
+test("being in the list is proof of nothing: the block table is read live", () => {
+    assert.match(LIST_SQL, /FROM blocked_email b/);
+    assert.match(LIST_SQL, /b\.unblocked_time IS NULL/);
 });
 
 test("nothing has to be run by hand to repair a block made before this", () => {
@@ -737,40 +754,90 @@ test("nothing has to be run by hand to repair a block made before this", () => {
     assert.ok(!/sql\/handover\/019/.test(SOURCE));
 });
 
-test("the status filter is applied to the worked-out status, not the stored one", () => {
-    assert.match(LIST_SQL, /HAVING status = \?/);
-    assert.ok(!/where\.push\("ci\.status = \?"\)/.test(LIST_SQL),
-        "filtering the stored column is what made Blocked show a second row");
+test("the row carries the ids its own buttons need", () => {
+    // The screen never works an id out for itself. Invite, Revoke, Block
+    // and Unblock each get theirs with the row.
+    // Whatever state the invite is in: the thing you reach for on a Joined
+    // row is their invite, and its status is 'joined'.
+    assert.match(LIST_SQL, /invite_id: invite \? invite\.invite_id : null/);
+    // Revoking is the one action that needs it to still be live.
+    assert.match(LIST_SQL, /can_revoke: Boolean\(invite && invite\.status === "sent"/);
+    assert.match(LIST_SQL, /block_id: block \? block\.block_id : null/);
+    assert.match(LIST_SQL, /can_invite:/);
 });
 
-test("the row carries its own block id, so Unblock has something to call", () => {
-    assert.match(LIST_SQL, /b\.block_id/);
-    assert.match(LIST_SQL, /block_id: r\.block_id \|\| null/);
-});
-
-test("the four tiles count the scope, never the filters", () => {
-    const tiles = LIST_SQL.slice(LIST_SQL.indexOf("const blockJoin ="));
-    assert.match(tiles, /\$\{scopeWhere\.join\(" AND "\)\}/,
-        "the tiles use the scope clause");
-    assert.ok(!/\$\{where\.join/.test(tiles),
+test("the tiles count the scope, never the filters", () => {
+    const counts = LIST_SQL.slice(LIST_SQL.indexOf("const counts = {"), LIST_SQL.indexOf("const wantSide"));
+    assert.ok(counts.includes("everyone.filter"),
+        "the tiles count everybody in scope");
+    assert.ok(!/people\.filter/.test(counts),
         "a total that moves when somebody changes a dropdown is not a total");
-    for (const name of ["pending", "joined_this_month"]) {
-        assert.ok(tiles.includes(name), `the ${name} tile is counted in SQL`);
-    }
+    assert.ok(
+        LIST_SQL.indexOf("const counts = {") < LIST_SQL.indexOf("if (wantSide)"),
+        "the counting happens before the filtering, or picking Blocked takes Joined to zero"
+    );
 });
 
-test("the tiles are counted in the database, not over the 400 rows on screen", () => {
-    const after = LIST_SQL.slice(LIST_SQL.indexOf("counts: {"));
-    assert.ok(!/invites\.filter/.test(after),
-        "counting the page makes the tiles lie as soon as a client passes 400 invites");
+test("a Sub Admin is never shown the Dolluz side", () => {
+    // An employee belongs to no client, so no grant can reach one. A page
+    // that showed them would be showing a Sub Admin the whole company.
+    assert.match(LIST_SQL, /req\.setupActor\.tier === "admin" \? dolluzPeople : \[\]/);
+    assert.match(LIST_SQL, /sees_dolluz: req\.setupActor\.tier === "admin"/);
 });
 
-test("a blocked address is still blocked in the tiles and in the rows", () => {
-    const tiles = LIST_SQL.slice(LIST_SQL.indexOf("const blockJoin ="));
-    assert.match(tiles, /b\.block_id IS NULL[\s\S]*?ci\.status = 'sent'/,
-        "a blocked invite is not pending");
-    assert.match(tiles, /b\.block_id IS NULL[\s\S]*?ci\.joined_time IS NOT NULL/,
-        "and it is not counted as joined this month either");
+test("the scope is applied to people, by client AND by team", () => {
+    const inScope = LIST_SQL.slice(LIST_SQL.indexOf("const inScope ="), LIST_SQL.indexOf("// Only an Admin"));
+    assert.match(inScope, /scope\.clients\.has/);
+    assert.match(inScope, /scope\.teams\.has/);
+    assert.ok(LIST_SQL.includes(".filter(inScope)"), "the scope is applied, not merely worked out");
+});
+
+test("the teams, the presence and the invites are read once, not once per person", () => {
+    assert.equal((LIST_SQL.match(/FROM person_presence/g) || []).length, 0,
+        "presence is read by its own helper, once");
+    assert.equal((SOURCE.match(/FROM person_presence/g) || []).length, 1);
+    // Twice now: the list reads it, and so does the badge, which counts
+    // the employees nobody has told yet without loading the page.
+    assert.equal((SOURCE.match(/FROM staff_invite/g) || []).length, 2);
+    assert.match(LIST_SQL, /await Promise\.all\(\[/, "the reads go out together");
+});
+
+// ── The invite itself ────────────────────────────────────────────────────
+
+const SEND = SOURCE.slice(
+    SOURCE.indexOf('router.post("/invites/send"'),
+    SOURCE.indexOf('router.get("/invites/badge"')
+);
+
+test("an employee with no dChat access is never emailed that dChat is open", () => {
+    assert.match(SEND, /if \(!person\.has_app_access\)/);
+    assert.match(SEND, /Turn dChat on for them/);
+    assert.ok(
+        SEND.indexOf("has_app_access") < SEND.indexOf('template: "staff_invite"'),
+        "the switch is checked before the email goes, not after"
+    );
+});
+
+test("the employee email carries no link, no token and no client name", () => {
+    const tpl = fs.readFileSync(
+        path.join(__dirname, "..", "..", "..", "src", "backend_routes", "utils", "mailer.js"),
+        "utf8"
+    );
+    const staff = tpl.slice(tpl.indexOf("staff_invite: {"), tpl.indexOf("client_invite: {"));
+    assert.ok(!/token|invite\/\$\{/.test(staff), "an employee needs no link and gets none");
+    assert.ok(!/clientName|teamName/.test(staff), "no client and no team travels in an email");
+});
+
+test("only an Admin can invite an employee", () => {
+    assert.match(SEND, /tier !== "admin"[\s\S]*?Only an Admin can invite a Dolluz employee/);
+});
+
+test("inviting a client user goes through the one invite function", () => {
+    const clientSide = SEND.slice(0, SEND.indexOf('if (key.startsWith("e:"))'));
+    assert.match(clientSide, /await createInvite\(req, \{/);
+    assert.ok(!/INSERT INTO client_invite/.test(clientSide),
+        "two places making invites is two sets of rules");
+    assert.match(clientSide, /clientInScope/, "the person's client is checked against this admin's scope");
 });
 
 // -- No test writes a row somebody will read later ----------------------

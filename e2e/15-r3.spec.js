@@ -200,6 +200,9 @@ test.describe("R3, who an escalation is for", () => {
 
         test("the team is shown, not hidden, when there is only one", async ({ page }) => {
             await openForm(page);
+            // General is the default, and a general escalation has no team.
+            // The field being asked about belongs to the Team kind.
+            await form(page).getByRole("button", { name: "Team", exact: true }).click();
             // Either a dropdown of several, or one named in plain words.
             // What must never happen is neither: a form that picked a team
             // without saying which.
@@ -221,8 +224,12 @@ test.describe("R3, who an escalation is for", () => {
                 // a pointer would mean restyling a shared class that
                 // every form uses. The things this round added are the
                 // chips, the buttons, and a tickable row per person.
+                // A locked row is ticked and cannot be changed, so it is not
+                // clickable and must not claim to be. The pointer rule is
+                // about the things a person can actually act on.
                 const sel = ".dz-esc-side button:not(:disabled),"
-                    + " .dz-esc-person, .dz-esc-person input[type=checkbox]";
+                    + " .dz-esc-person:not(.is-locked),"
+                    + " .dz-esc-person:not(.is-locked) input[type=checkbox]:not(:disabled)";
                 return [...document.querySelectorAll(sel)]
                     .map((el) => `${(el.textContent || el.type || "").trim().slice(0, 20)}=${getComputedStyle(el).cursor}`)
                     .filter((c) => !c.endsWith("=pointer"));
@@ -412,8 +419,16 @@ test.describe("R3 fixes, the Escalations page and the composer", () => {
                 };
             })
         );
+        // The form opens on General (sir, 25 December), so there is no Team
+        // field yet. "Escalate to" is always shown; "Team" arrives only when
+        // the Team chip is picked, which the test below covers.
         expect(labels.map((l) => l.text)).toEqual(
-            expect.arrayContaining(["What needs attention?", "Team", "Escalation for", "Urgency"])
+            expect.arrayContaining([
+                "What needs attention?",
+                "Escalation for",
+                "Escalate to",
+                "Urgency",
+            ])
         );
         expect(new Set(labels.map((l) => l.left)).size).toBe(1);
         expect(new Set(labels.map((l) => l.weight)).size).toBe(1);

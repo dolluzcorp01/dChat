@@ -38,20 +38,14 @@
     "test:server": "node --test \"server/auth/__tests__/*.test.js\" \"server/realtime/__tests__/*.test.js\" \"server/setup/__tests__/*.test.js\" \"server/chat/__tests__/*.test.js\" \"server/files/__tests__/*.test.js\" \"server/mail/__tests__/*.test.js\" \"server/launcher/__tests__/*.test.js\"",
     "test:grants": "node --test server/auth/__tests__/grants.dbtest.js",
     "test:isolation": "node --test server/setup/__tests__/isolation.dbtest.js",
+    "test:sweeper": "node --test server/scheduled/__tests__/sweeper.dbtest.js",
     "eject": "react-scripts eject",
     "test:smoke": "playwright test",
+    "smoke:serve": "node e2e/serve-build.js",
+    "test:smoke:fast": "node e2e/run-fast.js",
     "brand": "node scripts/make-brand-assets.js",
     "shots": "node e2e/shots.js",
-    "shots:r1": "node e2e/shots-r1.js",
-    "shots:r2": "node e2e/shots-r2.js",
-    "shots:roundb": "node e2e/shots-roundb.js",
-    "shots:roundb-fixes": "node e2e/shots-roundb-fixes.js",
-    "shots:r2b": "node e2e/shots-r2b.js",
-    "prove:autofill": "node scripts/prove-chrome-autofill.js",
-    "shots:r3": "node e2e/shots-r3.js",
-    "shots:r3fix": "node e2e/shots-r3fix.js",
-    "shots:r3b": "node e2e/shots-r3b.js",
-    "shots:r5r6": "node e2e/shots-r5-r6.js"
+    "prove:autofill": "node scripts/prove-chrome-autofill.js"
   },
   "eslintConfig": {
     "extends": [

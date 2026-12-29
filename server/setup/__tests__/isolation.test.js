@@ -201,6 +201,59 @@ function answer(sql, params) {
         }).map((m) => ({ team_id: m.team_id }));
     }
 
+    // ── Invites and Access reads PEOPLE now, not invite rows ─────────
+    //
+    //  One list of everybody who can get in: every client user, with their
+    //  teams, their latest invite and whether their address is blocked. The
+    //  branches below are the shape of those reads.
+    if (/FROM client_user u JOIN client c/.test(s) && /WHERE u.client_user_id = \?/.test(s)) {
+        return CLIENT_USERS.filter((u) => u.client_user_id === Number(params[0]))
+            .map((u) => ({
+                ...u,
+                client_name: CLIENTS.find((c) => c.client_id === u.client_id).name,
+                depr_client_id: null,
+            }));
+    }
+    if (/FROM client_user u JOIN client c/.test(s)) {
+        return CLIENT_USERS.map((u) => ({
+            ...u,
+            has_password: 1,
+            last_login_time: null,
+            created_time: "2026-12-01 00:00:00.000",
+            created_by: "TEST_ADMIN",
+            client_name: CLIENTS.find((c) => c.client_id === u.client_id).name,
+        }));
+    }
+    // Every live membership, once, for both sides of that list.
+    if (/FROM team_member tm JOIN team t/.test(s) && /JOIN client c/.test(s)) {
+        let rows = MEMBERS.filter((m) => !m.removed_time);
+        if (/tm.client_user_id = \?/.test(s)) {
+            rows = rows.filter((m) => m.member_type === "client_user"
+                && Number(m.client_user_id) === Number(params[0]));
+        }
+        return rows
+            .map((m) => {
+                const t = TEAMS.find((x) => x.team_id === m.team_id);
+                if (!t || t.deleted_time || t.status !== "active") return null;
+                const c = CLIENTS.find((x) => x.client_id === t.client_id);
+                return {
+                    ...m,
+                    team_id: t.team_id,
+                    name: t.name,
+                    team_name: t.name,
+                    status: t.status,
+                    client_id: c.client_id,
+                    client_name: c.name,
+                };
+            })
+            .filter(Boolean);
+    }
+    if (/FROM person_presence/.test(s)) return [];
+    if (/FROM staff_invite/.test(s)) return [];
+    if (/SELECT client_id, name FROM client/.test(s)) {
+        return CLIENTS.map((c) => ({ client_id: c.client_id, name: c.name }));
+    }
+
     if (/FROM client_user/.test(s) && /WHERE client_user_id = \?/.test(s)) {
         return CLIENT_USERS.filter((u) => u.client_user_id === Number(params[0]));
     }
@@ -229,25 +282,33 @@ function answer(sql, params) {
         return BLOCKS.filter((b) => Number(b.client_id) === Number(params[0]) && b.email === params[1] && !b.unblocked_time);
     }
 
-    if (/FROM client_invite ci JOIN team t/.test(s)) {
+    // Handover 033 made the invite carry its own client and the team
+    // optional, so the real queries now join client directly and reach the
+    // team with a LEFT JOIN. The fake follows: an invite's client is its own
+    // column, falling back to the team's for the fixtures written before.
+    if (/FROM client_invite ci/.test(s)) {
+        const clientOf = (i) => (
+            i.client_id !== undefined && i.client_id !== null
+                ? Number(i.client_id)
+                : Number(TEAMS.find((t) => t.team_id === i.team_id).client_id)
+        );
         let rows = INVITES.slice();
         if (/c.client_id = \?/.test(s)) {
             const want = Number(params[0]);
-            rows = rows.filter((i) => TEAMS.find((t) => t.team_id === i.team_id).client_id === want);
+            rows = rows.filter((i) => clientOf(i) === want);
         } else if (/c.client_id IN \(\?\)/.test(s)) {
             const clients = first(params[0]).map(Number);
             const teams = first(params[1]).map(Number);
-            rows = rows.filter((i) => {
-                const t = TEAMS.find((x) => x.team_id === i.team_id);
-                return clients.includes(t.client_id) || teams.includes(t.team_id);
-            });
+            rows = rows.filter((i) => clients.includes(clientOf(i)) || teams.includes(Number(i.team_id)));
         }
         if (/ci.invite_id = \?/.test(s)) rows = rows.filter((i) => i.invite_id === Number(params[0]));
         return rows.map((i) => {
-            const t = TEAMS.find((x) => x.team_id === i.team_id);
-            const c = CLIENTS.find((x) => x.client_id === t.client_id);
+            const t = TEAMS.find((x) => x.team_id === i.team_id) || null;
+            const c = CLIENTS.find((x) => x.client_id === clientOf(i));
             return {
-                ...i, past_due: 0, team_name: t.name, team_status: t.status,
+                ...i, past_due: 0, expired: 0,
+                team_name: t ? t.name : null,
+                team_status: t ? t.status : null,
                 client_id: c.client_id, client_name: c.name,
             };
         });
@@ -255,12 +316,15 @@ function answer(sql, params) {
     if (/COUNT\(\*\) AS n FROM client_invite/.test(s)) return [{ n: 0 }];
     if (/COUNT\(\*\) AS n FROM team_member/.test(s)) return [{ n: 0 }];
 
-    // Channels. This fake has none, which is the honest answer for a
-    // workspace nobody has given one: syncChannelMembers finds no rooms
-    // and stops, and the channel count on a workspace card is 0. The
-    // isolation tests are about who may reach which workspace, and a
-    // channel does not change that answer.
-    if (/FROM conversation/.test(s) && /kind = 'channel'/.test(s)) return [];
+    // Rooms. This fake has none, which is the honest answer for a team
+    // nobody has given one: the sync finds no rooms and stops, and
+    // ensureTeamChat is left to make the team's chat. The isolation tests
+    // are about who may reach which team, and a room does not change that
+    // answer, so the INSERT that would make one simply reports an id.
+    if (/FROM conversation/.test(s)) return [];
+    if (/INSERT INTO conversation_member/.test(s)) return { affectedRows: 0 };
+    if (/INSERT INTO conversation/.test(s)) return { insertId: 9001, affectedRows: 1 };
+    if (/UPDATE conversation/.test(s)) return { affectedRows: 0 };
 
     if (/FROM admin_page_visit/.test(s)) return [];
     if (/FROM setting/.test(s)) return [];
@@ -326,6 +390,17 @@ preload(path.join("..", "..", "auth", "dadmin"), {
     employeeForMapping: async (emp_id) => PEOPLE[emp_id] || null,
     listLiveEmployees: async () => Object.values(PEOPLE).filter((p) => p.has_app_access),
     listActiveEmployees: async () => Object.values(PEOPLE),
+    // "Is this address a colleague's?" Asked before every invite. The fake
+    // people have addresses at test-dolluz.invalid, so an invite to a
+    // client's own domain is never mistaken for one of them.
+    employeeWithEmail: async (email) => {
+        const want = String(email || "").trim().toLowerCase();
+        const hit = Object.values(PEOPLE).find((p) => String(p.email || "").toLowerCase() === want);
+        return hit ? { emp_id: hit.emp_id, name: hit.name, email: hit.email } : null;
+    },
+    // The domains Dolluz employees use, which is how the Dolluz client row
+    // is recognised. None of the fake clients share one.
+    employeeEmailDomains: async () => ["test-dolluz.invalid"],
 });
 // The mailer would try to reach SendGrid or write a file; neither belongs
 // in a test about who may see what.
@@ -512,9 +587,10 @@ test("a Sub Admin granted nothing at all administers nothing", async () => {
         const teams = await as(base, "TEST_SUB3", "GET", "/teams");
         assert.deepEqual(teams.body.teams, [], "a Sub Admin with no grants saw a team");
 
-        const invites = await as(base, "TEST_SUB3", "GET", "/invites");
-        assert.deepEqual(invites.body.invites, [], "a Sub Admin with no grants saw an invite");
-        assert.deepEqual(invites.body.blocks, [], "a Sub Admin with no grants saw a blocked address");
+        const access = await as(base, "TEST_SUB3", "GET", "/invites");
+        assert.deepEqual(access.body.people, [], "a Sub Admin with no grants saw a person");
+        assert.deepEqual(access.body.blocks, [], "a Sub Admin with no grants saw a blocked address");
+        assert.equal(access.body.sees_dolluz, false, "a Sub Admin was shown the Dolluz side");
 
         for (const [method, pathname] of [["GET", "/clients/1"], ["GET", "/teams/11/members"], ["GET", "/clients/2"]]) {
             const r = await as(base, "TEST_SUB3", method, pathname);
@@ -523,16 +599,26 @@ test("a Sub Admin granted nothing at all administers nothing", async () => {
     });
 });
 
-test("the invite and block lists are scoped the same way the team list is", async () => {
+test("Invites and Access is scoped the same way the team list is", async () => {
+    // The page lists PEOPLE now. A Sub Admin granted client 1 sees client
+    // 1's people and client 1's blocked addresses, and has no idea client 2
+    // has either. The Dolluz side is not theirs to see at all: an employee
+    // belongs to no client, so no grant can reach one.
     await withSetup(async (base) => {
         const mine = await as(base, "TEST_SUB1", "GET", "/invites");
         assert.equal(mine.status, 200);
-        assert.deepEqual(mine.body.invites.map((i) => i.email), ["new@test-alpha.invalid"]);
+        assert.deepEqual(mine.body.people.map((p) => p.email), ["one@test-alpha.invalid"]);
         assert.deepEqual(mine.body.blocks.map((b) => b.email), ["bad@test-alpha.invalid"]);
+        assert.equal(mine.body.sees_dolluz, false);
+        assert.deepEqual(mine.body.clients.map((c) => c.name), ["TEST Alpha"],
+            "a Sub Admin's client filter offered somebody else's client");
 
         const all = await as(base, "TEST_ADMIN", "GET", "/invites");
-        assert.deepEqual(all.body.invites.map((i) => i.email).sort(),
-            ["new@test-alpha.invalid", "new@test-beta.invalid"]);
+        assert.deepEqual(
+            all.body.people.filter((p) => p.side === "client").map((p) => p.email).sort(),
+            ["one@test-alpha.invalid", "one@test-beta.invalid"]
+        );
+        assert.equal(all.body.sees_dolluz, true, "an Admin was not shown the Dolluz side");
     });
 });
 
@@ -597,8 +683,18 @@ test("the invite token is stored as a hash and never in the clear", async () => 
     });
     const insert = WRITES.find((w) => /INSERT INTO client_invite/.test(w.sql));
     assert.ok(insert, "no invite was written");
-    const hash = insert.params[3];
-    assert.match(hash, /^[a-f0-9]{64}$/, "the token column does not hold a sha256 hash");
+    // Found by its shape, not by counting places along the row. Handover
+    // 033 put client_id at the front of this INSERT and moved every
+    // parameter after it, and a test pinned to position 3 then read the
+    // inviter's employee id and called it a hash.
+    const hash = (insert.params || []).find((v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v));
+    assert.ok(hash, "the token column does not hold a sha256 hash");
+    // And exactly one of them looks like that, or "the hash" is ambiguous.
+    assert.equal(
+        (insert.params || []).filter((v) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v)).length,
+        1,
+        "more than one parameter looks like a hash"
+    );
     // Nothing anywhere in the written statements may carry a usable token.
     for (const w of WRITES) {
         for (const p of w.params || []) {
