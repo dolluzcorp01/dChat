@@ -465,6 +465,9 @@ function answer(sql, params) {
         return key in SETTINGS ? [{ setting_value: String(SETTINGS[key]) }] : [];
     }
     if (/FROM login_session_revoke/.test(s)) return [];
+    // The sign-out stamp, from handover 040. Nobody in this world has
+    // signed out, so it answers the way an empty table does.
+    if (/FROM staff_signout/.test(s)) return [];
 
     throw new Error(`the fake database was asked something it does not know: ${s.slice(0, 180)}`);
 }

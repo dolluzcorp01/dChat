@@ -141,7 +141,14 @@ test("every granted employee column is readable, and no others are needed", asyn
         "reading employee.account_pass_text"
     );
 
-    // Twenty-three in total and not one more. Asked of MySQL rather than of the
+    // The manager column, from handover 025. One column, SELECT only, so a
+    // person's card can say who they report to.
+    await mustBeAllowed(
+        "SELECT reporting_manager FROM dadmin.employee LIMIT 1",
+        "the manager column from handover 025 (run 025 if this is refused)"
+    );
+
+    // Twenty-four in total and not one more. Asked of MySQL rather than of the
     // code, so a grant somebody widened by hand shows up here.
     const [rows] = await conn.query(
         `SELECT COUNT(*) AS n
@@ -153,12 +160,13 @@ test("every granted employee column is readable, and no others are needed", asyn
     );
     assert.equal(
         Number(rows[0].n),
-        23,
-        `dChat is granted ${rows[0].n} employee columns and should be granted exactly 23: ` +
-        `11 from handover 005, 11 from 009 and 1 from 010. If this says 22, run 010. ` +
+        24,
+        `dChat is granted ${rows[0].n} employee columns and should be granted exactly 24: ` +
+        `11 from handover 005, 11 from 009, 1 from 010 and 1 from 025. ` +
+        `If this says 23, run 025. If it says 22, run 010 as well. ` +
         `If it says 11, run 009 as well. If it says 0, ` +
         `check SHOW GRANTS by hand, because that would mean the account cannot see its ` +
-        `own column grants rather than that it has none. If it says more than 22, ` +
+        `own column grants rather than that it has none. If it says more than 24, ` +
         `somebody has widened the grant outside the handover files.`
     );
 });
@@ -188,7 +196,8 @@ test("MySQL refuses every sensitive employee column", async () => {
         "curr_addr_line1",
         "perm_addr_line1",
         "internal_notes",
-        "reporting_manager",
+        // reporting_manager is deliberately absent: handover 025 grants it,
+        // and it holds one employee id and nothing personal.
         "ec1_phone",
     ];
     for (const col of forbidden) {

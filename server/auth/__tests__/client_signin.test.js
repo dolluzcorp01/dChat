@@ -189,21 +189,47 @@ test("setting a password with no proof at all is 401, never 503", async () => {
     });
 });
 
-test("sign out needs no session and clears only the client cookie", async () => {
+// SIGNING OUT NEEDS A SESSION, since the security review of 29 December.
+// It no longer only clears a cookie: it writes the moment the person
+// signed out, and the gate refuses every token issued before it. Something
+// that cuts sessions cannot be open to a caller with none.
+//
+// Nobody is left holding a dead cookie by that: the gate clears it on its
+// way to the refusal, which is what the second half of this checks.
+test("sign out needs a session, and still clears a stale cookie on the way", async () => {
     await withApp(async (base) => {
-        const r = await hit(base, "POST", "/logout", {});
-        assert.equal(r.status, 200);
-        const all = r.cookies.join(" ");
-        assert.match(all, /dChat_client_token=/);
+        const bare = await hit(base, "POST", "/logout", {});
+        assert.equal(bare.status, 401, "an unsigned caller may not cut sessions");
+
+        // A cookie that no longer verifies. The refusal is the same, and
+        // the cookie goes, so nobody is left holding a dead one.
+        const stale = await hit(base, "POST", "/logout", {}, {
+            cookie: "dChat_client_token=not-a-real-token",
+        });
+        assert.equal(stale.status, 401);
+
+        const all = stale.cookies.join(" ");
+        assert.match(all, /dChat_client_token=/, "the stale cookie is cleared anyway");
         assert.doesNotMatch(all, /dolluzcorp_token/, "a client must never be handed the shared portal cookie");
     });
 });
 
+// THE DECOY, from the security review of 29 December. The words were
+// already the same for a stranger and for a real client; the shape was
+// not, because only a real one came back with a challenge in it. Now both
+// do, and the decoy fails at the verify step exactly as a wrong code does.
 test("asking for a code with no email answers quietly rather than complaining", async () => {
     await withApp(async (base) => {
         const r = await hit(base, "POST", "/code", { email: "" });
         assert.equal(r.status, 200, "a missing address must not be distinguishable from an unknown one");
-        assert.equal(r.body.challenge, undefined, "no challenge may be handed out when nothing was sent");
+        assert.equal(typeof r.body.challenge, "string",
+            "the answer must have the same shape as a real one, challenge included");
+
+        // And it is worth nothing: presented with a code it fails like any
+        // wrong code, with no hint that it named nobody.
+        const v = await hit(base, "POST", "/code/verify", { challenge: r.body.challenge, code: "123456" });
+        assert.equal(v.status, 400);
+        assert.match(String(v.body.message || ""), /code/i);
     });
 });
 

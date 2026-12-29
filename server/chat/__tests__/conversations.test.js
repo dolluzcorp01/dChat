@@ -390,6 +390,9 @@ function answer(sql, params) {
         return key in SETTINGS ? [{ setting_value: String(SETTINGS[key]) }] : [];
     }
     if (/FROM login_session_revoke/.test(s)) return [];
+    // The sign-out stamp, from handover 040. Nobody in this world has
+    // signed out, so it answers the way an empty table does.
+    if (/FROM staff_signout/.test(s)) return [];
 
     // The escalation marker count on the chat list.
     if (/FROM escalation/.test(s) && /GROUP BY conversation_id/.test(s)) {

@@ -330,6 +330,10 @@ function answer(sql, params) {
     if (/FROM setting/.test(s)) return [];
     if (/FROM setup_history/.test(s)) return [];
 
+    // The sign-out stamp, from handover 040. Nobody in this world has
+    // signed out, so it answers the way an empty table does.
+    if (/FROM staff_signout/.test(s)) return [];
+
     throw new Error(`the fake database was asked something it does not know: ${s.slice(0, 160)}`);
 }
 

@@ -128,7 +128,7 @@ test("a refusal that the screen must not explain is still explained to the termi
     // exactly like a lost email from the screen.
     assert.match(login, /signed in without a code/);
     assert.match(login, /two factor is switched off for dChat in login_app_config/);
-    assert.match(login, /this browser is on the trusted list/);
+    assert.match(login, /this browser is on its own trusted list/);
 });
 
 // ══ THE PAGE FRAME NOTHING WAS LOADING ═══════════════════════════════════

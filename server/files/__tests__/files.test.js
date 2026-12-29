@@ -141,6 +141,9 @@ function answer(sql, params) {
         return key in SETTINGS ? [{ setting_value: String(SETTINGS[key]) }] : [];
     }
     if (/FROM login_session_revoke/.test(s)) return [];
+    // The sign-out stamp, from handover 040. Nobody in this world has
+    // signed out, so it answers the way an empty table does.
+    if (/FROM staff_signout/.test(s)) return [];
 
     // The sidebar's list of conversations, which is also the wall the
     // Files screen is built inside. One query in the real helper, one

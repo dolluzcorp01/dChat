@@ -333,8 +333,12 @@ test("the Employee id column, run over every shape of row", () => {
 test("R2b adds no handover file", () => {
     const files = fs.readdirSync(path.join(ROOT, "sql/handover"));
     for (const f of files) {
+        // R2b's subjects only: how long a session LASTS, and the logo.
+        // Written as the two session words rather than the bare word
+        // "session", because handover 041 is about ENDING one, which is a
+        // different round and a real table.
         assert.ok(
-            !/session|logo|brand|favicon/i.test(f),
+            !/session_days|session_length|logo|brand|favicon/i.test(f),
             `${f} should not exist: these are defaults in code`
         );
     }
