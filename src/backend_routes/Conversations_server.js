@@ -90,6 +90,11 @@ function present(row, actor) {
         name: row.name,
         topic: row.topic,
         is_private: Boolean(row.is_private),
+        // The team's own room. One per team, named after it, holding
+        // exactly the team: see utils/team_chat.js. The chat list draws it
+        // with a team marker and the words "Team chat".
+        is_team_chat: Number(row.is_team_chat) === 1,
+        team_status: row.team_status || null,
         is_member: Boolean(row.conv_member_id),
         my_role: row.role || null,
         is_starred: Boolean(row.is_starred),
@@ -102,6 +107,12 @@ function present(row, actor) {
         last_message_time: row.last_message_time,
         member_count: row.member_count === undefined ? undefined : Number(row.member_count),
         unread: row.unread === undefined ? undefined : Number(row.unread),
+        // THE TWO CHIPS ON THE CHAT LIST, Tasks and Mentions. Both are
+        // yes-or-no, worked out by the list query, and undefined on a route
+        // that reads one conversation rather than the list: a chip is a
+        // thing the list does and a single room has no use for it.
+        has_task: row.has_task === undefined ? undefined : Boolean(Number(row.has_task)),
+        mentions_me: row.mentions_me === undefined ? undefined : Boolean(Number(row.mentions_me)),
         archived: Boolean(row.archived_time),
         created_by: row.created_by,
         created_time: row.created_time,
@@ -388,9 +399,12 @@ router.get("/", async (req, res) => {
             if (parts) all.push({ member_key: row.last_sender_key, ...parts });
         }
 
-        const [names, prefs] = await Promise.all([
+        const [names, prefs, chips] = await Promise.all([
             namesFor(all),
             prefsFor(me),
+            // Never throws. A chip that cannot be worked out goes quiet and
+            // the list still loads; see chipsFor.
+            conv.chipsFor(rows.map((r) => r.conversation_id), me),
         ]);
 
         // The files on the last message of each row, but ONLY where that
@@ -450,8 +464,12 @@ router.get("/", async (req, res) => {
                 }
                 : null;
 
+            const chip = chips.get(id) || {};
+
             return {
                 ...present(row, req.actor),
+                has_task: chip.has_task,
+                mentions_me: chip.mentions_me,
                 members,
                 // Sent even when the preview is hidden, because the row
                 // still shows the time and "You:" tells somebody whether
@@ -498,10 +516,14 @@ router.post("/", writeLimiter, async (req, res) => {
     const wantPrivate = Boolean(req.body?.is_private);
     const asked = Array.isArray(req.body?.members) ? req.body.members : [];
 
+    // Channels are over: a team has one room, its team chat, made with the
+    // team in dAdmin and named after it. Nothing creates a channel any
+    // more, here or anywhere. An old browser tab can still ask, so the
+    // refusal stays and says what to do instead.
     if (kind === "channel") {
         return res.status(403).json({
-            message: "Channels are set up in dAdmin, with the workspace. "
-                + "Start a group chat instead, or ask your Dolluz admin for a channel.",
+            message: "Channels are gone. Your team already has its own chat, set up in dAdmin "
+                + "with everybody in the team in it. Start a group chat if you want a smaller room.",
         });
     }
     if (!["group", "dm"].includes(kind)) {

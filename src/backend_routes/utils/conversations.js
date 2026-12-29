@@ -237,6 +237,34 @@ function mayRead(row) {
 //   change and no leaving: a DM with history is not a thing to make
 //   disappear, and muting is what somebody actually wants when they ask.
 function can(row, actor) {
+    // ── THE TEAM CHAT, BEFORE ANYTHING ELSE ──────────────────────────────
+    //
+    // One room per team, named after the team, holding exactly the team.
+    // It is stored as a group because that is what it is - a private room
+    // with a name and a member list - but NOTHING about it is run from
+    // inside dChat. Renaming it happens in dAdmin by renaming the team;
+    // the member list is the team's; and there is no leaving, because you
+    // are in it for as long as you are in the team and leaving would last
+    // until the next time anybody looked.
+    //
+    // An archived team is a closed room: everything in it stays readable
+    // and nobody can post. Checked here rather than left to archived_time
+    // alone, so a team archived while the room's own flag has not caught
+    // up is still read-only.
+    if (row && Number(row.is_team_chat) === 1) {
+        const live = Boolean(row.conv_member_id)
+            && !row.archived_time
+            && String(row.team_status || "active") !== "archived";
+        return {
+            post: live,
+            rename: false,
+            archive: false,
+            manageMembers: false,
+            addMembers: false,
+            leave: false,
+        };
+    }
+
     // There used to be an `employee` flag here, and only the channel case
     // read it. A channel grants nothing now, so being staff no longer buys
     // anything a group or a DM does not already decide by membership.
@@ -318,10 +346,10 @@ async function loadConversation(conversationId, actor, teams) {
 
     const rows = await q(
         `SELECT c.conversation_id, c.team_id, c.kind, c.name, c.topic,
-                c.is_private, c.dm_key, c.created_by, c.created_time,
+                c.is_private, c.is_team_chat, c.dm_key, c.created_by, c.created_time,
                 c.archived_time, c.deleted_time,
                 c.last_message_id, c.last_message_time,
-                t.name AS team_name, t.client_id,
+                t.name AS team_name, t.client_id, t.status AS team_status,
                 cm.conv_member_id, cm.role, cm.notify_pref, cm.is_starred,
                 cm.muted_until, cm.sort_order, cm.last_read_message_id
            FROM conversation c
@@ -363,9 +391,9 @@ async function listConversations(actor, teams) {
 
     return q(
         `SELECT c.conversation_id, c.team_id, c.kind, c.name, c.topic,
-                c.is_private, c.created_by, c.created_time,
+                c.is_private, c.is_team_chat, c.created_by, c.created_time,
                 c.archived_time, c.last_message_id, c.last_message_time,
-                t.name AS team_name, t.client_id,
+                t.name AS team_name, t.client_id, t.status AS team_status,
                 cm.conv_member_id, cm.role, cm.notify_pref, cm.is_starred,
                 cm.muted_until, cm.sort_order, cm.last_read_message_id,
                 (SELECT COUNT(*)
@@ -378,6 +406,12 @@ async function listConversations(actor, teams) {
                     AND m.deleted_time IS NULL
                     AND m.sender_key <> ?
                     AND m.message_id > IFNULL(cm.last_read_message_id, 0)) AS unread,
+                -- THE TWO CHIPS, Tasks and Mentions, ARE NOT ASKED FOR
+                -- HERE. They used to be, as two EXISTS in this SELECT, and
+                -- that made the whole sidebar depend on them: one wrong
+                -- column name in either and nobody could load a single
+                -- chat. They are a second, separate question now; see
+                -- chipsFor below.
                 lm.sender_key   AS last_sender_key,
                 lm.kind         AS last_kind,
                 lm.body_text    AS last_body_text,
@@ -396,8 +430,65 @@ async function listConversations(actor, teams) {
                  OR (c.kind = 'channel' AND c.is_private = 0))
           ORDER BY cm.is_starred DESC, cm.sort_order ASC,
                    c.last_message_time DESC, c.conversation_id DESC`,
+        // unread, then the membership join, then the scope.
         [key, key, ...scope.params]
     );
+}
+
+// ── THE TWO CHIPS, ASKED SEPARATELY ──────────────────────────────────────
+// Which of these rooms hold a task card, and which of them named me.
+//
+// A SECOND QUESTION ON PURPOSE. These two feed the Tasks and Mentions
+// chips above the chat list, and a chip is a convenience: nobody's work
+// stops because one is wrong. The sidebar itself is not a convenience, and
+// it must load even when this cannot be answered. So this never throws: it
+// says what went wrong in the log and returns nothing, both chips go quiet,
+// and every row still arrives.
+//
+// EXISTS AND NOT COUNT. Neither chip draws a number, so the database can
+// stop at the first row it finds.
+async function chipsFor(conversationIds, memberKey) {
+    const out = new Map();
+    const ids = [...new Set((conversationIds || []).map(Number).filter(Boolean))];
+    if (!ids.length || !memberKey) return out;
+
+    try {
+        const rows = await q(
+            `SELECT c.conversation_id,
+                    EXISTS (SELECT 1
+                              FROM message tc
+                             WHERE tc.conversation_id = c.conversation_id
+                               AND tc.ticket_id IS NOT NULL
+                               AND tc.deleted_time IS NULL) AS has_task,
+                    -- @channel and @here count: being named by a word that
+                    -- means everybody is still being named. The mention rows
+                    -- are written by the server from the message text, never
+                    -- by the browser, so this cannot be gamed by typing an @.
+                    EXISTS (SELECT 1
+                              FROM message_mention mm
+                              JOIN message mmg
+                                ON mmg.message_id = mm.message_id
+                               AND mmg.conversation_id = c.conversation_id
+                               AND mmg.deleted_time IS NULL
+                             WHERE mm.mention_key IN (?, '@channel', '@here')) AS mentions_me
+               FROM conversation c
+              WHERE c.conversation_id IN (?)`,
+            [memberKey, ids]
+        );
+        for (const row of rows) {
+            out.set(Number(row.conversation_id), {
+                has_task: Boolean(Number(row.has_task)),
+                mentions_me: Boolean(Number(row.mentions_me)),
+            });
+        }
+    } catch (e) {
+        // Quiet chips, a working list. The reason is logged because a chip
+        // that silently never matches anything is worse than one that is
+        // missing: nobody would think to look for it.
+        console.error("chat list chips unavailable:", e.code || e.message);
+        return new Map();
+    }
+    return out;
 }
 
 // ── HOW MANY CHATS ARE WAITING ───────────────────────────────────────────
@@ -528,6 +619,7 @@ async function isTeamMember(teamId, memberKey) {
 }
 
 module.exports = {
+    chipsFor,
     teamScope,
     memberKeyOf,
     principalOf,

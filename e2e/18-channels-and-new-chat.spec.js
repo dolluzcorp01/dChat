@@ -95,7 +95,7 @@ test.describe("New chat, the way sir drew it", () => {
     });
 });
 
-test.describe("A channel belongs to the workspace", () => {
+test.describe("The team chat belongs to the team", () => {
     settleBeforeFile(test);
     settleBetweenTests(test);
     test.use({ storageState: STATE.staff });
@@ -117,24 +117,29 @@ test.describe("A channel belongs to the workspace", () => {
         expect(body.message).toMatch(/group chat/);
     });
 
-    test("a channel has no Leave in its menu, and says so if asked anyway", async ({ page }) => {
+    test("the team chat says what it is, and has no Leave in its menu", async ({ page }) => {
         await page.goto("/chats");
         await expect(page.locator(".dz-room").first()).toBeVisible({ timeout: 25000 });
 
         const rooms = await page.request.get(`${API}/api/v1/conversations`)
             .then(async (r) => (await r.json()).conversations || []);
-        const channel = rooms.find((c) => c.kind === "channel");
-        test.skip(!channel, "this account is in no channel");
+        const channel = rooms.find((c) => c.is_team_chat);
+        test.skip(!channel, "this account is in no team chat");
+
+        // The row says what it is: one room per team, and the only one in
+        // the list nobody chose to be in.
+        await expect(page.locator(".dz-room-tag--team").first()).toHaveText(/Team chat/);
 
         await openRoom(page, channel.name);
-        await page.locator(".dz-chat-head .dz-icon-button").last().click();
+        await page.locator(".dz-menu-holder > .dz-icon-button").first().click();
 
         const menu = page.locator(".dz-menu");
         await expect(menu).toBeVisible();
-        // You are in a channel because you are in the workspace, so there
-        // is nothing here to leave, add to, or archive.
+        // You are in the team chat because you are in the team, so there
+        // is nothing here to leave, add to, rename or archive.
         await expect(menu.getByRole("menuitem", { name: "Leave" })).toHaveCount(0);
         await expect(menu.getByRole("menuitem", { name: "Add member" })).toHaveCount(0);
+        await expect(menu.getByRole("menuitem", { name: "Rename" })).toHaveCount(0);
         // Mute is still there: not wanting the noise is a different thing
         // from not being in the room.
         await expect(menu.getByRole("menuitem", { name: /Mute|Unmute/ })).toBeVisible();

@@ -143,6 +143,11 @@ test("the workspace dropdown appears for somebody in more than one", async () =>
     expect(screen.getByRole("option", { name: "Verizon" })).toBeInTheDocument();
 });
 
+// Each row is a label wrapping its own radio, so the person's name IS the
+// radio's accessible name. Asking for it by role keeps the test reading the
+// page the way somebody using it would.
+const radioFor = (name) => screen.getByRole("radio", { name: new RegExp(name) });
+
 test("a direct message takes one person, and picking a second swaps the first", async () => {
     show();
     await screen.findByText("Neeha");
@@ -152,8 +157,28 @@ test("a direct message takes one person, and picking a second swaps the first", 
     expect(screen.getByRole("button", { name: "Start chat" })).toBeEnabled();
 
     fireEvent.click(screen.getByText("Rajinesh"));
-    expect(screen.getByTitle("Take Rajinesh off")).toBeInTheDocument();
-    expect(screen.queryByTitle("Take Neeha off")).not.toBeInTheDocument();
+    // No chips on this tab: with one person there is a highlighted row
+    // saying their name, and a chip above it would be the same fact twice.
+    expect(screen.queryByTitle("Take Rajinesh off")).not.toBeInTheDocument();
+    expect(radioFor("Rajinesh").checked).toBe(true);
+    expect(radioFor("Neeha").checked).toBe(false);
+});
+
+// Pavithran, 28 December: clicking the chosen person again is the obvious
+// way to change your mind, and before this the only way back was the x on
+// a chip above the list. A radio sends no change event when it is already
+// on, so this needs its own click handler and its own test.
+test("clicking the chosen person again unchooses them", async () => {
+    show();
+    await screen.findByText("Neeha");
+
+    fireEvent.click(screen.getByText("Neeha"));
+    expect(radioFor("Neeha").checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Start chat" })).toBeEnabled();
+
+    fireEvent.click(screen.getByText("Neeha"));
+    expect(radioFor("Neeha").checked).toBe(false);
+    expect(screen.getByRole("button", { name: "Pick one person" })).toBeDisabled();
 });
 
 test("the search narrows the list but never hides somebody already picked", async () => {

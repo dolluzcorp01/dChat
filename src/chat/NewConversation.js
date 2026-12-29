@@ -3,8 +3,9 @@
 //
 //  TWO TABS, AND NO THIRD. Direct message and Group. There was a Channel tab
 //  here and it is gone: no screen anywhere in F1 or F2 lets a person make a
-//  channel, and a channel is now born in dAdmin with the workspace, where
-//  everybody in the workspace is already in it. See utils/channels.js.
+//  channel, and from 28 December there are no channels at all. A team has
+//  one room, its team chat, made with the team in dAdmin and named after
+//  it, with everybody in the team already in it. See utils/team_chat.js.
 //
 //  WHAT THE SCREEN ASKS FOR, IN ORDER: the title "New chat" with a Close
 //  button beside it, the two tabs, "Group name" as a required field, "Add
@@ -99,6 +100,21 @@ export default function NewConversation({ workspaces, viewer, presence = {}, onC
             if (kind === "dm") return [key];
             return [...was, key];
         });
+    }
+
+    // CLICKING THE CHOSEN PERSON AGAIN UNCHOOSES THEM.
+    //
+    // A radio button does not fire onChange when it is already on, which is
+    // correct for a radio and wrong here: in a direct message there is one
+    // person and the obvious way to change your mind is to click them
+    // again. Without this, the only way back was the x on the chip above,
+    // which is two places to do one thing. Pavithran said so on 28
+    // December and he is right.
+    //
+    // onClick, not onChange, because the click on an already-on radio is
+    // the only event the browser sends.
+    function clickPerson(key) {
+        if (kind === "dm" && picked.includes(key)) setPicked([]);
     }
 
     // The search box narrows the list and never hides somebody already
@@ -224,7 +240,13 @@ export default function NewConversation({ workspaces, viewer, presence = {}, onC
                         />
                     </div>
 
-                    {chips.length > 0 && (
+                    {/* CHIPS ARE FOR A GROUP, not for a direct message. With
+                        one person there is already a row highlighted saying
+                        their name, so a chip above it repeats it and gives
+                        the same job two places to be done. A group can have
+                        more people picked than fit on the screen at once,
+                        which is what the chips are actually for. */}
+                    {kind === "group" && chips.length > 0 && (
                         <ul className="dz-chips">
                             {chips.map((p) => (
                                 <li key={p.member_key}>
@@ -261,6 +283,7 @@ export default function NewConversation({ workspaces, viewer, presence = {}, onC
                                                 name={kind === "dm" ? "dm-person" : undefined}
                                                 checked={on}
                                                 onChange={() => toggle(person.member_key)}
+                                                onClick={() => clickPerson(person.member_key)}
                                             />
                                             <Avatar
                                                 name={person.name}

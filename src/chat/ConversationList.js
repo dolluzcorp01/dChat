@@ -18,16 +18,24 @@
 //  This draws what it is given and has no switch of its own, which is what
 //  makes the setting worth having.
 //
-//  THE CHIPS FILTER, THEY DO NOT FETCH. All, Unread and Groups
-//  are applied here over the list already loaded, so they are instant and
-//  cannot show anything the server did not already decide this person may
-//  see. There was a fourth, Escalated, and R2 removed it: an escalation
-//  is no longer raised from a chat and no longer belongs to one, so the
-//  set it filtered to stopped meaning anything.
+//  THE CHIPS FILTER, THEY DO NOT FETCH. All, Unread, Groups, Tasks and
+//  Mentions are applied here over the list already loaded, so they are
+//  instant and cannot show anything the server did not already decide this
+//  person may see. There was another, Escalated, and R2 removed it: an
+//  escalation is no longer raised from a chat and no longer belongs to one,
+//  so the set it filtered to stopped meaning anything. Tasks and Mentions
+//  take its place, which is sir's answer 2.
+//
+//  TASKS AND MENTIONS ARE THE SERVER'S ANSWER, NOT THIS FILE'S. A row
+//  arrives carrying has_task and mentions_me, each worked out by the list
+//  query, because neither can be known from anything else on the row: a task
+//  card is a message this list has never read, and being @mentioned is a row
+//  in a table the browser never sees. The chips then filter on the flags,
+//  which keeps them instant like the other three.
 // ============================================================================
 
 import React, { useEffect, useMemo, useState } from "react";
-import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff, FiPaperclip } from "react-icons/fi";
+import { FiSearch, FiX, FiHash, FiLock, FiStar, FiBellOff, FiPaperclip, FiUsers } from "react-icons/fi";
 
 import Avatar from "./Avatar";
 import Dropdown from "./Dropdown";
@@ -95,9 +103,18 @@ export default function ConversationList({
 
     // A DM is named after the other person, so it is also drawn with their
     // face and their dot. A group gets the first other member's colour and
-    // a count; a channel gets its hash.
+    // a count; a channel gets its hash; the team's own chat gets a team
+    // marker, because it is the one room in the list nobody chose to be in.
     function faceFor(room) {
         const others = (room.members || []).filter((m) => m.member_key !== viewerKey);
+        if (room.is_team_chat) {
+            return {
+                symbol: null,
+                icon: <FiUsers />,
+                status: null,
+                seed: `t${room.team_id}`,
+            };
+        }
         if (room.kind === "channel") {
             return {
                 symbol: room.is_private ? "\u2022" : "#",
@@ -151,6 +168,12 @@ export default function ConversationList({
     }, [query, onSearchMessages, onSearchFiles]);
 
     const unreadTotal = conversations.reduce((n, r) => n + (Number(r.unread) || 0), 0);
+    // HOW MANY CHATS, NOT HOW MANY TASKS. Unread counts messages because a
+    // person wants to know how much there is to read; these two count rooms,
+    // because the chip narrows the list to rooms and a number that did not
+    // match the number of rows it produces would be a number that lies.
+    const taskCount = conversations.reduce((n, r) => n + (r.has_task ? 1 : 0), 0);
+    const mentionCount = conversations.reduce((n, r) => n + (r.mentions_me ? 1 : 0), 0);
 
     const shown = useMemo(() => {
         const needle = query.trim().toLowerCase();
@@ -158,6 +181,13 @@ export default function ConversationList({
             if (team !== "all" && Number(room.team_id) !== Number(team)) return false;
             if (chip === "unread" && !(Number(room.unread) > 0)) return false;
             if (chip === "groups" && room.kind === "dm") return false;
+            // A chat with a task card in it. Sir: "Tasks = chats with a task
+            // card", which is narrower than "chats about a task" on purpose -
+            // a task with no DM leaves no card and belongs to no chat.
+            if (chip === "tasks" && !room.has_task) return false;
+            // Where somebody said my name. @channel and @here count: being
+            // named by a word that means everybody is still being named.
+            if (chip === "mentions" && !room.mentions_me) return false;
             if (!needle) return true;
 
             const haystack = [
@@ -242,11 +272,26 @@ export default function ConversationList({
                 >
                     Groups
                 </button>
-                {/* ESCALATED WAS THE FOURTH CHIP and is gone. An
-                    escalation is no longer raised from a chat and no
-                    longer belongs to one, so "chats with an open
-                    escalation" is not a set that means anything. Tasks
-                    and Mentions take its place in R10. */}
+                {/* ESCALATED WAS A CHIP HERE and is gone. An escalation
+                    is no longer raised from a chat and no longer belongs
+                    to one, so "chats with an open escalation" is not a
+                    set that means anything. These two take its place. */}
+                <button
+                    type="button"
+                    className={`dz-chip${chip === "tasks" ? " is-on" : ""}`}
+                    onClick={() => setChip("tasks")}
+                    title="Chats with a task card in them"
+                >
+                    Tasks{taskCount > 0 ? ` ${taskCount}` : ""}
+                </button>
+                <button
+                    type="button"
+                    className={`dz-chip${chip === "mentions" ? " is-on" : ""}`}
+                    onClick={() => setChip("mentions")}
+                    title="Chats where somebody said your name"
+                >
+                    Mentions{mentionCount > 0 ? ` ${mentionCount}` : ""}
+                </button>
             </div>
 
             {manyTeams && (
@@ -437,10 +482,16 @@ export default function ConversationList({
                                 />
 
                                 <span className="dz-room-text">
+                                    {/* THE NAME GETS THE WHOLE FIRST LINE, as
+                                        sir's F1 page 2 draws it. The tags used
+                                        to sit up here beside it and took so
+                                        much of the row that the names were cut
+                                        to "Team meeti..." and "Dolluz Cor...".
+                                        A room nobody can read the name of is
+                                        not a list. They are on the second line
+                                        now, in front of the last message. */}
                                     <span className="dz-room-line">
                                         <span className="dz-room-name">{name}</span>
-                                        {tag && <span className="dz-room-tag">{tag}</span>}
-                                        {room.archived && <span className="dz-room-tag">Archived</span>}
                                         {room.is_starred && (
                                             <span className="dz-room-flag" title="Starred"><FiStar aria-hidden="true" /></span>
                                         )}
@@ -453,6 +504,14 @@ export default function ConversationList({
                                     </span>
 
                                     <span className="dz-room-line dz-room-line--second">
+                                        {room.is_team_chat && (
+                                            <span className="dz-room-tag dz-room-tag--team">
+                                                <FiUsers aria-hidden="true" />
+                                                Team chat
+                                            </span>
+                                        )}
+                                        {tag && <span className="dz-room-tag">{tag}</span>}
+                                        {room.archived && <span className="dz-room-tag">Archived</span>}
                                         <span className="dz-room-preview">
                                             {room.preview
                                                 ? <>

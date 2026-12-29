@@ -27,6 +27,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FiX, FiUserPlus, FiUserMinus, FiEdit2 } from "react-icons/fi";
 
 import { api } from "../api";
+import { dzConfirm } from "../ui/Confirm";
 
 export default function GroupPeople({ open, viewerKey, onClose, onChanged, startAdding = false }) {
     const members = useMemo(() => open.members || [], [open.members]);
@@ -41,7 +42,10 @@ export default function GroupPeople({ open, viewerKey, onClose, onChanged, start
     const [renaming, setRenaming] = useState(false);
     const [name, setName] = useState(open.name || "");
 
-    const isGroup = open.kind === "group";
+    // The team's own room is stored as a group, and it is the one group
+    // nobody runs: its name and its member list are the team's, in dAdmin.
+    const isTeamChat = Boolean(open.is_team_chat);
+    const isGroup = open.kind === "group" && !isTeamChat;
     const canAdd = Boolean(open.can && open.can.addMembers);
     const canRemove = Boolean(open.can && open.can.manageMembers);
     const canRename = Boolean(open.can && open.can.rename);
@@ -89,8 +93,13 @@ export default function GroupPeople({ open, viewerKey, onClose, onChanged, start
         // Asked first, because it is not undoable by the person doing it:
         // putting them back is a second act and they will have seen the line
         // in the room saying they were taken out.
-        // eslint-disable-next-line no-alert
-        if (!window.confirm(`Take ${member.name} out of this chat? Everybody in it will see that you did.`)) return;
+        const yes = await dzConfirm({
+            title: `Take ${member.name} out of this chat?`,
+            message: "Everybody in it will see that you did.",
+            confirmLabel: "Take them out",
+            danger: true,
+        });
+        if (!yes) return;
         setBusy(true);
         setError("");
         try {
@@ -143,6 +152,14 @@ export default function GroupPeople({ open, viewerKey, onClose, onChanged, start
                 <div className="dz-modal-body">
                     {/* The name, and who runs the room. Said in words rather
                         than left for somebody to work out from a badge. */}
+                    {isTeamChat && (
+                        <p className="dz-hint dz-people-rule">
+                            This is your team's own chat. Everybody in the team is in it and
+                            nobody can leave it. Its name and who is in it are set in dAdmin,
+                            under Teams and Mapping.
+                        </p>
+                    )}
+
                     {isGroup && (
                         <p className="dz-hint dz-people-rule">
                             {canRemove
