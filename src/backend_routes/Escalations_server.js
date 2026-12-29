@@ -388,6 +388,12 @@ function mayAct(row, actor, audienceKeys) {
 // The email, and what is NOT in it: no title, no message text, no file name,
 // no client name, no team name. "There is an escalation, open dChat." That
 // is the whole rule and this is the function it has to survive.
+//
+// ONE MOMENT SENDS MAIL AND ONLY ONE: an escalation being raised.
+// Pavithran, 29 December. Acknowledge, owner, urgency, resolve and reopen
+// all pass email: false, because every one of them lands on the open
+// screens through the socket below and the people on an escalation are
+// already watching it. A setting can turn the one that is left off too.
 async function tellThem(escalation, kinds) {
     // R3b: the recorded audience of THIS escalation, not a list worked out
     // from the settings. A client on it gets the socket event and no email:
@@ -1430,7 +1436,11 @@ router.post("/:id/reopen", requireAdmin, handle(async (req, res) => {
         times: Number(row.reopened_count || 0) + 1,
     });
     const fresh = await load(req, row.escalation_id);
-    await tellThem(fresh, { team: "escalation:updated", person: "escalation:updated", email: true });
+    // NO MAIL ON A REOPEN. Pavithran, 29 December: mail goes out when an
+    // escalation is raised and at no other moment. A reopened one is
+    // already on every open screen through the socket above, and the
+    // people on it are the people who were there the first time.
+    await tellThem(fresh, { team: "escalation:updated", person: "escalation:updated", email: false });
 
     const names = await decorate([fresh], req.actor);
     res.json({ escalation: present(fresh, req.actor, names) });

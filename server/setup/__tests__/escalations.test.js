@@ -507,6 +507,20 @@ test("the escalation email carries no title, no team and no client", () => {
     assert.ok(!/title/.test(call), "the route must not pass the title to the mailer");
 });
 
+test("ONE MOMENT SENDS MAIL: an escalation being raised, and nothing else", () => {
+    // Pavithran, 29 December. Acknowledge, owner, urgency, resolve and
+    // reopen each move every open screen through the socket, and a mail
+    // per step is how a person learns to ignore the first one.
+    const calls = SOURCE.match(/email: (true|false)/g) || [];
+    assert.equal(calls.filter((c) => c === "email: true").length, 1,
+        "more than one escalation route sends mail");
+    assert.ok(calls.length >= 5, "the other routes must say so, not leave it out");
+    // The one that does is the raise, and it is still behind its setting.
+    const raise = SOURCE.slice(SOURCE.indexOf('team: "escalation:new"'));
+    assert.match(raise.slice(0, 200), /email: true/);
+    assert.match(SOURCE, /escalation_email_copy/);
+});
+
 test("no title, note or resolution is ever logged", () => {
     const lines = SOURCE.match(/console\.(log|error|warn)\([^;]*\)/g) || [];
     assert.ok(lines.length > 0);

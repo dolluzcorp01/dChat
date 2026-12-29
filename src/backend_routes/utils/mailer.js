@@ -40,7 +40,15 @@ const q = (sql, params = []) =>
 
 const isProd = () => process.env.NODE_ENV === "production";
 const apiKey = () => String(process.env.SENDGRID_API_KEY || "").trim();
-const fromEmail = () => String(process.env.DCHAT_FROM_EMAIL || "").trim() || "noreply@dolluzcorp.com";
+// THE SENDER HAS TO BE ONE SENDGRID HAS VERIFIED. The default was
+// noreply@dolluzcorp.com, which nothing else in the suite uses and nobody
+// has confirmed is verified; connect@dolluzcorp.com is what dAdmin, dBug
+// and dAssist all send from, so it is known to work. An unverified sender
+// is refused with 403 and the email simply never arrives, which is a bad
+// way for a default to fail. Set DCHAT_FROM_EMAIL to override it, and
+// verify that address with SendGrid first.
+const FROM_FALLBACK = "connect@dolluzcorp.com";
+const fromEmail = () => String(process.env.DCHAT_FROM_EMAIL || "").trim() || FROM_FALLBACK;
 const appUrl = () => String(process.env.DCHAT_APP_URL || "").trim() || "https://dchat.dolluzcorp.com";
 
 // ── The mail safety lock ─────────────────────────────────────────────────
@@ -132,9 +140,16 @@ const logoAttachment = () => (LOGO
     }]
     : []);
 
+// 46px, not the 30 it was. The wordmark beside it is a 21px line over an
+// 11px one with space between them, so the mark has about 46px of text to
+// stand against and at 30 it sat there looking like an afterthought.
+//
+// WIDTH AND HEIGHT ARE ATTRIBUTES AS WELL AS CSS. Outlook ignores the
+// style and reads the attributes; a few clients do the reverse. Both say
+// the same number so no client can split the difference and stretch it.
 const logoTag = LOGO
-    ? `<img src="cid:${LOGO_CID}" width="30" height="30" alt=""`
-        + ` style="display:block;border:0;outline:none;text-decoration:none">`
+    ? `<img src="cid:${LOGO_CID}" width="46" height="46" alt=""`
+        + ` style="display:block;width:46px;height:46px;border:0;outline:none;text-decoration:none">`
     : "";
 
 const shell = (title, body) => `<!DOCTYPE html>
@@ -146,7 +161,7 @@ const shell = (title, body) => `<!DOCTYPE html>
          mark and the words are put in two cells where every client agrees
          they belong. -->
     <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-      ${logoTag ? `<td style="padding-right:10px;vertical-align:middle">${logoTag}</td>` : ""}
+      ${logoTag ? `<td style="padding-right:14px;vertical-align:middle">${logoTag}</td>` : ""}
       <td style="vertical-align:middle">
         <div style="font-weight:700;font-size:21px;color:#fff;letter-spacing:-0.4px">Dolluz Corp<span style="color:#E8520A">.</span></div>
         <div style="font-size:11px;color:#94A3B8;letter-spacing:2px;text-transform:uppercase;margin-top:4px">dChat</div>
@@ -261,6 +276,140 @@ const TEMPLATES = Object.freeze({
         }),
     },
 
+    ticket_update: {
+        // NOTHING SENDS THIS ONE ANY MORE. Pavithran, 29 December: task
+        // mail is off until he asks for it back. It is kept, whole,
+        // because that is a decision people revisit and the template is
+        // the part that is easy to get wrong; turning it back on is one
+        // block in utils/ticket_notify.js. Everything below describes how
+        // it behaved, and how it must behave again if it returns.
+        //
+        // ONE TEMPLATE FOR EVERY THING THAT CAN HAPPEN TO A TASK, and the
+        // reason is the rule rather than laziness. Separate templates would
+        // invite a subject line like "Your task is overdue" or "X asked to
+        // cancel your task", and each of those is a fact about somebody's
+        // work leaking out of the building one word at a time.
+        //
+        // NOT HERE, and none of it is ever passed in: the title, which a
+        // person typed and may name a patient or a condition; the
+        // description; the comments; who assigned it; who it is for; the
+        // client; the workspace; the ETA; and WHICH of the ten things
+        // happened. The reference is an opaque counter and says nothing.
+        //
+        // What is left is "there is an update, open dChat", which is
+        // exactly what CLAUDE.md allows and exactly what gets somebody to
+        // the screen that can tell them the rest.
+        //
+        // AN OVERDUE TASK SENDS THE SAME WORDS AS A NEW ONE. Saying
+        // "overdue" in a subject line would tell a mail server, a phone
+        // lock screen and anybody over a shoulder that this person is late
+        // with something. That is nobody's business but theirs and the two
+        // people on the task.
+        safeKeys: ["reference"],
+        build: ({ firstName, reference, appUrl }) => ({
+            subject: `Update on ${reference} in dChat`,
+            text:
+                `There is an update on ${reference} in dChat.\n\n`
+                + `Open dChat to read it: ${appUrl}/tickets\n\n`
+                + `This email never carries what a task says.`,
+            html: shell(
+                "An update on a task",
+                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   Hi <strong>${firstName}</strong>, there is an update on
+                   <strong>${reference}</strong> in dChat. Open dChat to read it.
+                 </div>
+                 <div style="text-align:center;margin:24px 0">
+                   <a href="${appUrl}/tickets"
+                      style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
+                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                     Open dChat
+                   </a>
+                 </div>`
+            ),
+        }),
+    },
+
+    chat_unread: {
+        // "Email me if a mention or DM is unread for 15 min", F1 page 6.
+        //
+        // THE SHORTEST TEMPLATE IN THE FILE, and it has to be. A message
+        // somebody has not read is the single most private thing dChat
+        // holds: not the sender, not the room, not a preview, not even how
+        // many. "You have an update, open dChat" is the whole of it, which
+        // is what CLAUDE.md allows and what gets somebody to the screen
+        // that can tell them the rest.
+        //
+        // safeKeys is empty on purpose: there is nothing here worth
+        // recording beside the row in the outbox.
+        safeKeys: [],
+        build: ({ firstName, appUrl }) => ({
+            subject: "You have an update in dChat",
+            text:
+                `You have an update in dChat.\n\n`
+                + `Open dChat to read it: ${appUrl}/chats\n\n`
+                + `This email never carries a message or who it is from.`,
+            html: shell(
+                "You have an update in dChat",
+                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   Hi <strong>${firstName}</strong>, you have an update waiting in dChat.
+                 </div>
+                 <div style="text-align:center;margin:24px 0">
+                   <a href="${appUrl}/chats"
+                      style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
+                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                     Open dChat
+                   </a>
+                 </div>`
+            ),
+        }),
+    },
+
+    // ── The Dolluz side: an announcement, not a door ─────────────────────
+    //
+    //  AN EMPLOYEE NEEDS NO LINK AND GETS NONE. They already have a way in:
+    //  their own work address, their dAdmin password and a code, exactly as
+    //  in every other dApp. What decides whether that works is the dChat
+    //  switch in Access Center, and this email cannot turn it on. So there
+    //  is no token here, nothing to leak, and nothing that stops working
+    //  after a few hours. It says the door is open and where it is.
+    //
+    //  No client name, no team name, no message text. An employee can be in
+    //  several workspaces and naming one of them in a mail is a detail that
+    //  does not need to travel.
+    staff_invite: {
+        safeKeys: [],
+        build: ({ firstName, inviterName, appUrl }) => ({
+            subject: "dChat is open for you",
+            text:
+                `Hi ${firstName}, ${inviterName} has turned dChat on for you.\n\n`
+                + `dChat is the private chat Dolluz Corp uses with its clients. Sign in with `
+                + `your work email and your usual dAdmin password, then the code we email you.\n\n`
+                + `${appUrl}\n\n`
+                + `If you cannot get in, ask dAdmin support to check your dChat access.`,
+            html: shell(
+                "dChat is open for you",
+                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   Hi <strong>${firstName}</strong>, <strong>${inviterName}</strong> has turned
+                   dChat on for you. It is the private chat Dolluz Corp uses with its clients.
+                 </div>
+                 <div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                   Sign in with your work email and your usual dAdmin password, then the code
+                   we email you. There is no separate dChat password.
+                 </div>
+                 <div style="text-align:center;margin:24px 0">
+                   <a href="${appUrl}"
+                      style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
+                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                     Open dChat
+                   </a>
+                 </div>
+                 <div style="font-size:12px;color:#7A8795;line-height:1.7">
+                   If you cannot get in, ask dAdmin support to check your dChat access.
+                 </div>`
+            ),
+        }),
+    },
+
     client_invite: {
         // The inviter's name is here because the person receiving this needs
         // to know who asked for them, and because an invite from a stranger
@@ -335,9 +484,34 @@ async function markFailed(mailId, message) {
 
 // ── The two ways out ─────────────────────────────────────────────────────
 
+// SENDGRID'S REASON IS IN THE BODY, NOT IN THE MESSAGE. A refused send
+// throws an error whose message is the bare word "Forbidden"; the sentence
+// that says WHY - an unverified sender, a bad key, a blocked address - sits
+// in e.response.body.errors. Logging only the message turned a fixable
+// mistake into a mystery, so the reason is pulled out and carried on the
+// error. None of it is message text or a code: it is the provider talking
+// about the envelope.
+function sendGridReason(e) {
+    const errors = e && e.response && e.response.body && e.response.body.errors;
+    if (!Array.isArray(errors) || !errors.length) return "";
+    return errors.map((one) => one.message).filter(Boolean).join("; ");
+}
+
 async function viaSendGrid(to, built, replyTo) {
     const sg = require("@sendgrid/mail");
     sg.setApiKey(apiKey());
+    try {
+        await sendOne(sg, to, built, replyTo);
+    } catch (e) {
+        const why = sendGridReason(e);
+        if (!why) throw e;
+        const better = new Error(`${e.message}: ${why} (from ${fromEmail()})`);
+        better.code = e.code;
+        throw better;
+    }
+}
+
+async function sendOne(sg, to, built, replyTo) {
     await sg.send({
         to,
         from: { email: fromEmail(), name: "dChat" },
@@ -393,6 +567,51 @@ async function viaFile(to, built, templateKey, why = "no SENDGRID_API_KEY") {
     console.log(`📬 ${why} - written to ${DEV_MAIL_DIR}/${path.basename(file)}`);
 }
 
+// ── SHOW IT BEFORE YOU SEND IT ───────────────────────────────────────────
+// The same build() the sender uses, with nothing queued, nothing recorded
+// and nothing leaving the building. The only difference is the logo: a
+// cid: address resolves inside a real message and shows as a broken image
+// in a browser, so for the preview, and only for the preview, the picture
+// is carried in the page itself.
+//
+// IT RENDERS, IT DOES NOT PROMISE. An invite link is a one-time credential
+// and this function will not mint one to put in a picture of an email: the
+// caller passes whatever placeholder it wants shown and tells the person
+// looking that the real link is made when Send is pressed.
+function renderTemplate({ template, vars = {} }) {
+    const spec = TEMPLATES[template];
+    if (!spec) throw new Error(`Unknown email template "${template}"`);
+    const built = spec.build({ ...vars, appUrl: appUrl() });
+    const html = LOGO
+        ? built.html.replace(`cid:${LOGO_CID}`, `data:image/png;base64,${LOGO}`)
+        : built.html;
+    return { subject: built.subject, html, text: built.text };
+}
+
+// ── EVERY EMAIL SAYS SO IN THE TERMINAL ──────────────────────────────────
+// Two lines per email: one when it goes out and one for what happened. The
+// point of the first is the case where the second never comes - a request
+// that hangs at the provider, or a code path that was never reached at all.
+// If you ask for a sign-in code and NO line appears, the mail was never
+// attempted and the fault is before this file.
+//
+// WHAT IS NEVER PRINTED, and this is not negotiable: the code, the subject
+// line (a sign-in code email carries the code IN its subject), the body,
+// the token in an invite link, or any template variable. Only the template
+// name, who it is addressed to, which way out it took and what came back.
+//
+// THE ADDRESS IS PRINTED IN FULL OFF PRODUCTION AND MASKED ON IT. On a
+// laptop the whole question is "did it go to the address I was expecting",
+// which a masked address cannot answer. On the server a log line is a
+// record that outlives the day, so it carries ma****@example.com instead.
+function forLog(address) {
+    const who = String(address || "").trim();
+    if (!isProd()) return who || "(nobody)";
+    const at = who.indexOf("@");
+    if (at < 1) return "(hidden)";
+    return `${who.slice(0, 2)}****${who.slice(at)}`;
+}
+
 // ── The one function everything else calls ───────────────────────────────
 // Resolves either way. A sign-in that worked must not fail because the mail
 // provider had a bad minute: the outbox row carries the error and the
@@ -415,6 +634,11 @@ async function sendTemplate({ to, template, vars = {}, replyTo = null }) {
     // always says send, so this changes nothing there.
     const gate = mailGate(to);
 
+    const route = gate.send
+        ? (apiKey() ? `SendGrid as ${fromEmail()}` : "no SENDGRID_API_KEY, writing to .mail-dev")
+        : `${gate.why}, writing to .mail-dev`;
+    console.log(`📧 ${template} -> ${forLog(to)} | ${route}`);
+
     try {
         if (gate.send && apiKey()) {
             await viaSendGrid(to, built, replyTo);
@@ -429,12 +653,13 @@ async function sendTemplate({ to, template, vars = {}, replyTo = null }) {
             );
         }
         if (mailId) await markSent(mailId);
+        console.log(`📧 ${template} -> ${forLog(to)} | SENT`);
         return { ok: true };
     } catch (e) {
-        console.error(`mail send failed (${template}):`, e.message);
+        console.error(`📧 ${template} -> ${forLog(to)} | NOT SENT: ${e.message}`);
         if (mailId) await markFailed(mailId, e.message).catch(() => {});
         return { ok: false, error: e.message };
     }
 }
 
-module.exports = { sendTemplate, mailGate, TEMPLATES, DEV_MAIL_DIR };
+module.exports = { sendTemplate, renderTemplate, mailGate, forLog, TEMPLATES, DEV_MAIL_DIR };

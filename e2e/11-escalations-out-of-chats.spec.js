@@ -61,8 +61,10 @@ test.describe("escalations are out of the chats", () => {
             await expect(chips.first()).toBeVisible();
 
             const labels = (await chips.allTextContents()).map((t) => t.trim().replace(/\s+\d+$/, ""));
-            expect(labels).toEqual(["All", "Unread", "Groups"]);
-            // Tasks and Mentions arrive in R10, not before.
+            // Tasks and Mentions arrived with Tickets part 3. Escalated is
+            // the one that must never come back: an escalation is raised on
+            // its own page and does not belong to a chat.
+            expect(labels).toEqual(["All", "Unread", "Groups", "Tasks", "Mentions"]);
             expect(labels.join(" ")).not.toMatch(/Escalated/i);
         });
 
