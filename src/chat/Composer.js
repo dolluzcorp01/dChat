@@ -32,11 +32,16 @@
 // ============================================================================
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { FiX, FiPaperclip, FiFile, FiAlertCircle } from "react-icons/fi";
+import {
+    FiX, FiPaperclip, FiFile, FiAlertCircle, FiChevronUp, FiClock, FiSend,
+    FiCheckSquare,
+} from "react-icons/fi";
 import { pastedText } from "./pasteToMarkdown";
 import { sizeLabel } from "./Attachment";
 import useBottomInset from "../utils/useBottomInset";
 import { useSession } from "../session";
+import SendLater from "./SendLater";
+import VoiceRecorder from "./VoiceRecorder";
 
 // THE LIMIT IS NOT WRITTEN HERE ANY MORE. It used to be 8000 in this file
 // and 8000 again in the server's message helper, two copies that happened
@@ -58,6 +63,11 @@ const COUNTER_WITHIN = 0.1;
 // conversation.
 const CHIPS_SHOWN = 6;
 
+// How long a task title may be. The `ticket` table says 200 and the create
+// route refuses more, so the menu item says so before anybody presses it
+// rather than after.
+const TASK_TITLE_MAX = 200;
+
 export default function Composer({
     conversation,
     editing,
@@ -73,6 +83,11 @@ export default function Composer({
     onAttach,
     onDropUpload,
     allowedTypes,
+    onAssignTask,
+    // A recording that would not start or would not send. One sentence,
+    // shown by the screen the composer sits in, the same way every other
+    // notice here is.
+    onVoiceNotice,
 }) {
     const session = useSession();
     const maxChars = Number(session && session.messageMaxChars) || LIMIT_BEFORE_WE_KNOW;
@@ -82,6 +97,17 @@ export default function Composer({
     const [dragging, setDragging] = useState(false);
     const [showAll, setShowAll] = useState(false);
     const [showAllowed, setShowAllowed] = useState(false);
+    // THE SEND DROPDOWN. Direct messages only: sir's instruction is that a
+    // group's Send has no dropdown, because Send later is a private
+    // arrangement between two people and Assign as task needs one other
+    // person, not nine.
+    // While a recording is running the composer IS the recording bar: no
+    // box, no paperclip, no Send. Sir's screen draws it that way, and a
+    // text box beside a live microphone invites somebody to type instead of
+    // speaking and then lose the recording.
+    const [recordingNow, setRecordingNow] = useState(false);
+    const [sendMenu, setSendMenu] = useState(false);
+    const [picking, setPicking] = useState(false);
     const boxRef = useRef(null);
     const pickerRef = useRef(null);
     // The whole bar, measured so a toast can float clear of it. See
@@ -159,6 +185,8 @@ export default function Composer({
     useEffect(() => () => sayTyping(false), [sayTyping]);
 
     const canPost = conversation && conversation.can && conversation.can.post;
+    // SEND LATER AND ASSIGN AS TASK ARE DM-ONLY, which is sir's instruction.
+    const isDm = Boolean(conversation && conversation.kind === "dm" && canPost);
     const tooLong = text.length > maxChars;
     // Shown as the end comes into view, and from then on. Over the limit
     // the red warning says it instead, so the two never both speak.
@@ -168,6 +196,12 @@ export default function Composer({
     // still arriving is not ready: sending it would leave the file behind.
     const hasSomething = text.trim().length > 0 || readyFiles.length > 0;
     const ready = hasSomething && !tooLong && !sending && !stillGoing;
+
+    // THE LINE A TASK WOULD BE MADE OUT OF. A task is its title and the
+    // title is what is in the box, so the box has to hold something and it
+    // has to fit the title column. The same number as the server's.
+    const taskLine = text.trim();
+    const taskTooLong = taskLine.length > TASK_TITLE_MAX;
 
     function submit() {
         if (!ready) return;
@@ -257,6 +291,27 @@ export default function Composer({
 
     return (
         <div className={`dz-composer${editing ? " is-editing" : ""}`} ref={shellRef}>
+            {/* HELD MESSAGES, AND THE PICKER, ABOVE THE BOX. Only the
+                sender sees any of this: a held message is not in the
+                conversation and the person it is for does not know it
+                exists. See SendLater.js. */}
+            {isDm && (
+                <SendLater
+                    conversation={conversation}
+                    picking={picking}
+                    onClosePicker={() => setPicking(false)}
+                    getText={() => text}
+                    onHeld={() => {
+                        // The words leave the box exactly as they do when a
+                        // message is sent. Leaving them behind is how the
+                        // same thing gets sent twice, once now and once on
+                        // Friday.
+                        setText("");
+                        draftRef.current = "";
+                    }}
+                />
+            )}
+
             {editing && (
                 <div className="dz-composer-editing">
                     <span>Editing your message</span>
@@ -412,17 +467,35 @@ export default function Composer({
                     aria-hidden="true"
                 />
 
-                <button
-                    type="button"
-                    className="dz-icon-button dz-composer-clip"
-                    onClick={() => pickerRef.current && pickerRef.current.click()}
-                    disabled={typeof onAttach !== "function"}
-                    title="Attach a file"
-                    aria-label="Attach a file"
-                >
-                    <FiPaperclip aria-hidden="true" />
-                </button>
+                {!recordingNow && (
+                    <button
+                        type="button"
+                        className="dz-icon-button dz-composer-clip"
+                        onClick={() => pickerRef.current && pickerRef.current.click()}
+                        disabled={typeof onAttach !== "function"}
+                        title="Attach a file"
+                        aria-label="Attach a file"
+                    >
+                        <FiPaperclip aria-hidden="true" />
+                    </button>
+                )}
 
+                {/* THE MIC, BESIDE THE PAPERCLIP. A voice note is a message
+                    with a recording in it, so it sits with the other way of
+                    putting something in a message rather than beside Send.
+                    Not while editing: an edit changes words, and a
+                    recording cannot be edited into one. */}
+                {!editing && (
+                    <VoiceRecorder
+                        onRecording={setRecordingNow}
+                        conversationId={conversation && conversation.conversation_id}
+                        canPost={Boolean(canPost)}
+                        onNotice={onVoiceNotice}
+                        onSent={(attachment) => onSend("", [attachment.attachment_id])}
+                    />
+                )}
+
+                {!recordingNow && (
                 <textarea
                     ref={boxRef}
                     className="dz-composer-box"
@@ -446,7 +519,9 @@ export default function Composer({
                     onPaste={onPaste}
                     aria-label="Write a message"
                 />
+                )}
 
+                {!recordingNow && (
                 <div className="dz-composer-actions">
                     {/* ESCALATE SAT HERE, beside Send, and R2 removed it.
                         An escalation is raised on the Escalations page and
@@ -454,24 +529,109 @@ export default function Composer({
                         attachment clip. The Send dropdown of R9 takes the
                         space it left. */}
 
-                    <button
-                        type="button"
-                        className="dz-button dz-button--primary"
-                        onClick={submit}
-                        disabled={!ready}
-                        title={
-                            tooLong
-                                ? `That is ${text.length} characters and the limit is ${maxChars}`
-                                : stillGoing
-                                    ? "Wait for the files to finish uploading"
-                                    : !hasSomething
-                                        ? "Type something or attach a file first"
-                                        : "Send"
-                        }
-                    >
-                        {editing ? "Save" : "Send"}
-                    </button>
+                    {/* THE PALE STATE IS ON THE PILL, not on the two halves.
+                        The class says "there is nothing to send", and the
+                        whole control fades as one. Painting Send and the
+                        caret separately is what made it read as two buttons
+                        glued together. */}
+                    <div className={`dz-send-wrap${ready ? "" : " is-off"}`}>
+                        <button
+                            type="button"
+                            className={`dz-button dz-button--primary${isDm && !editing ? " dz-button--split" : ""}`}
+                            onClick={submit}
+                            disabled={!ready}
+                            title={
+                                tooLong
+                                    ? `That is ${text.length} characters and the limit is ${maxChars}`
+                                    : stillGoing
+                                        ? "Wait for the files to finish uploading"
+                                        : !hasSomething
+                                            ? "Type something or attach a file first"
+                                            : "Send"
+                            }
+                        >
+                            {editing ? "Save" : "Send"}
+                        </button>
+
+                        {/* THE CARET, AND ONLY IN A DM. It is a button of its
+                            own beside Send rather than a menu over it, so
+                            Send stays one press: the dropdown is for the two
+                            unusual things and Send now is the default by
+                            being the button itself. */}
+                        {isDm && !editing && (
+                            <button
+                                type="button"
+                                className="dz-send-caret"
+                                onClick={() => setSendMenu((was) => !was)}
+                                aria-expanded={sendMenu}
+                                aria-haspopup="menu"
+                                aria-label="More ways to send"
+                                title="Send later, or assign this as a task"
+                            >
+                                <FiChevronUp aria-hidden="true" />
+                            </button>
+                        )}
+
+                        {sendMenu && (
+                            <div className="dz-send-menu" role="menu">
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="dz-send-item"
+                                    onClick={() => { setSendMenu(false); submit(); }}
+                                    disabled={!ready}
+                                    title={ready ? "Send it now" : "Type something or attach a file first"}
+                                >
+                                    <FiSend aria-hidden="true" /> Send now
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="dz-send-item"
+                                    onClick={() => { setSendMenu(false); setPicking(true); }}
+                                    disabled={!text.trim()}
+                                    title={text.trim()
+                                        ? "Pick a date and a time"
+                                        : "Type the message first"}
+                                >
+                                    <FiClock aria-hidden="true" />
+                                    {text.trim() ? " Send later" : " Send later - type the message first"}
+                                </button>
+                                {/* ASSIGN AS TASK, OUT OF THE LINE IN THE BOX.
+                                    Pavithran, 29 December: the words you have
+                                    just typed become the task, in this room,
+                                    without a form and without leaving the
+                                    chat. So it needs words, and it says so
+                                    when there are none. */}
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    className="dz-send-item"
+                                    onClick={async () => {
+                                        setSendMenu(false);
+                                        if (!onAssignTask) return;
+                                        const made = await onAssignTask(text.trim());
+                                        if (made) setText("");
+                                    }}
+                                    disabled={!taskLine || taskTooLong}
+                                    title={!taskLine
+                                        ? "Type what the task is first"
+                                        : taskTooLong
+                                            ? `A task title is up to ${TASK_TITLE_MAX} characters. That line is longer.`
+                                            : "Make this line a task for this person"}
+                                >
+                                    <FiCheckSquare aria-hidden="true" />
+                                    {!taskLine
+                                        ? " Assign as task - type it first"
+                                        : taskTooLong
+                                            ? " Assign as task - that line is too long"
+                                            : " Assign as task"}
+                                </button>
+                            </div>
+                        )}
+                    </div>
                 </div>
+                )}
             </div>
         </div>
     );

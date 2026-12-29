@@ -40,6 +40,7 @@ const bus = require("../../server/realtime/bus");
 const { getSetting } = require("./utils/settings");
 const conv = require("./utils/conversations");
 const msg = require("./utils/messages");
+const { namerFor } = require("./utils/people");
 const attachments = require("./Attachments_server");
 const fileStore = require("../../server/files/storage");
 
@@ -104,6 +105,17 @@ function present(row, actor) {
         // not decorate does not claim a message has no files.
         attachments: row.attachments === undefined ? undefined : row.attachments,
         forwarded: Boolean(row.forwarded_from_id),
+        // THE TASK CARD. A system message with a ticket_id is not a line of
+        // text, it is a card: the reference, who it is for and the status,
+        // with a click that opens the task. Handover 030, and sir's part 3.
+        //
+        // The card holds the task's ID and nothing else of its own, so it
+        // can never disagree with the task it names; `ticket` below is
+        // filled by decorate from the task as it stands right now.
+        ticket_id: row.ticket_id === null || row.ticket_id === undefined
+            ? null
+            : Number(row.ticket_id),
+        ticket: row.ticket === undefined ? undefined : row.ticket,
         created_time: row.created_time,
         // Filled by the list route, which reads them in one query for the
         // whole page rather than one query per message.
@@ -174,7 +186,8 @@ async function decorate(rows, actor) {
         // The storage key is not selected. It is not needed to draw a file
         // and it has no business leaving the database.
         q(`SELECT attachment_id, message_id, original_name, mime_type, size_bytes,
-                  width_px, height_px, duration_ms, scan_status, created_time
+                  width_px, height_px, duration_ms, is_voice, waveform,
+                  scan_status, created_time
              FROM message_attachment
             WHERE message_id IN (?) AND deleted_time IS NULL
             ORDER BY attachment_id ASC`, [ids]),
@@ -211,9 +224,77 @@ async function decorate(rows, actor) {
         if (row && !row.deleted_time) row.attachments.push(attachments.present(f));
     }
 
+    // ── WHO HAS PLAYED THE VOICE NOTES ON THIS PAGE ──────────────────────
+    //
+    // Asked only when there is a recording on the page, and asked once for
+    // all of them: a list that asked per bubble would ask forty times to
+    // draw one line. Without this a reload would forget every played tick,
+    // and the sender would see "Not played yet" under a note somebody had
+    // listened to an hour ago.
+    const voices = files.filter((f) => f.is_voice).map((f) => Number(f.attachment_id));
+    if (voices.length) {
+        const heard = await attachments.playedOn(voices, me);
+        for (const row of rows) {
+            for (const file of row.attachments) {
+                if (file.is_voice) {
+                    file.played = heard.get(Number(file.attachment_id))
+                        || { names: [], count: 0, me: false };
+                }
+            }
+        }
+    }
+
     for (const p of pins) { const row = byId.get(Number(p.message_id)); if (row) row.pinned = true; }
     for (const s of saves) { const row = byId.get(Number(s.message_id)); if (row) row.saved = true; }
     for (const m of mentions) { const row = byId.get(Number(m.message_id)); if (row) row.mentions_me = true; }
+
+    // ── THE TASK CARDS ON THIS PAGE ──────────────────────────────────────
+    //
+    // One query for the page, like everything else here, and only when the
+    // page has a card on it at all: most pages have none and must not pay a
+    // query for the possibility.
+    //
+    // WHAT THE CARD IS TOLD: the reference, the status, whether it is late,
+    // and who it is for. NOT the title and NOT the description. A card sits
+    // in a conversation that may have more people in it than the task does -
+    // today a DM has exactly two and so does a task, but a card is a message
+    // and messages outlive the shape of the thing that made them - so the
+    // card says what a task is called by its number and nothing a person
+    // typed. Opening it is how you read the rest, and opening it goes
+    // through the ticket fence.
+    const cardIds = [...new Set(rows
+        .map((r) => Number(r.ticket_id))
+        .filter((n) => Number.isInteger(n) && n > 0))];
+    if (cardIds.length) {
+        const tasks = await q(
+            `SELECT ticket_id, status, eta_ms, owner_key, assigner_key, cancel_state
+               FROM ticket
+              WHERE ticket_id IN (?) AND deleted_time IS NULL`,
+            [cardIds]
+        );
+        const nameOf = await namerFor(tasks.flatMap((t) => [t.owner_key, t.assigner_key]));
+        const byTicket = new Map(tasks.map((t) => [Number(t.ticket_id), {
+            ticket_id: Number(t.ticket_id),
+            reference: `TKT-${String(t.ticket_id).padStart(3, "0")}`,
+            status: t.status,
+            // Worked out from the same moment every other screen reads, so a
+            // card and the Tickets page cannot disagree about who is late.
+            overdue: (t.status === "open" || t.status === "in_progress")
+                && t.eta_ms !== null
+                && t.eta_ms !== undefined
+                && Number(t.eta_ms) < Date.now(),
+            cancel_state: t.cancel_state,
+            owner_name: nameOf(t.owner_key),
+            assigner_name: nameOf(t.assigner_key),
+        }]));
+        for (const row of rows) {
+            if (!row.ticket_id) continue;
+            // A card whose task has gone is still a message. It draws as a
+            // card that cannot be opened rather than disappearing, because a
+            // gap in a conversation is worse than a card that says so.
+            row.ticket = byTicket.get(Number(row.ticket_id)) || null;
+        }
+    }
 
     return rows;
 }
@@ -306,7 +387,8 @@ byConversation.get("/", async (req, res) => {
         const COLUMNS = `m.message_id, m.conversation_id, m.sender_type, m.sender_key,
                     m.kind, m.body_html, m.body_text, m.parent_message_id,
                     m.reply_count, m.attachment_count, m.forwarded_from_id,
-                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time`;
+                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time,
+                    m.ticket_id`;
 
         let rows;
         let reachedEnd = false;
@@ -582,6 +664,61 @@ byConversation.post("/", sendLimiter, async (req, res) => {
     }
 });
 
+// ── GET /api/v1/conversations/:id/messages/pins ──────────────────────────
+// The pinned strip under the chat header.
+//
+// A LIST, AT LAST. The pin and unpin routes have existed since R3 and there
+// was nowhere to read the result: a person could pin a message and then only
+// find it by scrolling back to it, which is the opposite of what pinning is
+// for. Sir's answer of 25 December is a strip under the header, so this is
+// what fills it.
+//
+// SCOPED THE SAME WAY EVERY OTHER MESSAGE ROUTE IS: the conversation is
+// loaded through loadConversation, and a conversation outside this person's
+// teams answers "not found" rather than "not allowed". The pins are then the
+// pins of THAT conversation, so there is no second place where scope could
+// be got wrong.
+//
+// NEWEST FIRST, and capped. A room where somebody has pinned forty things
+// is a room with a strip, not a room with a second message list.
+byConversation.get("/pins", async (req, res) => {
+    try {
+        const conversation = await conv.loadConversation(req.params.id, req.actor, req.teams);
+        if (!conversation) return res.status(404).json({ message: CONV_NOT_FOUND });
+
+        const rows = await q(
+            `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_key,
+                    m.kind, m.body_html, m.body_text, m.parent_message_id,
+                    m.reply_count, m.attachment_count, m.forwarded_from_id, m.ticket_id,
+                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time,
+                    p.pinned_by, p.pinned_time
+               FROM message_pin p
+               JOIN message m ON m.message_id = p.message_id
+              WHERE p.conversation_id = ?
+                AND p.unpinned_time IS NULL
+                AND m.deleted_time IS NULL
+              ORDER BY p.pinned_time DESC
+              LIMIT 20`,
+            [conversation.conversation_id]
+        );
+        if (!rows.length) return res.json({ pins: [] });
+
+        const decorated = await decorate(rows, req.actor);
+        const nameOf = await namerFor(rows.map((r) => r.pinned_by));
+
+        res.json({
+            pins: decorated.map((row, i) => ({
+                ...present(row, req.actor),
+                pinned_by_name: nameOf(rows[i].pinned_by),
+                pinned_time: rows[i].pinned_time,
+            })),
+        });
+    } catch (e) {
+        console.error("pin list failed:", e.message);
+        res.status(503).json({ message: "Could not load the pinned messages." });
+    }
+});
+
 // ── POST /api/v1/conversations/:id/messages/read ─────────────────────────
 // Move this person's read pointer. One row per person per conversation, not
 // one per message: see the note on message_receipt in handover 012.
@@ -636,6 +773,68 @@ byConversation.post("/read", async (req, res) => {
 
 const byMessage = express.Router();
 byMessage.use(verifyJWT);
+
+// ── GET /api/v1/messages/saved ───────────────────────────────────────────
+// The Saved tab in the Ctrl K panel.
+//
+// REGISTERED BEFORE THE /:id MIDDLEWARE BELOW, and it has to be. That
+// middleware loads a message by id for every path under this router, so a
+// route declared after it would arrive here as a request for a message
+// called "saved" and answer "not found" for ever. Express matches in the
+// order things are declared, so the order here is the behaviour.
+//
+// PRIVATE TO ONE PERSON. Nobody else can see what somebody saved, which is
+// why the only key in the WHERE is their own.
+//
+// AND STILL INSIDE THE WALL. A saved message whose conversation this person
+// has since left, or been removed from, is NOT returned: the list is built
+// from the conversations they may read today, not from what they could read
+// when they saved it. That is the one thing this route could get wrong, and
+// it is the reason the conversation list is read first.
+byMessage.get("/saved", async (req, res) => {
+    try {
+        const me = conv.memberKeyOf(req.actor);
+        const rooms = await conv.listConversations(req.actor, req.teams);
+        if (!rooms.length) return res.json({ saved: [] });
+
+        const allowed = rooms.map((r) => Number(r.conversation_id));
+        const rows = await q(
+            `SELECT m.message_id, m.conversation_id, m.sender_type, m.sender_key,
+                    m.kind, m.body_html, m.body_text, m.parent_message_id,
+                    m.reply_count, m.attachment_count, m.forwarded_from_id, m.ticket_id,
+                    m.client_nonce, m.created_time, m.edited_time, m.deleted_time,
+                    s.created_time AS saved_at, s.note
+               FROM message_saved s
+               JOIN message m ON m.message_id = s.message_id
+              WHERE s.member_key = ?
+                AND m.conversation_id IN (?)
+                AND m.deleted_time IS NULL
+              ORDER BY s.created_time DESC
+              LIMIT 50`,
+            [me, allowed]
+        );
+        if (!rows.length) return res.json({ saved: [] });
+
+        const byRoom = new Map(rooms.map((r) => [Number(r.conversation_id), r]));
+        const decorated = await decorate(rows, req.actor);
+
+        res.json({
+            saved: decorated.map((row, i) => {
+                const room = byRoom.get(Number(row.conversation_id));
+                return {
+                    ...present(row, req.actor),
+                    conversation_name: room ? room.name : null,
+                    conversation_kind: room ? room.kind : null,
+                    saved_time: rows[i].saved_at,
+                    note: rows[i].note || "",
+                };
+            }),
+        });
+    } catch (e) {
+        console.error("saved list failed:", e.message);
+        res.status(503).json({ message: "Could not load your saved messages." });
+    }
+});
 
 // Every route below needs the same two rows, so they are loaded once here
 // and a route that forgot to check scope cannot exist.

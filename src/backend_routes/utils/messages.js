@@ -230,7 +230,8 @@ async function loadMessage(messageId, actor, teams) {
                 m.sender_client_user_id, m.sender_key, m.kind, m.body_text,
                 m.body_html, m.parent_message_id, m.reply_count,
                 m.attachment_count, m.forwarded_from_id, m.client_nonce,
-                m.created_time, m.edited_time, m.deleted_time, m.deleted_by
+                m.created_time, m.edited_time, m.deleted_time, m.deleted_by,
+                m.ticket_id
            FROM message m
           WHERE m.message_id = ?
           LIMIT 1`,
