@@ -1,0 +1,765 @@
+/* The Tickets screen.
+
+   The page frame (.dz-page, .dz-page-head, .dz-page-title,
+   .dz-page-summary), the filter chips (.dz-chips, .dz-chip) and the buttons
+   (.dz-button and its modifiers) are the app's own shared classes and are
+   NOT restated here: a second copy of a chip is a second chip to keep in
+   step. Everything below is .dz-tkt- and belongs to this screen alone.
+
+   ONE COLOUR PER MEANING, from the tokens in index.css and nowhere else.
+   Overdue is --dz-red, the same red an open escalation uses, because both
+   mean the same thing to a person: this one needs you now. Done is the
+   resolved green. Cancelled is grey, not red: it is an ending somebody
+   agreed to, not a failure. */
+
+.dz-tkt-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--dz-space-4);
+}
+
+.dz-tkt-new {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+}
+
+.dz-tkt-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dz-space-2) var(--dz-space-6);
+    margin-bottom: var(--dz-space-4);
+}
+
+/* The shared chip row carries page padding for the chat list, which this
+   page lays out itself. */
+.dz-tkt-filters .dz-chips {
+    padding: 0;
+}
+
+.dz-tkt-empty,
+.dz-tkt-trouble {
+    margin: var(--dz-space-4) 0;
+    font-size: var(--dz-text-md);
+    color: var(--dz-muted);
+}
+
+.dz-tkt-trouble {
+    color: var(--dz-red);
+    background: var(--dz-red-bg);
+    border-radius: var(--dz-radius-sm);
+    padding: var(--dz-space-3) var(--dz-space-4);
+}
+
+/* ---- the list ---------------------------------------------------------- */
+
+.dz-tkt-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-3);
+}
+
+.dz-tkt-item {
+    border: 1px solid var(--dz-line);
+    border-left: 3px solid var(--dz-grey);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    box-shadow: var(--dz-shadow-1);
+    overflow: hidden;
+}
+
+/* OPEN: assigned, nobody has started. Deliberately the quietest edge on the
+   list. Blue says somebody is working; until Start is pressed nobody is.
+   Handover 039. */
+.dz-tkt-item.is-open        { border-left-color: var(--dz-faint); }
+.dz-tkt-item.is-in_progress { border-left-color: var(--dz-blue); }
+.dz-tkt-item.is-overdue     { border-left-color: var(--dz-red); }
+.dz-tkt-item.is-done        { border-left-color: var(--dz-green); }
+.dz-tkt-item.is-cancelled   { border-left-color: var(--dz-grey); }
+
+.dz-tkt-row {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-3);
+    width: 100%;
+    padding: var(--dz-space-3) var(--dz-space-4) var(--dz-space-2);
+    border: 0;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.dz-tkt-row:hover {
+    background: var(--dz-surface-2);
+}
+
+.dz-tkt-ref {
+    flex: none;
+    font-family: var(--dz-font-mono);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-faint);
+}
+
+.dz-tkt-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: var(--dz-text-md);
+    font-weight: 600;
+    color: var(--dz-ink);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dz-tkt-state {
+    flex: none;
+    padding: 2px 10px;
+    border-radius: var(--dz-radius-pill);
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+}
+
+.dz-tkt-state--open        { color: var(--dz-muted); background: var(--dz-surface-2); }
+.dz-tkt-state--in_progress { color: var(--dz-blue);  background: var(--dz-blue-bg); }
+.dz-tkt-state--overdue     { color: var(--dz-red);   background: var(--dz-red-bg); }
+.dz-tkt-state--done        { color: var(--dz-green); background: var(--dz-green-bg); }
+.dz-tkt-state--cancelled   { color: var(--dz-grey);  background: var(--dz-grey-bg); }
+
+.dz-tkt-sub {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--dz-space-2) var(--dz-space-4);
+    margin: 0;
+    padding: 0 var(--dz-space-4) var(--dz-space-3);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-muted);
+}
+
+.dz-tkt-who,
+.dz-tkt-eta {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+}
+
+/* Overdue in red, which is the one thing on this row somebody has to see
+   without reading it. */
+.dz-tkt-eta.is-late {
+    color: var(--dz-red);
+    font-weight: 600;
+}
+
+.dz-tkt-tag {
+    margin-left: auto;
+    padding: 1px 8px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface-2);
+    color: var(--dz-faint);
+    font-size: var(--dz-text-xs);
+}
+
+/* ---- the detail, underneath the row ------------------------------------ */
+
+/* TWO COLUMNS, THE WAY A TICKET TOOL IS LAID OUT. It was five equal
+   columns, which gave the comment thread - the part people actually use -
+   a 240 pixel slot with a textarea three words wide in it. The work is on
+   the left and takes whatever the screen has; the facts are a narrow
+   column on the right, where they are read and never typed into. */
+.dz-tkt-detail {
+    border-top: 1px solid var(--dz-line-2);
+    background: var(--dz-paper);
+    padding: var(--dz-space-4);
+    display: grid;
+    gap: var(--dz-space-5);
+    grid-template-columns: minmax(0, 1fr) 300px;
+    align-items: start;
+}
+
+/* On a narrow screen the facts go under the work rather than squeezing it. */
+@media (max-width: 1100px) {
+    .dz-tkt-detail {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.dz-tkt-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-5);
+}
+
+/* The facts column. A hairline on its left separates it from the work
+   without drawing a box around either. */
+.dz-tkt-side {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-4);
+    padding-left: var(--dz-space-4);
+    border-left: 1px solid var(--dz-line-2);
+}
+
+@media (max-width: 1100px) {
+    .dz-tkt-side {
+        padding-left: 0;
+        padding-top: var(--dz-space-4);
+        border-left: 0;
+        border-top: 1px solid var(--dz-line-2);
+    }
+}
+
+/* The trouble line spans both columns rather than sitting in the first. */
+.dz-tkt-detail > .dz-tkt-trouble {
+    grid-column: 1 / -1;
+}
+
+.dz-tkt-panel {
+    min-width: 0;
+}
+
+/* WHO, WHEN, WORKSPACE. Big enough to find without reading. Pavithran,
+   29 December: "we have to show these Owner, Working on it these kind of
+   labels big then only it will be even more easy to understand". A page
+   somebody scans needs the headings to carry, and 11px grey does not. */
+.dz-tkt-panel-title {
+    margin: 0 0 var(--dz-space-3);
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--dz-line-2);
+    font-size: var(--dz-text-sm);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--dz-navy);
+}
+
+.dz-tkt-desc {
+    margin: 0;
+    font-size: var(--dz-text-base);
+    color: var(--dz-ink);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dz-tkt-facts {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-3);
+}
+
+/* THE LABEL IS THE THING PEOPLE LOOK FOR. "Owner" and "Working on it" are
+   how somebody finds out in one glance whose task this is, so the word is
+   as readable as the name under it rather than a grey whisper above it. */
+.dz-tkt-facts dt {
+    margin-bottom: 2px;
+    font-size: var(--dz-text-sm);
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--dz-muted);
+}
+
+.dz-tkt-facts dd {
+    margin: 0;
+    font-size: var(--dz-text-md);
+    color: var(--dz-ink);
+    overflow-wrap: anywhere;
+}
+
+.dz-tkt-facts dd.is-late {
+    color: var(--dz-red);
+    font-weight: 600;
+}
+
+.dz-tkt-note {
+    display: block;
+    font-size: var(--dz-text-xs);
+    font-weight: 400;
+    color: var(--dz-faint);
+}
+
+/* Said in words rather than drawn as a row of buttons that can never be
+   pressed. A disabled control with no way to enable it is a worse answer
+   than a sentence. */
+.dz-tkt-later {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding-top: var(--dz-space-2);
+    border-top: 1px dashed var(--dz-line);
+    font-size: var(--dz-text-sm);
+    color: var(--dz-faint);
+}
+
+/* ---- new task ---------------------------------------------------------- */
+
+.dz-tkt-new-form {
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-surface);
+    box-shadow: var(--dz-shadow-1);
+    padding: var(--dz-space-4);
+    margin-bottom: var(--dz-space-5);
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-3);
+}
+
+.dz-tkt-new-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.dz-tkt-new-head h2 {
+    margin: 0;
+    font-size: var(--dz-text-lg);
+    font-weight: 600;
+    color: var(--dz-navy);
+}
+
+.dz-tkt-close {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+    padding: 4px 10px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-surface);
+    color: var(--dz-muted);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    cursor: pointer;
+}
+
+.dz-tkt-close:hover {
+    border-color: var(--dz-orange);
+    color: var(--dz-orange-ink);
+}
+
+.dz-tkt-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-1);
+}
+
+.dz-tkt-field > span {
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+.dz-tkt-field input,
+.dz-tkt-field select,
+.dz-tkt-field textarea {
+    padding: 8px 10px;
+    border: 1px solid var(--dz-line);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    font: inherit;
+    font-size: var(--dz-text-base);
+    color: var(--dz-ink);
+}
+
+.dz-tkt-field select,
+.dz-tkt-field input[type="date"],
+.dz-tkt-field input[type="time"] {
+    cursor: pointer;
+}
+
+.dz-tkt-field input:focus-visible,
+.dz-tkt-field select:focus-visible,
+.dz-tkt-field textarea:focus-visible {
+    outline: 2px solid var(--dz-orange);
+    outline-offset: 1px;
+}
+
+.dz-tkt-field textarea {
+    resize: vertical;
+    min-height: 64px;
+}
+
+.dz-tkt-eta-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dz-space-3);
+}
+
+.dz-tkt-eta-fields .dz-tkt-field {
+    flex: 1 1 160px;
+}
+
+.dz-tkt-eta-note {
+    margin: 0;
+}
+
+.dz-tkt-new-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--dz-space-2);
+    padding-top: var(--dz-space-2);
+    border-top: 1px solid var(--dz-line-2);
+}
+
+/* ---- what you can do, and the thread ----------------------------------- */
+
+/* The buttons wrap rather than squeeze, because a greyed button carries a
+   whole sentence as its label and a sentence cannot be shortened to fit. */
+.dz-tkt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dz-space-2);
+}
+
+.dz-tkt-actions-panel .dz-button:disabled {
+    cursor: not-allowed;
+    font-weight: 500;
+    text-align: left;
+}
+
+/* A cancel request waiting on somebody is the loudest thing on the panel.
+   Orange, not red: nothing has gone wrong, a person is being asked. */
+.dz-tkt-asked {
+    border: 1px solid var(--dz-orange);
+    border-left-width: 4px;
+    border-radius: var(--dz-radius-sm);
+    background: #FFF6F0;
+    padding: var(--dz-space-2) var(--dz-space-3);
+    margin-bottom: var(--dz-space-3);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.dz-tkt-reason {
+    margin: var(--dz-space-2) 0 0;
+    padding: var(--dz-space-2) var(--dz-space-3);
+    background: var(--dz-paper);
+    border-radius: var(--dz-radius-sm);
+    font-size: 13px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dz-tkt-reason .dz-tkt-note {
+    display: block;
+    margin-bottom: 2px;
+}
+
+/* The forms that open under a button. They sit inside the panel, so they
+   are marked off by paper rather than by another border. */
+.dz-tkt-inline-form {
+    margin-top: var(--dz-space-3);
+    padding: var(--dz-space-3);
+    background: var(--dz-paper);
+    border-radius: var(--dz-radius-sm);
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+}
+
+.dz-tkt-inline-form textarea,
+.dz-tkt-inline-form select,
+.dz-tkt-inline-form input {
+    font: inherit;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 8px 10px;
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-sm);
+    background: #FFFFFF;
+    color: var(--dz-navy);
+}
+
+.dz-tkt-inline-form textarea {
+    resize: vertical;
+    min-height: 56px;
+}
+
+.dz-tkt-inline-foot {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--dz-space-2);
+}
+
+.dz-tkt-eta-fields {
+    display: flex;
+    gap: var(--dz-space-3);
+    flex-wrap: wrap;
+}
+
+.dz-tkt-eta-fields .dz-tkt-field {
+    flex: 1 1 160px;
+}
+
+/* ---- the comment thread ------------------------------------------------ */
+
+.dz-tkt-comments {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+}
+
+/* A comment is a card on the paper, not a line of text floating on it: the
+   thread is the longest thing on the screen and the eye needs the edges to
+   tell one person's words from the next. */
+.dz-tkt-comment {
+    padding: var(--dz-space-3);
+    background: var(--dz-surface);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-sm);
+}
+
+/* A removed comment keeps its place and loses its words. A gap would read
+   as if nothing had ever been said there. */
+.dz-tkt-comment.is-gone .dz-tkt-comment-body {
+    color: var(--dz-faint);
+    font-style: italic;
+}
+
+.dz-tkt-comment-head {
+    display: flex;
+    align-items: baseline;
+    gap: var(--dz-space-2);
+    flex-wrap: wrap;
+}
+
+.dz-tkt-comment-who {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--dz-navy);
+}
+
+.dz-tkt-comment-when {
+    font-size: 12px;
+    color: var(--dz-faint);
+}
+
+.dz-tkt-comment-body {
+    margin: 4px 0 0;
+    font-size: 14px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dz-tkt-comment-tools {
+    display: flex;
+    gap: var(--dz-space-3);
+    margin-top: 6px;
+}
+
+/* Edit and Remove on your own comment: quiet until you want them. */
+.dz-tkt-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12px;
+    color: var(--dz-faint);
+    cursor: pointer;
+}
+
+.dz-tkt-link:hover:not(:disabled) {
+    color: var(--dz-orange-ink);
+    text-decoration: underline;
+}
+
+.dz-tkt-link:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+/* THE BOX IS THE WIDTH OF THE THREAD AND THE BUTTON IS UNDER IT, which is
+   how every tool that expects a paragraph lays one out. Side by side in a
+   narrow column it was three words wide with a button wrapped onto four
+   lines beside it. */
+.dz-tkt-comment-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--dz-space-2);
+    margin-top: var(--dz-space-3);
+}
+
+.dz-tkt-comment-form textarea {
+    width: 100%;
+    box-sizing: border-box;
+    font: inherit;
+    padding: 10px 12px;
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-surface);
+    resize: vertical;
+    min-height: 76px;
+    color: var(--dz-navy);
+}
+
+.dz-tkt-comment-form textarea:focus {
+    outline: none;
+    border-color: var(--dz-orange);
+    box-shadow: 0 0 0 3px var(--dz-orange-wash);
+}
+
+/* The hint on the left, the button on the right, on one line under the
+   box. */
+.dz-tkt-comment-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--dz-space-3);
+}
+
+/* The four quick faces under a comment, the same four the chat offers. Quiet
+   until the pointer is near them, because a row of emoji under every line
+   would be louder than the words. */
+.dz-tkt-quick {
+    display: flex;
+    gap: 2px;
+    margin-top: 4px;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.dz-tkt-comment:hover .dz-tkt-quick,
+.dz-tkt-quick:focus-within {
+    opacity: 1;
+}
+
+.dz-tkt-quick-one {
+    border: 0;
+    background: none;
+    padding: 2px 4px;
+    border-radius: var(--dz-radius-sm);
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.dz-tkt-quick-one:hover:not(:disabled) {
+    background: var(--dz-orange-wash);
+}
+
+.dz-tkt-quick-one:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+/* ---- the phone --------------------------------------------------------- */
+
+@media (max-width: 720px) {
+    .dz-tkt-head {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .dz-tkt-row {
+        flex-wrap: wrap;
+    }
+
+    .dz-tkt-title {
+        white-space: normal;
+        flex-basis: 100%;
+        order: 3;
+    }
+
+    .dz-tkt-tag {
+        margin-left: 0;
+    }
+}
+
+/* ---- what just happened ------------------------------------------------- */
+
+/* A line that says the button worked, across the top of the open task. It
+   fades after six seconds: a confirmation that stays forever stops being
+   read, and the fact it confirms is on the screen beside it. */
+.dz-tkt-worked {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 8px 12px;
+    border: 1px solid var(--dz-green);
+    border-left-width: 4px;
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-green-bg);
+    color: var(--dz-ink);
+    font-size: var(--dz-text-sm);
+}
+
+/* THE NAME THAT JUST CHANGED, LIT FOR A MOMENT. Handing the work on alters
+   one line in a column on the other side of the screen, and a name quietly
+   different from the one you read a second ago is a change nobody sees. */
+.dz-tkt-facts dd.is-fresh {
+    animation: dz-tkt-lit 3s ease;
+    border-radius: var(--dz-radius-sm);
+}
+
+@keyframes dz-tkt-lit {
+    0%   { background: var(--dz-orange); color: #fff; }
+    15%  { background: var(--dz-orange-wash); color: var(--dz-ink); }
+    100% { background: transparent; }
+}
+
+/* Somebody who has asked their browser not to animate gets the colour and
+   no movement, which is the same information. */
+@media (prefers-reduced-motion: reduce) {
+    .dz-tkt-facts dd.is-fresh {
+        animation: none;
+        background: var(--dz-orange-wash);
+    }
+}
+
+/* ---- being told, on the page ------------------------------------------- */
+
+/* "TKT-003 has a new comment", across the top, for nine seconds. Orange,
+   because it is news rather than a result: the green line below it is what
+   a button you pressed says back to you. */
+.dz-tkt-told {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    margin: 0 0 var(--dz-space-3);
+    padding: 10px 14px;
+    border: 1px solid var(--dz-orange);
+    border-left-width: 4px;
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-orange-wash);
+    color: var(--dz-ink);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-tkt-told svg {
+    flex: none;
+    color: var(--dz-orange-ink);
+}
+
+/* The mark on the row, which stays until the task is opened: somebody who
+   was away from the screen when the line faded still finds it. */
+.dz-tkt-item.is-fresh {
+    box-shadow: inset 0 0 0 1px var(--dz-orange);
+}
+
+.dz-tkt-newmark {
+    flex: none;
+    padding: 1px 8px;
+    border-radius: var(--dz-radius-pill);
+    background: var(--dz-orange);
+    color: #fff;
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
