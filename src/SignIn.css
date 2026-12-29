@@ -14,9 +14,10 @@
  * Two deliberate differences from the screen, both flagged rather than
  * quietly made. The checkbox in F1 is the browser's own blue one, which
  * belongs to no brand and sits oddly beside an orange button; it is the
- * brand orange here. And the one-time code tab is disabled, with the reason
- * written underneath it, because two-factor is switched on and a code-only
- * door would be the lower of the two walls.
+ * brand orange here. The second difference was the one-time code tab, which
+ * used to be shut to Dolluz staff; it is open to everybody since 28
+ * December, as sir's page draws it, and the line under the tabs now says
+ * what each door does rather than who it is for.
  */
 
 .dz-signin {

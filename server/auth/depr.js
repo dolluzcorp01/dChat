@@ -195,6 +195,13 @@ async function listClientsWithDomains({ search = "", limit = 50 } = {}) {
 // be offered an invite to a private chat about their former employer's work.
 async function listStakeholders(deprClientId) {
     if (typeof deprClientId !== "string" || !deprClientId) return [];
+    // EVERY DEPARTMENT, not only the company-level people. A stakeholder is
+    // either level 'client' or level 'dept', and the dAdmin picker shows
+    // both: "every stakeholder in every department" is how Pavithran put
+    // it. There is no join to client_departments for the department's NAME,
+    // deliberately: handover 006 grants dChat four tables in dEpr and that
+    // is not one of them. A name worth a new grant on somebody else's
+    // database is not worth it for a line of small print in a dropdown.
     const rows = await readOnly(
         `SELECT s.id          AS depr_stakeholder_id,
                 s.client_id   AS depr_client_id,
@@ -209,6 +216,27 @@ async function listStakeholders(deprClientId) {
         [deprClientId]
     );
     return rows;
+}
+
+// The company's primary contact, which dEpr keeps on the client row itself
+// rather than in the stakeholder table. Without this the one person most
+// likely to be invited first was the one person the picker did not offer.
+async function primaryContact(deprClientId) {
+    if (typeof deprClientId !== "string" || !deprClientId) return null;
+    const rows = await readOnly(
+        `SELECT c.pc_first_name  AS first_name,
+                c.pc_last_name   AS last_name,
+                c.pc_email       AS email,
+                c.pc_designation AS designation,
+                c.pc_department  AS department
+           FROM clients c
+          WHERE c.id = ? AND c.deleted_at IS NULL
+          LIMIT 1`,
+        [deprClientId]
+    );
+    const row = rows[0];
+    if (!row || !row.email) return null;
+    return row;
 }
 
 async function getStakeholder(stakeholderId) {
@@ -271,6 +299,7 @@ module.exports = {
     getClient,
     domainsForClient,
     listStakeholders,
+    primaryContact,
     getStakeholder,
     listContacts,
     ping,

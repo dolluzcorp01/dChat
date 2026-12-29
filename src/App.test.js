@@ -81,10 +81,10 @@ const SIGNED_IN = {
     viewer: {
         kind: "employee",
         emp_id: "DC001",
-        name: "Neeha Raman",
+        name: "Neeha R.",
         firstName: "Neeha",
         initials: "NR",
-        email: "neeha@dolluzcorp.com",
+        email: "staff@dolluzcorp.com",
         avatar: null,
         role: "user",
         department: "Operations",
@@ -171,7 +171,7 @@ describe("sign-in", () => {
         expect(button).toBeDisabled();
 
         await userEvent.clear(screen.getByLabelText("Work email"));
-        await userEvent.type(screen.getByLabelText("Work email"), "neeha@dolluzcorp.com");
+        await userEvent.type(screen.getByLabelText("Work email"), "staff@dolluzcorp.com");
         expect(await screen.findByText("Enter your password")).toBeInTheDocument();
         expect(button).toBeDisabled();
 
@@ -180,20 +180,25 @@ describe("sign-in", () => {
         expect(container.querySelector(".dz-signin-error")).toBeNull();
     });
 
-    // THE CODE TAB IS THE CLIENT DOOR. It is live, and what it must never
-    // do is send a Dolluz employee in on a code alone: it asks the client
-    // routes and nothing else, so a staff address typed there gets the same
-    // quiet answer as an address nobody has heard of. The note says so
-    // before anybody types, which is where the honesty belongs.
-    test("the code tab asks the client door and says whose door it is", async () => {
+    // THE CODE TAB SERVES BOTH SIDES SINCE 28 DECEMBER. It asks the staff
+    // door first and the client door second, which is the order the
+    // password tab uses. A client address finds nobody at the first door,
+    // so the second is asked and that is where the code comes from.
+    test("the code tab asks staff first, then clients, and says so", async () => {
         signedOut();
-        routes["/api/v1/client/code"] = [200, { sentTo: "ka****@example.com", expiresInMinutes: 10 }];
+        // The quiet staff answer: a masked address and NO challenge, which
+        // is what every address that is not a live dChat employee gets.
+        routes["/api/v1/login/code/request"] =
+            [200, { stage: "code", sentTo: "ka****@example.com", expiresInMinutes: 5 }];
+        routes["/api/v1/client/code"] =
+            [200, { sentTo: "ka****@example.com", challenge: "ch", expiresInMinutes: 10 }];
 
         render(<App />);
         await screen.findByRole("heading", { name: "Sign in" });
 
         await userEvent.click(screen.getByRole("button", { name: /One-time code/ }));
-        expect(screen.getByText(/For client accounts/)).toBeInTheDocument();
+        expect(screen.getByText(/Dolluz staff and clients\. We email a code/)).toBeInTheDocument();
+        expect(screen.queryByText(/For client accounts/)).not.toBeInTheDocument();
 
         // No password field on this tab: there is nothing to type.
         expect(screen.queryByLabelText("Password")).not.toBeInTheDocument();
@@ -203,14 +208,47 @@ describe("sign-in", () => {
 
         await screen.findByRole("heading", { name: "Check your email" });
         expect(global.fetch).toHaveBeenCalledWith(
+            expect.stringContaining("/api/v1/login/code/request"),
+            expect.anything()
+        );
+        expect(global.fetch).toHaveBeenCalledWith(
             expect.stringContaining("/api/v1/client/code"),
             expect.anything()
         );
-        // The staff code route is never asked, so a Dolluz address cannot be
-        // signed in by a code alone from this tab.
+    });
+
+    // AN EMPLOYEE IS SIGNED IN BY THE CODE ALONE. No password before it and
+    // no second code after it: the staff door answers with a challenge, the
+    // code is typed, and that is the session. The client door is never
+    // asked, so nothing is spent on a limit that is not theirs.
+    test("an employee signs in with the code and nothing else", async () => {
+        signedOut();
+        routes["/api/v1/login/code/request"] =
+            [200, { stage: "code", challenge: "ch", sentTo: "ne****@dolluzcorp.com", expiresInMinutes: 5 }];
+        routes["/login/code/verify"] = [200, { stage: "signed-in" }];
+
+        render(<App />);
+        await screen.findByRole("heading", { name: "Sign in" });
+
+        await userEvent.click(screen.getByRole("button", { name: /One-time code/ }));
+        await userEvent.type(screen.getByLabelText("Your email"), "staff@dolluzcorp.com");
+        await userEvent.click(screen.getByRole("button", { name: "Email me a code" }));
+
+        await screen.findByRole("heading", { name: "Check your email" });
         expect(global.fetch).not.toHaveBeenCalledWith(
-            expect.stringContaining("/login/code"),
+            expect.stringContaining("/api/v1/client/code"),
             expect.anything()
+        );
+
+        routes["/login/me"] = [200, SIGNED_IN];
+        await userEvent.type(screen.getByLabelText("Sign-in code"), "123456");
+        await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
+
+        await waitFor(() =>
+            expect(global.fetch).toHaveBeenCalledWith(
+                expect.stringContaining("/login/code/verify"),
+                expect.anything()
+            )
         );
     });
 
@@ -220,6 +258,8 @@ describe("sign-in", () => {
     test("an unknown address on the code tab looks exactly like a known one", async () => {
         signedOut();
         // The quiet answer: a masked address, and NO challenge.
+        routes["/api/v1/login/code/request"] =
+            [200, { stage: "code", sentTo: "no****@example.com", expiresInMinutes: 5 }];
         routes["/api/v1/client/code"] = [200, { sentTo: "no****@example.com", expiresInMinutes: 10 }];
 
         render(<App />);
@@ -277,7 +317,7 @@ describe("sign-in", () => {
         render(<App />);
         await screen.findByRole("heading", { name: "Sign in" });
 
-        await userEvent.type(screen.getByLabelText("Work email"), "neeha@dolluzcorp.com");
+        await userEvent.type(screen.getByLabelText("Work email"), "staff@dolluzcorp.com");
         await userEvent.type(screen.getByLabelText("Password"), "correct-horse");
         await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
@@ -297,7 +337,7 @@ describe("sign-in", () => {
 
         render(<App />);
         await screen.findByRole("heading", { name: "Sign in" });
-        await userEvent.type(screen.getByLabelText("Work email"), "neeha@dolluzcorp.com");
+        await userEvent.type(screen.getByLabelText("Work email"), "staff@dolluzcorp.com");
         await userEvent.type(screen.getByLabelText("Password"), "correct-horse");
         await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
@@ -572,8 +612,11 @@ describe("the account menu", () => {
         const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
         const labels = items.map((el) => el.textContent);
 
-        // Four destinations fit the tab bar, so the fifth and sixth belong
-        // here. Without them a narrow window would make them unreachable.
+        // SIR'S 25 DECEMBER ANSWER. The bar is Chats, Tickets, Escalations,
+        // Files and Me; everything else is in here, which now means People
+        // as well as Mailbox and Apps. Without them a narrow window would
+        // make them unreachable.
+        expect(labels).toContain("People");
         expect(labels).toContain("Mailbox, opens in a new tab");
         expect(labels).toContain("Apps");
         expect(labels).toContain("Sign out");
@@ -646,18 +689,18 @@ test("a browser filling a saved email and password signs in on the first press",
     // The screen has had no change event, so React still believes both
     // fields are empty. The press has to work anyway.
     await act(async () => {
-        email.value = "neeha@dolluzcorp.com";
+        email.value = "staff@dolluzcorp.com";
         password.value = "whatever-was-saved";
     });
 
-    routes["/login/password"] = [200, { stage: "code", challenge: "x", sentTo: "n...@dolluzcorp.com" }];
+    routes["/login/password"] = [200, { stage: "code", challenge: "x", sentTo: "s...@dolluzcorp.com" }];
     await userEvent.click(button);
 
     await waitFor(() => {
         const call = global.fetch.mock.calls.find((c) => String(c[0]).includes("/login/password"));
         expect(call).toBeTruthy();
         expect(JSON.parse(call[1].body)).toMatchObject({
-            email: "neeha@dolluzcorp.com",
+            email: "staff@dolluzcorp.com",
             password: "whatever-was-saved",
         });
     });

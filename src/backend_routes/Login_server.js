@@ -57,9 +57,9 @@ const dadmin = require("../../server/auth/dadmin");
 const sessionGate = require("../../server/auth/session");
 const clientToken = require("../../server/auth/client_token");
 const attempts = require("./utils/login_attempts");
-const { sendTemplate } = require("./utils/mailer");
+const { sendTemplate, forLog } = require("./utils/mailer");
 const settings = require("./utils/settings");
-const { isOn, getSetting, sessionDays } = settings;
+const { getSetting, sessionDays } = settings;
 const conv = require("./utils/conversations");
 const launcher = require("./utils/launcher");
 const {
@@ -356,9 +356,12 @@ async function issueCode(actor) {
 
     await dadmin.putLoginOtp(actor.emp_id, actor.email, hash, expires);
 
-    // If the mail provider is having a bad minute the sign-in does not fail
-    // here: the outbox row carries the error and the person can ask again.
-    await sendTemplate({
+    // A CODE THAT DID NOT GO OUT IS NOT A CODE SENT. This used to ignore the
+    // answer, so a refusal from the mail provider left the screen saying
+    // "we have emailed you" and the person waiting for something that was
+    // never going to come. The outbox row still carries the reason; the
+    // caller now hears about it and says so.
+    const mail = await sendTemplate({
         to: actor.email,
         template: "staff_signin_code",
         vars: {
@@ -367,6 +370,9 @@ async function issueCode(actor) {
             minutes: OTP_TTL_MINUTES,
         },
     });
+    if (!mail || mail.ok !== true) {
+        throw new Error("the sign-in code could not be emailed");
+    }
 
     return maskEmail(actor.email);
 }
@@ -443,6 +449,12 @@ router.post("/password", signInLimiter, async (req, res) => {
         const trusted = await dadmin.hasValidTrust(actor.emp_id);
 
         if (config.two_factor_enabled !== 1 || trusted) {
+            // SAID OUT LOUD, because "no code arrived" and "no code was
+            // ever meant to arrive" look identical from the sign-in screen.
+            console.log(`🔑 ${forLog(actor.email)} signed in without a code: `
+                + (config.two_factor_enabled !== 1
+                    ? "two factor is switched off for dChat in login_app_config."
+                    : "this browser is on the trusted list, so no code is sent."));
             await issueSession(res, actor.emp_id, remember);
             return res.json({ stage: "signed-in" });
         }
@@ -559,28 +571,26 @@ router.post("/code/resend", codeLimiter, async (req, res) => {
 });
 
 // ── POST /code/request ───────────────────────────────────────────────────
-// The "One-time code" tab on the sign-in screen.
+// The "One-time code" tab on the sign-in screen, and it is OPEN TO DOLLUZ
+// STAFF, not only to clients.
 //
-// For Dolluz staff this is OFF, and the setting that controls it defaults to
-// off. Two-factor is switched on for dChat, which means the password door
-// asks for two things; a code-only door asks for one, and a lower wall beside
-// a high one sets the height of both. The F1 screen draws the tab, so it is
-// built and the switch is here, but the safe answer is the default.
+// It used to be shut behind a setting (staff_code_only_signin, default off).
+// The reasoning was that two-factor is on for dChat, so the password door
+// asks for two things while a code-only door asks for one, and the lower
+// wall sets the height of both. Sir's F1 page 1 does not draw the tab as a
+// client-only door, and Pavithran decided on 28 December that an employee
+// uses it the same way a client does. The switch is gone and nothing reads
+// it any more. What is left standing in its place: the code is emailed, so
+// it still takes the real mailbox, it expires, the attempt limit holds, and
+// the rate limit on this route is unchanged.
 //
 // The answer is the SAME for every address, whether or not anybody has an
 // account, so this cannot be used to find out who works here.
 router.post("/code/request", codeLimiter, async (req, res) => {
-    const allowed = await isOn("staff_code_only_signin");
-    if (!allowed) {
-        return res.status(403).json({
-            message:
-                "Signing in with a code alone is switched off for Dolluz staff. " +
-                "Use your password, and we will email you a code after.",
-        });
-    }
-
     const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
     if (!isText(email, 255)) {
+        console.log("🔑 code requested with no usable address. Nothing sent, and the screen"
+            + " says the same as it would to anybody.");
         return res.json({ stage: "code", sentTo: "your work address", expiresInMinutes: OTP_TTL_MINUTES });
     }
 
@@ -599,7 +609,19 @@ router.post("/code/request", codeLimiter, async (req, res) => {
         // When there is nobody, nothing is sent and the answer is identical.
         // There is no challenge in it either way: the challenge is returned
         // only to somebody who then has to produce the code.
+        //
+        // IT IS SILENT TO THE BROWSER, NOT TO THE TERMINAL. Telling the
+        // screen apart from "we emailed you" would let anybody test which
+        // addresses work here. Telling the person running the server is a
+        // different matter: without this line, an address that is right in
+        // dAdmin but switched off for dChat looks exactly like a mail
+        // provider swallowing the email, and the two were indistinguishable
+        // for an afternoon on 28 December.
         if (!actor) {
+            console.log(`🔑 code requested for ${forLog(email)}, but that is not a live dChat`
+                + " employee: no such address in Manage Employees, or dChat is switched off"
+                + " for them in Access Center, or they are deactivated or revoked."
+                + " NOTHING WAS EMAILED. The screen is told the same thing either way.");
             return res.json({ stage: "code", sentTo: maskEmail(email), expiresInMinutes: OTP_TTL_MINUTES });
         }
 
@@ -670,6 +692,9 @@ router.get("/me", verifyJWT, async (req, res) => {
             },
             can: {
                 chats: true,
+                // R7. A client assigns tasks to the Dolluz people they work
+                // with, and is assigned them, which is what was asked for.
+                tickets: true,
                 escalations: true,
                 files: true,
                 people: true,
@@ -745,6 +770,7 @@ router.get("/me", verifyJWT, async (req, res) => {
         },
         can: {
             chats: true,
+            tickets: true,
             escalations: true,
             files: true,
             people: true,
@@ -786,6 +812,42 @@ router.patch("/me/prefs", verifyJWT, async (req, res) => {
     } catch (e) {
         console.error("person prefs write failed:", e.message);
         res.status(503).json({ message: "Could not save that setting. Try again shortly." });
+    }
+});
+
+// ── POST /me/forget-trusted ──────────────────────────────────────────────
+// "Ask me for a code again." Ticking "trust this device" after a code
+// writes a row to the shared login_2fa_trust table, and while it is in
+// date the sign-in skips the code step entirely: no email is sent, and
+// none was ever meant to be. There was no way to undo that from inside
+// dChat, so the only way back to a code was a hand-written DELETE.
+//
+// THIS APP ONLY. clearTrust pins app_key to dChat, so whatever the same
+// person told dAdmin or dSlip about their browser is left alone. Taking
+// those away from a dChat screen would be dChat deciding something for
+// apps it does not own.
+//
+// IT DOES NOT SIGN ANYBODY OUT. The session that is open stays open; what
+// changes is the NEXT sign-in. Saying otherwise on the button would be a
+// promise the route does not keep.
+//
+// Only a Dolluz employee has trust to forget. A client signs in with a
+// code every time and has no row in that table at all, so they are
+// refused here rather than told nothing happened.
+router.post("/me/forget-trusted", verifyJWT, async (req, res) => {
+    if (req.actor.kind === "client") {
+        return res.status(403).json({
+            message: "Client sign-in always asks for a code, so there is nothing to forget.",
+        });
+    }
+    try {
+        await dadmin.clearTrust(req.actor.emp_id);
+        console.log(`🔑 ${forLog(req.actor.email)} asked dChat to forget their trusted browsers.`
+            + " The next dChat sign-in will email a code.");
+        res.json({ ok: true });
+    } catch (e) {
+        console.error("forget trusted devices failed:", e.message);
+        res.status(503).json({ message: "Could not do that just now. Try again shortly." });
     }
 });
 

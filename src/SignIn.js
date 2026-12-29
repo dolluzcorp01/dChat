@@ -5,16 +5,15 @@
 // starts a session. The card swaps its contents rather than navigating, so a
 // person who mistypes the code can go back without losing their place.
 //
-// THE ONE-TIME CODE TAB IS THE CLIENT DOOR, and that needs saying plainly.
-// A Dolluz employee cannot sign in with a code alone: two-factor is switched
-// on for dChat, so the password door asks for two things, and a code-only
-// door beside it would ask for one, which sets the height of both walls to
-// the lower. The server has the switch (staff_code_only_signin) and it
-// defaults to off. A client user is different: until they have set a
-// password a code is the only thing they can have, so the tab is theirs and
-// the note under it says so.
+// BOTH TABS SERVE BOTH SIDES. The one-time code tab used to be the client
+// door alone, shut to staff by a setting that defaulted to off. Sir's F1
+// page 1 does not draw it that way and Pavithran decided on 28 December
+// that an employee uses it like anybody else: type the address, read the
+// code out of the mailbox, and that is the sign-in. No password and no
+// second code. A client user still needs it most, because until they have
+// set a password a code is the only thing they can have.
 //
-// THE PASSWORD TAB SERVES BOTH, by trying staff first and clients second.
+// EACH TAB TRIES STAFF FIRST AND CLIENTS SECOND.
 // Both answer with the same single failure sentence, so the second request
 // reveals nothing the first did not, and it is only made when the first has
 // already refused.
@@ -261,11 +260,18 @@ export default function SignIn() {
         }
     }
 
-    // The one-time code door. It asks the CLIENT routes and nothing else,
-    // so a Dolluz address typed here gets the same quiet answer as an
-    // address nobody has ever heard of, and no code is sent. The note under
-    // the tab says that before anybody types, which is where the honesty
-    // belongs: in the wording, not in a different answer.
+    // The one-time code door, for Dolluz staff and clients alike. The staff
+    // route is asked first and the client route second, which is the order
+    // the password tab uses.
+    //
+    // A CHALLENGE IS WHAT SAYS A CODE WENT OUT. Both routes answer the same
+    // quiet way to an address they do not know - a hundred and one, a
+    // masked address, and no challenge in it - so that neither screen can be
+    // used to find out who has an account. That is also the signal to try
+    // the other door: no challenge means nobody was found there.
+    //
+    // The two requests spend one slot each on two separate rate limits, so
+    // asking staff first takes nothing away from the client limit.
     async function submitCodeRequest(e) {
         e.preventDefault();
         if (busy) return;
@@ -286,11 +292,30 @@ export default function SignIn() {
         setError("");
         setSaid("");
         try {
-            const answer = await api.post("/api/v1/client/code", { email: typedEmail, remember });
-            setCodeVia("client");
+            let via = "staff";
+            let answer = null;
+            try {
+                answer = await api.post("/api/v1/login/code/request", { email: typedEmail, remember });
+            } catch (staffErr) {
+                // A refusal falls through to the client door. A rate limit
+                // or a broken server is the server talking about itself:
+                // pass it straight on, because the other door would not
+                // answer differently and would spend its own limit saying
+                // so.
+                if (staffErr.status === 429 || staffErr.status >= 500) throw staffErr;
+            }
+
+            if (!answer || !answer.challenge) {
+                via = "client";
+                answer = await api.post("/api/v1/client/code", { email: typedEmail, remember });
+            }
+
+            setCodeVia(via);
             setChallenge(answer.challenge || null);
             setSentTo(answer.sentTo || typedEmail);
-            setExpiresIn(answer.expiresInMinutes || 10);
+            setExpiresIn(answer.expiresInMinutes || (via === "staff" ? 5 : 10));
+            // No trust tick on this tab, for either side. Trusting a browser
+            // skips the code, and the code is the whole of this door.
             setTrustDays(0);
             setResendIn(RESEND_SECONDS);
             setStep("code");
@@ -461,7 +486,7 @@ export default function SignIn() {
                             </div>
                             <p id="dz-otp-why" className="dz-signin-whynot">
                                 {tab === "code"
-                                    ? "For client accounts. Dolluz staff sign in with a password, and we email a code after that."
+                                    ? "Dolluz staff and clients. We email a code to your address and that code signs you in."
                                     : "Dolluz staff and clients who have set a password. We email a code after your password."}
                             </p>
 

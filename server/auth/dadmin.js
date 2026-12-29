@@ -338,6 +338,44 @@ async function listActiveEmployees() {
     return rows.map(toActor);
 }
 
+// "Is this address a Dolluz employee's?"
+//
+// Asked before a client user is invited, and the only question that matters
+// there is whether the address belongs to somebody on the payroll - not
+// whether they are active, not whether they have dChat. A leaver's address
+// is still a Dolluz address, and inviting it as a client user would create
+// a second account for a person who already has one, on the wrong side of
+// the wall. So this reads every row, deleted included, and the caller
+// refuses on any of them.
+//
+// Returns { emp_id, name } or null. Case does not matter: the column is
+// utf8mb4_unicode_ci, so the comparison is already case-insensitive, and the
+// address is trimmed and lowered here as well so a caller cannot defeat it
+// with a capital letter.
+async function employeeWithEmail(email) {
+    if (typeof email !== "string" || !email.trim()) return null;
+    const rows = await q(
+        `SELECT emp_id, emp_first_name, emp_last_name, emp_mail_id
+           FROM employee
+          WHERE LOWER(TRIM(emp_mail_id)) = ?
+          LIMIT 1`,
+        [email.trim().toLowerCase()]
+    );
+    if (!rows[0]) return null;
+    const name = `${(rows[0].emp_first_name || "").trim()} ${(rows[0].emp_last_name || "").trim()}`.trim();
+    return { emp_id: rows[0].emp_id, name: name || rows[0].emp_id, email: rows[0].emp_mail_id };
+}
+
+// NO employeeEmailDomains HERE, and it is not coming back.
+//
+// There was one, added so dChat could recognise its own client row from the
+// domains employees use. It was wrong: a test employee on gmail.com made
+// gmail.com "a Dolluz domain", and a real client whose allowed domain is
+// gmail.com was told it was the Dolluz row and could never be given a user.
+// Addresses are shared, reused and public, so they cannot say who a client
+// IS. That fact lives on the client row now, in `client.is_internal`, set
+// by hand in handover 035.
+
 // One active employee, switch or no switch, for the same reason as above.
 // Mapping somebody into a team is a plan for who talks to whom, and that plan
 // is often drawn before Access Center catches up. The caller is handed
@@ -720,6 +758,7 @@ module.exports = {
     setupActorFrom,
     SETUP_TIERS,
     employeeByEmail,
+    employeeWithEmail,
     verifyPassword,
     employeeForSetup,
     employeeForMapping,

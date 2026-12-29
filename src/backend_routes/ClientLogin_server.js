@@ -203,7 +203,10 @@ async function issueCode(user, purpose) {
         [user.client_user_id, user.email, purpose, hash, OTP_TTL_MINUTES]
     );
 
-    await sendTemplate({
+    // SAME RULE AS THE STAFF SIDE: if the provider refused it, the screen
+    // must not claim a code is on its way. The route above turns this into
+    // "dChat cannot send a code right now", which is true and actionable.
+    const mail = await sendTemplate({
         to: user.email,
         template: "client_signin_code",
         vars: {
@@ -212,6 +215,9 @@ async function issueCode(user, purpose) {
             minutes: OTP_TTL_MINUTES,
         },
     });
+    if (!mail || mail.ok !== true) {
+        throw new Error("the sign-in code could not be emailed");
+    }
 
     return maskEmail(user.email);
 }
@@ -302,13 +308,12 @@ router.get("/invite/:token", inviteLimiter, async (req, res) => {
         const rows = await q(
             `SELECT ci.invite_id, ci.email, ci.status, ci.team_id,
                     ci.expires_at < NOW() AS expired,
-                    t.client_id, c.name AS client_name,
+                    ci.client_id, c.name AS client_name,
                     (SELECT COUNT(*) FROM blocked_email b
-                      WHERE b.client_id = t.client_id AND b.email = ci.email
+                      WHERE b.client_id = ci.client_id AND b.email = ci.email
                         AND b.unblocked_time IS NULL) AS blocked
                FROM client_invite ci
-               JOIN team t ON t.team_id = ci.team_id
-               JOIN client c ON c.client_id = t.client_id
+               JOIN client c ON c.client_id = ci.client_id
               WHERE ci.token_hash = ?
               LIMIT 1`,
             [hashToken(req.params.token)]
