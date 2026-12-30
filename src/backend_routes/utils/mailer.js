@@ -102,79 +102,55 @@ function mailGate(to, env = process.env) {
 // Anything not named in safeKeys is used to build the email and then
 // forgotten. Read that list before adding a variable.
 
-// ── THE LOGO IN THE HEADER, CARRIED RATHER THAN FETCHED ──────────────────
+// ── NO PICTURE IN THE HEADER, AND THERE WILL NOT BE ONE ──────────────────
 //
-// The mark rides inside the message as an attachment and the header points
-// at it with a cid: address. The obvious alternative, an <img src="https://
-// dchat.dolluzcorp.com/...">, would mean the recipient's mail client asks
-// our server for a picture the moment the email is opened, which is how
-// open tracking works whether or not anybody meant it to. dChat is being
-// built HIPAA-ready and its emails are deliberately empty of everything;
-// quietly learning when a client read one would undo that for a logo.
+// The header is the wordmark, set as text: "Dolluz Corp." in white with the
+// dot in orange, over the app's name in small capitals. That is how every
+// other dApp writes its emails, dAssist included, and dChat now matches
+// them.
 //
-// Read once, at start-up, because it never changes while the server runs.
-// A missing file is not a crash: the header falls back to the words alone,
-// which is what it was before this existed.
-const LOGO_CID = "dolluz-mark";
-
-const LOGO = (() => {
-    try {
-        const file = path.join(__dirname, "..", "..", "assets", "img", "dolluz-mark-email.png");
-        return fs.readFileSync(file).toString("base64");
-    } catch (e) {
-        console.error("mail logo could not be read, sending without it:", e.message);
-        return null;
-    }
-})();
-
-// The attachment list for one message, or nothing at all when the file
-// could not be read.
-const logoAttachment = () => (LOGO
-    ? [{
-        content: LOGO,
-        filename: "dolluz.png",
-        type: "image/png",
-        disposition: "inline",
-        content_id: LOGO_CID,
-        contentId: LOGO_CID,
-    }]
-    : []);
-
-// 46px, not the 30 it was. The wordmark beside it is a 21px line over an
-// 11px one with space between them, so the mark has about 46px of text to
-// stand against and at 30 it sat there looking like an afterthought.
+// WHY THE MARK WENT. It used to ride inside the message as an attachment,
+// pointed at by a cid: address. That was safe, but an image in an email is
+// never instant: the client has to decode and lay it out, several of them
+// hold images back until the reader presses "show pictures", and the first
+// thing somebody sees in a one-time code email was a grey box where a logo
+// was going to be. Letters do not have that problem. The email is three
+// lines and a code; it should be on the screen the moment it opens.
 //
-// WIDTH AND HEIGHT ARE ATTRIBUTES AS WELL AS CSS. Outlook ignores the
-// style and reads the attributes; a few clients do the reverse. Both say
-// the same number so no client can split the difference and stretch it.
-const logoTag = LOGO
-    ? `<img src="cid:${LOGO_CID}" width="46" height="46" alt=""`
-        + ` style="display:block;width:46px;height:46px;border:0;outline:none;text-decoration:none">`
-    : "";
+// WHAT MUST NOT COME BACK: an <img src="https://dchat.dolluzcorp.com/...">.
+// A remote image means the reader's mail client asks our server for a
+// picture the moment the email is opened, which is open tracking whether or
+// not anybody meant it to be. dChat is built HIPAA-ready and its emails are
+// deliberately empty of everything; learning when a client read one would
+// undo that for a logo. If a picture is ever wanted here again, it rides
+// inside the message or it does not go. A test keeps this honest.
 
-const shell = (title, body) => `<!DOCTYPE html>
-<html><body style="margin:0;padding:0;background:#FBFAF7;font-family:Inter,Arial,sans-serif">
-<div style="max-width:520px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;border:1px solid #E3DED4">
-  <div style="background:#0D1B2A;padding:26px 34px 20px">
-    <!-- A table, not a flex row. Outlook ignores most of modern CSS and
-         lays an email out with tables whatever the markup says, so the
-         mark and the words are put in two cells where every client agrees
-         they belong. -->
-    <table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>
-      ${logoTag ? `<td style="padding-right:14px;vertical-align:middle">${logoTag}</td>` : ""}
-      <td style="vertical-align:middle">
-        <div style="font-weight:700;font-size:21px;color:#fff;letter-spacing:-0.4px">Dolluz Corp<span style="color:#E8520A">.</span></div>
-        <div style="font-size:11px;color:#94A3B8;letter-spacing:2px;text-transform:uppercase;margin-top:4px">dChat</div>
-      </td>
-    </tr></table>
+// THE LAYOUT IS dAssist'S, DELIBERATELY. Pavithran, 30 December: a dChat
+// email must look like every other email the suite sends, not like a
+// cousin of one. So the measurements below are copied from dAssist's
+// one-time code email rather than invented: the pale blue page, the card
+// on a soft shadow with no border, the navy band, the dashed orange code
+// box, and the grey footer strip with the contact address in it. Change
+// one of them here and dChat drifts away from the suite again.
+//
+// footerNote is the one line that differs per email, the way dAssist's
+// says "dAssist Login OTP". It names the KIND of email and nothing else:
+// never a person, a client, a team, a reference or a code.
+const shell = (title, body, footerNote = "dChat") => `<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#F0F4F8;font-family:'DM Sans',Inter,Arial,sans-serif">
+<div style="max-width:520px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,.10)">
+  <div style="background:#0D1B2A;padding:28px 36px 20px">
+    <div style="font-weight:800;font-size:22px;color:#fff;letter-spacing:-0.5px">Dolluz Corp<span style="color:#E8520A">.</span></div>
+    <div style="font-size:11px;color:#94A3B8;letter-spacing:2px;text-transform:uppercase;margin-top:4px">dChat</div>
   </div>
-  <div style="padding:30px 34px">
-    <div style="font-size:15px;font-weight:700;color:#0D1B2A;margin-bottom:10px">${title}</div>
+  <div style="padding:32px 36px">
+    <div style="font-size:15px;font-weight:700;color:#0D1B2A;margin-bottom:8px">${title}</div>
     ${body}
   </div>
-  <div style="padding:16px 34px 24px;border-top:1px solid #F0ECE4;font-size:11px;color:#7A8795;line-height:1.6">
-    dChat never puts message text, file names or personal details in an email.
-    If you did not expect this, you can ignore it and tell your Dolluz contact.
+  <div style="background:#F8FAFC;padding:16px 36px;text-align:center;font-size:11px;color:#94A3B8;line-height:1.6">
+    Dolluz Corp &middot; ${footerNote}<br>
+    dChat never puts message text, file names or personal details in an email.<br>
+    For any queries, please contact <a href="mailto:admin@dolluzcorp.com" style="color:#E8520A;text-decoration:none">admin@dolluzcorp.com</a>
   </div>
 </div>
 </body></html>`;
@@ -191,19 +167,21 @@ const TEMPLATES = Object.freeze({
                 `If you did not try to sign in, ignore this email and tell your Dolluz contact.`,
             html: shell(
                 "Your sign-in code",
-                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                `<div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    Hi <strong>${firstName}</strong>, someone entered the correct password for your
                    dChat account. Enter the code below to finish signing in.
                    It expires in <strong>${minutes} minutes</strong>.
                  </div>
-                 <div style="font-size:30px;font-weight:700;letter-spacing:8px;color:#C4430A;
-                             background:#FFF4EC;border-radius:10px;padding:16px;text-align:center">
-                   ${code}
+                 <div style="background:#F8FAFC;border:2px dashed #E8520A;border-radius:12px;
+                             padding:20px;text-align:center;margin-bottom:24px">
+                   <div style="font-family:'Courier New',monospace;font-size:36px;font-weight:800;
+                               color:#E8520A;letter-spacing:10px">${code}</div>
                  </div>
-                 <div style="font-size:12px;color:#7A8795;line-height:1.7;margin-top:20px">
+                 <div style="font-size:12px;color:#94A3B8;line-height:1.6">
                    If that was not you, your password may be known to somebody else.
                    Change it from the Dolluz portal and tell your Dolluz contact.
-                 </div>`
+                 </div>`,
+                "dChat Sign-in Code"
             ),
         }),
     },
@@ -220,18 +198,20 @@ const TEMPLATES = Object.freeze({
                 `If you did not try to sign in, ignore this email and tell your Dolluz contact.`,
             html: shell(
                 "Your sign-in code",
-                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                `<div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    Hi <strong>${firstName}</strong>, enter the code below to sign in to dChat.
                    It expires in <strong>${minutes} minutes</strong>.
                  </div>
-                 <div style="font-size:30px;font-weight:700;letter-spacing:8px;color:#C4430A;
-                             background:#FFF4EC;border-radius:10px;padding:16px;text-align:center">
-                   ${code}
+                 <div style="background:#F8FAFC;border:2px dashed #E8520A;border-radius:12px;
+                             padding:20px;text-align:center;margin-bottom:24px">
+                   <div style="font-family:'Courier New',monospace;font-size:36px;font-weight:800;
+                               color:#E8520A;letter-spacing:10px">${code}</div>
                  </div>
-                 <div style="font-size:12px;color:#7A8795;line-height:1.7;margin-top:20px">
+                 <div style="font-size:12px;color:#94A3B8;line-height:1.6">
                    If that was not you, somebody has your email address and is trying to reach
                    your workspace. Tell your Dolluz contact.
-                 </div>`
+                 </div>`,
+                "dChat Sign-in Code"
             ),
         }),
     },
@@ -260,7 +240,7 @@ const TEMPLATES = Object.freeze({
                 + `This email never carries what an escalation says.`,
             html: shell(
                 urgent ? "An urgent escalation" : "A new escalation",
-                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                `<div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    Hi <strong>${firstName}</strong>, <strong>${reference}</strong> has been
                    raised in dChat${urgent ? " and is marked <strong>urgent</strong>" : ""}.
                    Open dChat to read it and acknowledge it.
@@ -268,10 +248,11 @@ const TEMPLATES = Object.freeze({
                  <div style="text-align:center;margin:24px 0">
                    <a href="${appUrl}/escalations"
                       style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
-                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                             font-weight:800;font-size:14px;padding:14px 32px;border-radius:12px">
                      Open dChat
                    </a>
-                 </div>`
+                 </div>`,
+                "dChat Escalation Alert"
             ),
         }),
     },
@@ -314,17 +295,18 @@ const TEMPLATES = Object.freeze({
                 + `This email never carries what a task says.`,
             html: shell(
                 "An update on a task",
-                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                `<div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    Hi <strong>${firstName}</strong>, there is an update on
                    <strong>${reference}</strong> in dChat. Open dChat to read it.
                  </div>
                  <div style="text-align:center;margin:24px 0">
                    <a href="${appUrl}/tickets"
                       style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
-                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                             font-weight:800;font-size:14px;padding:14px 32px;border-radius:12px">
                      Open dChat
                    </a>
-                 </div>`
+                 </div>`,
+                "dChat Task Update"
             ),
         }),
     },
@@ -350,16 +332,17 @@ const TEMPLATES = Object.freeze({
                 + `This email never carries a message or who it is from.`,
             html: shell(
                 "You have an update in dChat",
-                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                `<div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    Hi <strong>${firstName}</strong>, you have an update waiting in dChat.
                  </div>
                  <div style="text-align:center;margin:24px 0">
                    <a href="${appUrl}/chats"
                       style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
-                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                             font-weight:800;font-size:14px;padding:14px 32px;border-radius:12px">
                      Open dChat
                    </a>
-                 </div>`
+                 </div>`,
+                "dChat Notification"
             ),
         }),
     },
@@ -388,24 +371,25 @@ const TEMPLATES = Object.freeze({
                 + `If you cannot get in, ask dAdmin support to check your dChat access.`,
             html: shell(
                 "dChat is open for you",
-                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                `<div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    Hi <strong>${firstName}</strong>, <strong>${inviterName}</strong> has turned
                    dChat on for you. It is the private chat Dolluz Corp uses with its clients.
                  </div>
-                 <div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                 <div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    Sign in with your work email and your usual dAdmin password, then the code
                    we email you. There is no separate dChat password.
                  </div>
                  <div style="text-align:center;margin:24px 0">
                    <a href="${appUrl}"
                       style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
-                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                             font-weight:800;font-size:14px;padding:14px 32px;border-radius:12px">
                      Open dChat
                    </a>
                  </div>
-                 <div style="font-size:12px;color:#7A8795;line-height:1.7">
+                 <div style="font-size:12px;color:#94A3B8;line-height:1.6">
                    If you cannot get in, ask dAdmin support to check your dChat access.
-                 </div>`
+                 </div>`,
+                "dChat Access"
             ),
         }),
     },
@@ -426,7 +410,7 @@ const TEMPLATES = Object.freeze({
                 + `If you were not expecting this, ignore this email and tell your Dolluz contact.`,
             html: shell(
                 "You have been invited to dChat",
-                `<div style="font-size:13px;color:#5E6B7A;line-height:1.7;margin-bottom:20px">
+                `<div style="font-size:13px;color:#64748B;line-height:1.6;margin-bottom:24px">
                    <strong>${inviterName}</strong> has invited you to the
                    <strong>${clientName}</strong> workspace on dChat, the private chat
                    Dolluz Corp uses with its clients.
@@ -434,15 +418,16 @@ const TEMPLATES = Object.freeze({
                  <div style="text-align:center;margin:24px 0">
                    <a href="${link}"
                       style="display:inline-block;background:#E8520A;color:#fff;text-decoration:none;
-                             font-weight:700;font-size:14px;padding:13px 30px;border-radius:9px">
+                             font-weight:800;font-size:14px;padding:14px 32px;border-radius:12px">
                      Join dChat
                    </a>
                  </div>
-                 <div style="font-size:12px;color:#7A8795;line-height:1.7">
+                 <div style="font-size:12px;color:#94A3B8;line-height:1.6">
                    The link stops working in <strong>${hours} hours</strong>. Ask whoever invited
                    you for a new one if that happens. If you were not expecting this, ignore this
                    email and tell your Dolluz contact.
-                 </div>`
+                 </div>`,
+                "dChat Invitation"
             ),
         }),
     },
@@ -519,9 +504,9 @@ async function sendOne(sg, to, built, replyTo) {
         subject: built.subject,
         text: built.text,
         html: built.html,
-        // Inline, so the header's cid: address resolves inside the
-        // message and nothing is fetched from us when it is opened.
-        ...(LOGO ? { attachments: logoAttachment() } : {}),
+        // NO ATTACHMENTS. The header is text, so there is no picture to
+        // carry, and nothing in a dChat email is ever fetched from us when
+        // it is opened.
     });
 }
 
@@ -544,13 +529,10 @@ async function viaFile(to, built, templateKey, why = "no SENDGRID_API_KEY") {
 
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     const file = path.join(dir, `${stamp}-${templateKey}.html`);
-    // A cid: address only resolves inside a real message, so a file
-    // opened in a browser would show a broken image where the logo is.
-    // For the local copy, and only for the local copy, it becomes the
-    // picture itself so the preview looks like the email will.
-    const forBrowser = LOGO
-        ? built.html.replace(`cid:${LOGO_CID}`, `data:image/png;base64,${LOGO}`)
-        : built.html;
+    // The same bytes that would have been sent. There is nothing to
+    // substitute any more: the header is text, so a file opened in a
+    // browser is exactly the email.
+    const forBrowser = built.html;
 
     fs.writeFileSync(
         file,
@@ -569,10 +551,8 @@ async function viaFile(to, built, templateKey, why = "no SENDGRID_API_KEY") {
 
 // ── SHOW IT BEFORE YOU SEND IT ───────────────────────────────────────────
 // The same build() the sender uses, with nothing queued, nothing recorded
-// and nothing leaving the building. The only difference is the logo: a
-// cid: address resolves inside a real message and shows as a broken image
-// in a browser, so for the preview, and only for the preview, the picture
-// is carried in the page itself.
+// and nothing leaving the building. The preview is the email, byte for
+// byte: there is no picture in it to stand in for.
 //
 // IT RENDERS, IT DOES NOT PROMISE. An invite link is a one-time credential
 // and this function will not mint one to put in a picture of an email: the
@@ -582,10 +562,7 @@ function renderTemplate({ template, vars = {} }) {
     const spec = TEMPLATES[template];
     if (!spec) throw new Error(`Unknown email template "${template}"`);
     const built = spec.build({ ...vars, appUrl: appUrl() });
-    const html = LOGO
-        ? built.html.replace(`cid:${LOGO_CID}`, `data:image/png;base64,${LOGO}`)
-        : built.html;
-    return { subject: built.subject, html, text: built.text };
+    return { subject: built.subject, html: built.html, text: built.text };
 }
 
 // ── EVERY EMAIL SAYS SO IN THE TERMINAL ──────────────────────────────────

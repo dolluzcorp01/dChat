@@ -165,44 +165,91 @@ test("favicon.ico really holds three sizes", () => {
     assert.deepEqual(widths, [16, 32, 48]);
 });
 
-test("the email logo is big enough to be a logo", () => {
-    // It was 30px against a 21px wordmark over an 11px line, and in a real
-    // inbox it read as a bullet point rather than a mark. Pavithran asked
-    // for it bigger on 28 December.
+// ── THE EMAIL HEADER IS WRITING, NOT A PICTURE ───────────────────────────
+//
+// It used to carry the Dolluz mark as an inline attachment. The mark went
+// on 30 December: an image in an email is never instant, several clients
+// hold pictures back until the reader presses "show pictures", and the
+// first thing anybody saw in a one-time code email was a grey box where a
+// logo was going to be. Every other dApp writes its header as text and
+// dChat now matches them. These three tests are what the old logo tests
+// became.
+
+test("no email of ours carries a picture at all", () => {
     const src = read("src/backend_routes/utils/mailer.js");
-    const tag = src.slice(src.indexOf("const logoTag ="), src.indexOf("const shell ="));
+    const shell = src.slice(src.indexOf("const shell ="), src.indexOf("const TEMPLATES"));
 
-    const attr = Number((tag.match(/width="(\d+)"/) || [])[1]);
-    const css = Number((tag.match(/width:(\d+)px/) || [])[1]);
-    assert.ok(attr >= 40, `the mark is ${attr}px and reads as a bullet point`);
-
-    // Outlook reads the attributes and ignores the style; some clients do
-    // the reverse. They have to say the same number or one of them
-    // stretches it.
-    assert.equal(attr, css, "the attribute and the style disagree about the size");
-    assert.match(tag, new RegExp(`height="${attr}"`), "the mark is not square");
+    // The markup, not the prose: the note above the shell explains what a
+    // cid: address was and why the mark went, and that sentence is not a
+    // picture.
+    assert.ok(!/<img/i.test(shell), "there is an image in the email header again");
+    assert.ok(!/src="cid:|src=\$\{/.test(src), "an email is carrying an attached picture again");
+    assert.ok(!/attachments:\s*\[|attachments: logoAttachment/.test(src),
+        "an email is being sent with an attachment");
 });
 
-test("the email logo is carried, never fetched", () => {
+test("and above all never a picture fetched from us", () => {
+    // A remote image means the reader's mail client asks our server for it
+    // the moment the email is opened, which is open tracking whether or not
+    // anybody meant it to be. This is the rule that must outlive the design.
     const src = read("src/backend_routes/utils/mailer.js");
-
-    // A cid: address resolves inside the message itself.
-    assert.ok(/src="cid:\$\{LOGO_CID\}"/.test(src));
-    assert.ok(/disposition: "inline"/.test(src));
-    // And nothing in the header asks our server for a picture, which is
-    // how open tracking happens whether or not anybody meant it to.
     const shell = src.slice(src.indexOf("const shell ="), src.indexOf("const TEMPLATES"));
+
     assert.ok(
         !/<img[^>]*src="https?:/.test(shell),
         "a remote image in an email tells us when it was opened"
     );
+    assert.ok(
+        !/background-image|url\(https?:/.test(shell),
+        "a background image is fetched exactly like any other picture"
+    );
 });
 
-test("the email logo is small enough to ride along", () => {
-    // It is attached to every single message, so the original's 137KB
-    // would be rude. The mark is sent at 64px.
-    const b = bytes("src/assets/img/dolluz-mark-email.png");
-    assert.ok(b.length < 20000, `the email mark is ${b.length} bytes`);
+test("the header still says who it is from, in words", () => {
+    // Taking the picture out must not leave an unbranded navy strip. The
+    // wordmark is the brand here: "Dolluz Corp." with the orange dot, over
+    // the app's name in small capitals, the same shape dAssist uses.
+    const src = read("src/backend_routes/utils/mailer.js");
+    const shell = src.slice(src.indexOf("const shell ="), src.indexOf("const TEMPLATES"));
+
+    assert.match(shell, /Dolluz Corp<span style="color:#E8520A">\.<\/span>/);
+    assert.match(shell, /text-transform:uppercase[^"]*">dChat</);
+    assert.match(shell, /background:#0D1B2A/, "the navy band has gone with the logo");
+});
+
+test("an email of ours is laid out like every other dApp email", () => {
+    // Pavithran, 30 December: taking the logo out was not the job. The job
+    // was for a dChat email to look like a dAssist one. These are the five
+    // measurements that carry that look, copied from dAssist's own one-time
+    // code email, and a drift in any of them is what this test is for.
+    const src = read("src/backend_routes/utils/mailer.js");
+    const shell = src.slice(src.indexOf("const shell ="), src.indexOf("const TEMPLATES"));
+
+    assert.match(shell, /background:#F0F4F8/, "the page behind the card is not the suite's");
+    assert.match(shell, /'DM Sans'/, "the suite's email face has gone");
+    assert.match(shell, /box-shadow:0 4px 24px rgba\(0,0,0,\.10\)/,
+        "the card is drawn with a border again instead of the suite's shadow");
+    assert.ok(!/border:1px solid/.test(shell), "the card has a border, which no other dApp email has");
+    assert.match(shell, /padding:32px 36px/, "the body padding is not the suite's");
+});
+
+test("the code sits in the dashed orange box, and the footer carries the contact", () => {
+    const src = read("src/backend_routes/utils/mailer.js");
+    const shell = src.slice(src.indexOf("const shell ="), src.indexOf("const TEMPLATES"));
+
+    // The code box: pale panel, dashed orange edge, monospace digits. Both
+    // sign-in templates use it, staff and client.
+    const boxes = src.match(/border:2px dashed #E8520A/g) || [];
+    assert.equal(boxes.length, 2, "a sign-in code is not in the suite's dashed box");
+    assert.equal((src.match(/'Courier New',monospace/g) || []).length, 2,
+        "the digits are not set in the suite's monospace face");
+
+    // The footer strip, which is where dAssist puts the contact address.
+    assert.match(shell, /background:#F8FAFC;padding:16px 36px;text-align:center/,
+        "the grey footer strip has gone");
+    assert.match(shell, /mailto:admin@dolluzcorp\.com/, "the footer no longer says who to ask");
+    // And the privacy sentence CLAUDE.md requires is still in it.
+    assert.match(shell, /never puts message text, file names or personal details/);
 });
 
 test("the tab title and the big dChat wordmark are untouched", () => {

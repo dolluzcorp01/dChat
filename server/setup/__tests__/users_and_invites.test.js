@@ -757,8 +757,13 @@ test("renderTemplate builds and does not send", () => {
     const fn = slice(mailer, "function renderTemplate", "\n}\n");
     assert.match(fn, /spec\.build/);
     assert.ok(!/queue\(|viaSendGrid|viaFile/.test(fn), "the preview path can send mail");
-    // The logo is a cid: in a real message and a broken image in a browser.
-    assert.match(fn, /data:image\/png;base64/);
+    // THE PREVIEW IS THE EMAIL, BYTE FOR BYTE. It used to swap the logo's
+    // cid: address for the picture itself, because a cid: only resolves
+    // inside a real message and would have shown as a broken image here.
+    // The header became writing on 30 December, so there is nothing left to
+    // stand in for and the preview hands back exactly what would be sent.
+    assert.match(fn, /html: built\.html/);
+    assert.ok(!/data:image/.test(fn), "the preview is doctoring the email again");
     assert.match(mailer, /module\.exports = \{ sendTemplate, renderTemplate/);
 });
 
