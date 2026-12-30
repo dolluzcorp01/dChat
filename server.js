@@ -41,7 +41,20 @@ const dadminAuth = require("./server/auth/dadmin");
 const deprAuth = require("./server/auth/depr");
 
 const app = express();
-const port = 4015;
+
+// PORT 4015, AND ONE EXCEPTION. The number is hardcoded like every other
+// dApp's, because .env carries the domain and not the local port. The
+// exception is the smoke suite, which stands a SECOND copy of this server
+// up on a spare port so it can run with no SendGrid key and read sign-in
+// codes off the disk, while the developer's own 4015 carries on sending
+// real mail. Nothing else sets this, and with it unset the port is 4015.
+const port = Number(process.env.DCHAT_PORT) || 4015;
+
+// AND THAT SECOND COPY MUST NOT SWEEP. The sweeps below send mail, post
+// held messages and write "we told them" marks, and two copies of this
+// server pointed at one database would do each of those twice. The copy
+// the smoke suite starts is told to leave them to the real one.
+const runSweeps = process.env.DCHAT_NO_SWEEPS !== "1";
 
 const isProd = process.env.NODE_ENV === "production";
 
@@ -597,7 +610,7 @@ app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 //
 // unref so this timer never holds the process open on its own: a server
 // waiting to shut down should not sit through six hours of nothing.
-{
+if (runSweeps) {
     const attempts = require("./src/backend_routes/utils/login_attempts");
     const sweep = () => attempts.prune().then((n) => {
         if (n) console.log(`🧹 pruned ${n} stale sign-in attempt rows`);
@@ -608,7 +621,7 @@ app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 
 // Files that were uploaded and never sent. Same shape, same reasoning; the
 // why is at the top of server/files/sweeper.js.
-{
+if (runSweeps) {
     const uploads = require("./server/files/sweeper");
     const sweep = () => uploads.sweep().then((n) => {
         if (n) console.log(`🧹 removed ${n} uploaded files that were never sent`);
@@ -628,7 +641,7 @@ app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 // still somebody's to finish. It writes one column, the mark that says the
 // telling has been done, and the why is at the top of
 // server/tickets/overdue.js.
-{
+if (runSweeps) {
     const overdue = require("./server/tickets/overdue");
     const sweep = () => overdue.sweep().then((n) => {
         if (n) console.log(`⏰ told the people on ${n} task(s) that the ETA has passed`);
@@ -656,7 +669,7 @@ app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 // pass between the writing and the sending, and a message written in
 // January must not arrive in March for somebody the sender is no longer
 // allowed to talk to. See server/scheduled/sweeper.js.
-{
+if (runSweeps) {
     const later = require("./server/scheduled/sweeper");
     later.start({
         onSent: (n) => console.log(`📮 sent ${n} message(s) that were waiting for their time`),
@@ -676,7 +689,7 @@ app.use("/api/v1/files", require("./src/backend_routes/Files_server"));
 // THE EMAIL CARRIES NOTHING but "you have an update, open dChat", and the
 // mark handover 031 added is what stops it being sent twice. See
 // server/scheduled/unread.js.
-{
+if (runSweeps) {
     const quiet = require("./server/scheduled/unread");
     const sweep = () => quiet.sweep().then((n) => {
         if (n) console.log(`📬 told ${n} person(s) about something unread`);

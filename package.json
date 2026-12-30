@@ -42,6 +42,7 @@
     "eject": "react-scripts eject",
     "test:smoke": "playwright test",
     "smoke:serve": "node e2e/serve-build.js",
+    "smoke:set-client-password": "node scripts/set-smoke-client-password.js",
     "test:smoke:fast": "node e2e/run-fast.js",
     "brand": "node scripts/make-brand-assets.js",
     "shots": "node e2e/shots.js",

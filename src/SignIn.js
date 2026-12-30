@@ -628,7 +628,7 @@ export default function SignIn() {
                                     />
                                     <span>
                                         Do not ask for a code again for {trustDays} days.
-                                        This applies to any browser you sign in from, not just this one.
+                                        This browser only. Other browsers and devices still ask for a code.
                                     </span>
                                 </label>
                             )}

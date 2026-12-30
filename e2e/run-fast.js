@@ -22,7 +22,12 @@ const env = { ...process.env };
 // where one process serves both. Here the bundle is on its own port and the
 // API is on 4015, so it has to be said out loud or every request would go
 // to the static server and come back as the page itself.
-env.REACT_APP_API = env.REACT_APP_API || "http://localhost:4015";
+// AND IT IS NOT 4015. The suite stands up its own copy of the API, on a
+// spare port, with no SendGrid key so the sign-in codes are written to
+// .mail-dev where the suite can read them. The developer's own server on
+// 4015 is left alone and keeps sending real mail. See e2e/serve-api.js.
+env.SMOKE_API_PORT = env.SMOKE_API_PORT || "4115";
+env.REACT_APP_API = env.REACT_APP_API || `http://localhost:${env.SMOKE_API_PORT}`;
 
 if (!process.env.SMOKE_SKIP_BUILD) {
     const built = spawnSync(NPX, ["react-scripts", "build"], {

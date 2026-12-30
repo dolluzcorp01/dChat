@@ -5,14 +5,26 @@
 // for a 300MB download to run the basics, and the browser people actually
 // use is the one worth checking in.
 //
-// IT STARTS NOTHING. The front end on 3000 and the API on 4015 are already
-// running while anybody is working, and a test run that started a second
-// copy of either would fight the first for the port. If they are not up,
-// the first check says so in one line instead of failing twenty times.
+// IT STARTS NOTHING OF THE DEVELOPER'S. The front end on 3000 and the API
+// on 4015 are already running while anybody is working, and a test run
+// that started a second copy of either would fight the first for the port.
+// If they are not up, the first check says so in one line instead of
+// failing twenty times.
+//
+// THE FAST RUNNER IS THE EXCEPTION AND IT USES ITS OWN PORTS. It serves
+// the built bundle on 3100 and stands a second copy of the API on 4115,
+// with no SendGrid key so the sign-in codes land in .mail-dev where the
+// suite can read them. Both are started here and both are stopped when
+// the run ends. 3000 and 4015 are never touched.
 
 const { defineConfig } = require("@playwright/test");
 
 const FRONT = process.env.SMOKE_URL || "http://localhost:3000";
+
+// The suite's own API, when the fast runner asks for one. Not 4015: see
+// the note above and e2e/serve-api.js.
+const API = (process.env.REACT_APP_API || "").trim()
+    || `http://localhost:${process.env.SMOKE_API_PORT || 4115}`;
 
 // A number from the environment, or the default. Written out rather than
 // read inline so a typo in a variable name cannot quietly turn a guard off.
@@ -63,12 +75,25 @@ module.exports = defineConfig({
     // static server, waits for it, and stops it at the end. It is never the
     // developer's own 3000 or 4015: see e2e/serve-build.js.
     webServer: process.env.SMOKE_BUILD
-        ? {
-            command: "node e2e/serve-build.js",
-            url: FRONT,
-            reuseExistingServer: true,
-            timeout: 30000,
-        }
+        ? [
+            {
+                command: "node e2e/serve-build.js",
+                url: FRONT,
+                reuseExistingServer: true,
+                timeout: 30000,
+            },
+            {
+                command: "node e2e/serve-api.js",
+                url: `${API}/api/health`,
+                // NEVER REUSE THIS ONE. Something already answering on this
+                // port is not known to be a copy with the key unset, and the
+                // whole point of it is what it is missing.
+                reuseExistingServer: false,
+                timeout: 30000,
+                stdout: "pipe",
+                stderr: "pipe",
+            },
+        ]
         : undefined,
 
     use: {
