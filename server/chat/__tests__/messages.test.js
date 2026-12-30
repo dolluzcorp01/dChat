@@ -828,6 +828,30 @@ test("the read pointer only ever moves forward", async () => {
     assert.equal(Number(row.last_read_message_id), 7004, "a late request dragged the read pointer back");
 });
 
+test("an id the server cannot read is refused, and says what is missing", async () => {
+    // THE OTHER HALF OF A REAL 400. The chat screen drew an optimistic copy
+    // of a message being sent, with an id of "pending-<nonce>", and the read
+    // marker sent that id. This is what came back, twice a send, into a log
+    // nobody was reading: the screen swallows a failed read marker on
+    // purpose. The screen was fixed; this pins the answer, because a route
+    // that quietly accepted a word where an id belongs would move somebody's
+    // read pointer to nowhere.
+    const r = await withServer(async (base) => {
+        const mine = as(base, "TEST_EMP1");
+        return {
+            pending: await mine("POST", "/conversations/1001/messages/read",
+                { last_message_id: "pending-ab12cd" }),
+            missing: await mine("POST", "/conversations/1001/messages/read", {}),
+            zero: await mine("POST", "/conversations/1001/messages/read", { last_message_id: 0 }),
+        };
+    });
+
+    for (const [which, answer] of Object.entries(r)) {
+        assert.equal(answer.status, 400, `a ${which} id was not refused`);
+        assert.match(answer.body.message, /which message you have read up to/i);
+    }
+});
+
 // ── Reactions, pins and saves ────────────────────────────────────────────
 
 test("a reaction toggles rather than stacking up", async () => {

@@ -46,6 +46,7 @@ import ConversationList from "./ConversationList";
 import MessageList from "./MessageList";
 import Composer from "./Composer";
 import { planAttach } from "./uploadQueue";
+import { newestStoredId } from "./newestStoredId";
 import { unreadChanged } from "./useUnread";
 import { clock, dayShort } from "../utils/when";
 import NewConversation from "./NewConversation";
@@ -318,10 +319,29 @@ export default function Chats() {
     // Only what has actually been looked at, and only forward. The server
     // refuses to move the pointer backwards, so a late answer from a tab that
     // was behind cannot make read messages unread again.
+    //
+    // ONLY A MESSAGE THE SERVER HAS. The newest row on screen is not always
+    // a stored message: the moment you press Send, an optimistic copy is
+    // drawn with an id of "pending-<nonce>" so there is something to look at
+    // before the server answers. This read marker sent that id, the server
+    // could not read a number out of it, and every send answered 400 with
+    // "Say which message you have read up to." Nothing broke on screen,
+    // because a failed read marker is swallowed on purpose, so it sat in the
+    // log instead. A message that failed to send keeps its pending id for
+    // good, which is how one bad send turned into a 400 on every send after
+    // it.
+    //
+    // So the pointer is moved to the newest message that HAS a stored id,
+    // and if there is none yet, nothing is sent at all. The next arrival
+    // moves it, because this runs again whenever the list changes. The
+    // choosing is in newestStoredId.js, with its own tests.
     const lastReadRef = useRef(null);
     useEffect(() => {
         if (!open || !open.is_member || messages.length === 0) return;
-        const newest = messages[messages.length - 1].message_id;
+
+        const newest = newestStoredId(messages);
+        if (newest === null) return;
+
         if (lastReadRef.current === newest) return;
         lastReadRef.current = newest;
 
