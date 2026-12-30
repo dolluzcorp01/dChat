@@ -619,6 +619,51 @@ test("the settings contract was honoured: the escalation keys that are left are 
     }
 });
 
+test("nothing anywhere reads group_member_limit, and no handover brings it back", () => {
+    // SIR OVERRULED THE SCREEN. F1 page 3 says "Up to 12 people per group";
+    // his written instruction says there is no limit, and the written
+    // instruction wins. The two reads were taken out when that was decided.
+    //
+    // Handover 007 seeds the row, and re-running 007 after the database was
+    // emptied put a group_member_limit of 12 back into the table on
+    // 29 December. That is harmless exactly as long as this stays true, so
+    // it is worth a test rather than a memory: a seed row nobody reads is
+    // untidy, a seed row something starts reading is a limit nobody asked
+    // for, appearing out of a cleanup.
+    const root = path.join(__dirname, "..", "..", "..");
+    const look = [
+        "src/backend_routes",
+        "src/chat",
+        "src/people",
+        "src/tickets",
+        "server",
+    ];
+
+    const guilty = [];
+    const walk = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            const full = path.join(dir, entry.name);
+            if (entry.isDirectory()) {
+                if (entry.name === "__tests__" || entry.name === "node_modules") continue;
+                walk(full);
+            } else if (entry.name.endsWith(".js") && !entry.name.endsWith(".test.js")) {
+                const src = fs.readFileSync(full, "utf8");
+                // settings.js itself holds the default and the label, which
+                // is where they belong; what matters is that nobody ASKS.
+                if (/getSetting\(\s*["'`]group_member_limit/.test(src)
+                    || /settingsFor\([^)]*group_member_limit/.test(src)) {
+                    guilty.push(path.relative(root, full));
+                }
+            }
+        }
+    };
+    for (const where of look) walk(path.join(root, where));
+
+    assert.deepEqual(guilty, [],
+        `a group member limit is being read again, in: ${guilty.join(", ")}. `
+        + "There is no limit on a group. Take the read out rather than the test.");
+});
+
 // ── Where it was raised, in enough pieces to make a true sentence ────────
 //
 // The screen used to say "You raised it in Team meeting" for an escalation

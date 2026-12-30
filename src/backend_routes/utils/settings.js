@@ -198,10 +198,14 @@ const NOT_YET_IN_FORCE = new Set([
     // it, which is the contract above. The rail reads it when it decides
     // whether to draw the Mailbox item and where that item points, so the
     // Settings screen no longer marks it as not yet in force.
-    // group_member_limit came OUT of this list in the same change that
-    // started reading it, which is the contract the note above describes.
-    // Conversations read it when a group chat is created and when somebody
-    // is added to one, so the Settings screen no longer marks it.
+    // group_member_limit IS NOT IN THIS LIST AND NOTHING READS IT EITHER,
+    // which is the one place the contract above is bent, knowingly. It came
+    // out of the list when conversations started reading it, and the two
+    // reads were taken out again when sir overruled the screen's "Up to 12
+    // people per group" in writing. It is not waiting for a feature, so
+    // "not yet in force" would be the wrong words for it: there is no
+    // limit and there is not going to be one. See the note beside its
+    // label further down, and the test that keeps it unread.
     // virus_scan_enabled is NOT in this list. It is read, and the answer is
     // no: it stays off until the server has the memory for a scanner, which
     // is a standing rule rather than a thing waiting to be built. The frozen
