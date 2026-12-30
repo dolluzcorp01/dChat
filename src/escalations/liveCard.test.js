@@ -12,7 +12,10 @@ import { render, screen, waitFor, act } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 
 jest.mock("../api", () => ({ api: { get: jest.fn(), post: jest.fn(), del: jest.fn() } }));
-jest.mock("../realtime", () => ({ getSocket: jest.fn() }));
+// onSetupChanged is part of this module now: the recipient list on the
+// Raise form re-reads when an Admin changes it. Nothing here uses it,
+// so it hands back the unsubscribe an effect expects and does no more.
+jest.mock("../realtime", () => ({ getSocket: jest.fn(), onSetupChanged: () => () => {} }));
 jest.mock("../session", () => ({ useSession: () => ({ data: { viewer: { kind: "client" } } }) }));
 
 const { api } = require("../api");

@@ -54,6 +54,28 @@ function toMembers(memberKeys, event, payload) {
     return true;
 }
 
+// EVERYBODY CONNECTED, AND ONLY FOR NEWS THAT CARRIES NO ANSWER.
+//
+// The two helpers above address a room that was built from a checked
+// right to be in it. This one does not, so it is allowed exactly one
+// kind of payload: a word saying that something an admin controls has
+// moved, with no detail of what it moved to. Every browser then asks the
+// server, and the server gives each of them their own scoped answer.
+//
+// WHY THAT IS SAFE AND A FANOUT WITH DETAIL IN IT WOULD NOT BE. "The
+// invite list changed" tells a client nothing they could not have
+// guessed; the list itself would tell them a great deal. The screens
+// that listen are the admin screens, and a browser with no such screen
+// open does nothing with it at all.
+//
+// It is the same shape session:settings has always had, which is why
+// that one now comes through here rather than reaching for io itself.
+function toEveryone(event, payload) {
+    if (!attached) return false;
+    attached.io.emit(event, payload);
+    return true;
+}
+
 // Every connection one person has, told why and then closed. Used by the
 // sign-out, which must not leave a socket listening in another tab after
 // the token behind it has been cut. The sweep would catch it inside a
@@ -98,4 +120,6 @@ function endFor(memberKey, message, only = null) {
     return true;
 }
 
-module.exports = { set, toTeam, toMembers, endFor, isAttached: () => Boolean(attached) };
+module.exports = {
+    set, toTeam, toMembers, toEveryone, endFor, isAttached: () => Boolean(attached),
+};

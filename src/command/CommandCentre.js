@@ -23,6 +23,8 @@ import {
     FiAlertTriangle, FiDownload, FiExternalLink, FiRefreshCw,
 } from "react-icons/fi";
 import { api } from "../api";
+import { onSetupChanged } from "../realtime";
+import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import useExport from "../utils/useExport";
 import Dropdown from "../chat/Dropdown";
 import DateField from "../utils/DateField";
@@ -129,6 +131,13 @@ function Overview({ params, change }) {
         const t = setInterval(load, 30000);
         return () => clearInterval(t);
     }, [load]);
+
+    // AND AT ONCE WHEN ANOTHER ADMIN CHANGES SOMETHING. The poll above is
+    // for numbers that drift; this is for the ones that jump, and waiting
+    // half a minute to see your colleague's change is how two admins end
+    // up making it twice.
+    useEffect(() => onSetupChanged(null, load), [load]);
+    useRefetchOnFocus(() => load());
 
     if (trouble) return <p className="dz-cc-trouble" role="status">{trouble}</p>;
     if (!state) return <p className="dz-cc-empty">Loading.</p>;
@@ -403,6 +412,11 @@ function Audit() {
     }, [action, from, to, hideTest]);
 
     useEffect(() => { load(); }, [load]);
+
+    // The trail is where every admin action lands, so an action by anybody
+    // else belongs at the top of it without a reload.
+    useEffect(() => onSetupChanged(null, load), [load]);
+    useRefetchOnFocus(() => load());
 
     const options = [{ value: "", label: "Every action" },
         ...((state && state.actions) || [])];

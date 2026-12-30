@@ -22,6 +22,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { FiX, FiMail } from "react-icons/fi";
 
 import { api } from "../api";
+import { onSetupChanged } from "../realtime";
 
 // One address at a time, the same splitting a person expects: comma, space,
 // semicolon or a new line all end an address.
@@ -67,6 +68,12 @@ export default function InvitePeople({ teamId, onClose }) {
     }, [teamId]);
 
     useEffect(() => { load(); }, [load]);
+
+    // An admin invited, revoked or blocked somebody while this dialog sat
+    // open. Re-read rather than patch: whether an address may be invited
+    // is the server's answer, and a dialog offering to invite somebody who
+    // has just been blocked is a refusal waiting to happen.
+    useEffect(() => onSetupChanged("invites", load), [load]);
 
     const domains = useMemo(() => (state && state.domains) || [], [state]);
 

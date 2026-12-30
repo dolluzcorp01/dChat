@@ -22,6 +22,7 @@ import React, {
 } from "react";
 import { api, setSessionEndedHandler } from "./api";
 import { connectRealtime, disconnectRealtime } from "./realtime";
+import useRefetchOnFocus from "./utils/useRefetchOnFocus";
 
 const SessionContext = createContext(null);
 
@@ -82,6 +83,14 @@ export function SessionProvider({ children }) {
             // rail redrawn this way and a rail drawn on a fresh sign-in
             // cannot end up different.
             onSettings: () => { load(); },
+            // A team was renamed, archived, reopened or deleted. The
+            // workspace names in the rail and the Team filter come from
+            // here, so this screen is as stale as the chat list is.
+            onTeamChanged: () => { load(); },
+            // A tile was granted or taken away in Access Center. The Apps
+            // rail item and the tiles themselves are part of this answer,
+            // so the same call redraws both.
+            onApps: () => { load(); },
         });
 
         return () => disconnectRealtime();
@@ -90,6 +99,15 @@ export function SessionProvider({ children }) {
         // notice, which is a reconnect storm waiting to happen.
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [state.status]);
+
+    // THE BACKUP, for an event that never arrived: a laptop that was
+    // asleep, a socket that had dropped, a tab a phone put to sleep. See
+    // utils/useRefetchOnFocus. Throttled, and it never runs while the tab
+    // is hidden.
+    useRefetchOnFocus(() => {
+        if (state.status !== "in") return undefined;
+        return load();
+    });
 
     const signOut = useCallback(async () => {
         try {

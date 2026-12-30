@@ -33,7 +33,9 @@ function deviceZoneName() {
     }
 }
 
-export function connectRealtime({ onEnded, onTeams, onSettings } = {}) {
+export function connectRealtime({
+    onEnded, onTeams, onSettings, onTeamChanged, onApps,
+} = {}) {
     if (socket) return socket;
 
     socket = io(API_BASE, {
@@ -86,6 +88,34 @@ export function connectRealtime({ onEnded, onTeams, onSettings } = {}) {
         if (onSettings) onSettings((payload && payload.what) || "");
     });
 
+    // A TEAM CHANGED IN dAdmin: renamed, archived, reopened, deleted, or
+    // the Include leadership switch moved. Sent to the team's own room,
+    // so only people in that team hear it.
+    //
+    // Like the two above, it carries no answer. The word in it says what
+    // sort of change it was and nothing more; the browser asks the server
+    // what it may see now and redraws from that.
+    socket.on("team:changed", (payload) => {
+        if (onTeamChanged) onTeamChanged(payload || {});
+    });
+
+    // WHICH APPS THIS PERSON MAY OPEN HAS MOVED. Access Center is a dAdmin
+    // page that never calls dChat, so there is no save here to hang this
+    // on: the sweep notices it and says so. Same rule as the rest, no
+    // answer in the payload, the browser asks who it is again.
+    socket.on("session:apps", () => {
+        if (onApps) onApps();
+    });
+
+    // SOMETHING AN ADMIN CONTROLS HAS MOVED: the invite list, a blocked
+    // address, who escalations may be sent to, a setting. Sent to every
+    // connection, because none of those belongs to one team or one person.
+    //
+    // IT IS ONE WORD AND NOTHING ELSE, so a browser with no admin screen
+    // open does nothing with it. Screens subscribe with onSetupChanged
+    // below rather than through the session, because each of them re-reads
+    // its own list and the session has none of them.
+
     // The handshake itself was refused. Same situation as above, reached a
     // different way: a tab that was asleep when the account was switched off
     // wakes up and is turned away at the door.
@@ -101,6 +131,33 @@ export function connectRealtime({ onEnded, onTeams, onSettings } = {}) {
     });
 
     return socket;
+}
+
+// SCREENS THAT LISTEN FOR AN ADMIN CHANGE, in one place.
+//
+// A screen calls this in an effect and calls the returned function when it
+// unmounts. It is a thin wrapper over the socket rather than anything
+// clever: the point of having it is that the event name and the shape of
+// the payload are written once, so four screens cannot drift apart on what
+// "invites" means.
+//
+// `want` is the word to listen for, or nothing for all of them. The handler
+// is called with no arguments on purpose: there is nothing in the payload
+// worth passing on, and a screen that received one might be tempted to draw
+// from it.
+export function onSetupChanged(want, handler) {
+    if (!socket || typeof handler !== "function") return () => {};
+
+    const listener = (payload) => {
+        const what = (payload && payload.what) || "";
+        if (want && what !== want) return;
+        handler();
+    };
+
+    socket.on("setup:changed", listener);
+    return () => {
+        if (socket) socket.off("setup:changed", listener);
+    };
 }
 
 // The one open connection, for a screen that wants to listen to it.

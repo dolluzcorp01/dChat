@@ -30,6 +30,7 @@ import {
 import { api } from "../api";
 import Avatar from "../chat/Avatar";
 import { getSocket } from "../realtime";
+import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import { useSession } from "../session";
 import { dzConfirm } from "../ui/Confirm";
 import "./People.css";
@@ -194,6 +195,27 @@ export default function People() {
         socket.on("presence:changed", onPresence);
         return () => { socket.off("presence:changed", onPresence); };
     }, []);
+
+    // ── SOMEBODY JOINED OR LEFT A TEAM ───────────────────────────────────
+    //
+    //  A dot is patched in place above because it moves all day. An
+    //  arrival or a departure is rare and changes the shape of the list,
+    //  so the whole roster is re-read instead: the server decides who is
+    //  on it, as it always does, and nothing here works out who to add.
+    //
+    //  THE EVENT IS THE TEAM'S OWN, so somebody is only ever told about a
+    //  team they are in. A person who has just been removed is out of that
+    //  room before it is sent and hears nothing about the team they left.
+    useEffect(() => {
+        const socket = typeof getSocket === "function" ? getSocket() : null;
+        if (!socket || typeof socket.on !== "function") return undefined;
+        const onTeamChanged = () => { load(); };
+        socket.on("team:changed", onTeamChanged);
+        return () => { socket.off("team:changed", onTeamChanged); };
+    }, [load]);
+
+    // And the backup: a tab that was asleep when somebody joined.
+    useRefetchOnFocus(() => load());
 
     const save = useCallback(async (patch) => {
         setSaving(true);

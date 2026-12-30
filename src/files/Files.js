@@ -41,6 +41,8 @@ import FileTile from "./FileTile";
 import { typeLabel } from "./fileType";
 import "./Files.css";
 import { whenExact, clock, dayShort } from "../utils/when";
+import { getSocket } from "../realtime";
+import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 
 // Called "type" in the address, not "kind": a query parameter named kind
 // is banned across this repository, because that is the word for what a
@@ -145,6 +147,11 @@ export default function Files() {
         return room.kind === "dm" ? "Direct message" : "Group chat";
     }, [viewerKey]);
 
+    // Whether they have pressed Show more since the last fresh load. A ref
+    // rather than state: nothing on the screen depends on it, and it is
+    // read inside a socket handler that must not be rebuilt when it moves.
+    const paged = useRef(false);
+
     const address = useMemo(() => {
         const search = new URLSearchParams();
         if (q.trim()) search.set("q", q.trim());
@@ -154,8 +161,15 @@ export default function Files() {
     }, [q, type, chat]);
 
     // ── The page itself ──────────────────────────────────────────────────
-    const load = useCallback(async () => {
-        setLoading(true);
+    //
+    //  QUIET IS NOT THE SAME AS SILENT. `quiet` leaves the spinner alone
+    //  and leaves the list on the screen while the new one is fetched, for
+    //  the reloads nobody asked for: a file somebody else has just sent,
+    //  a message deleted out from under a row, coming back to the tab. A
+    //  list that blinks every time a colleague sends a picture is a list
+    //  people stop reading.
+    const load = useCallback(async (quiet = false) => {
+        if (!quiet) setLoading(true);
         setTrouble("");
         try {
             const answer = await api.get(`/api/v1/files?${address.toString()}`);
@@ -163,18 +177,56 @@ export default function Files() {
             setMore(Boolean(answer.has_more));
             setCursor(answer.next_before || null);
         } catch (e) {
+            // A QUIET RELOAD THAT FAILED SAYS NOTHING AND KEEPS THE LIST.
+            // Nobody asked for it, so nobody is waiting for an answer, and
+            // emptying the screen because a background fetch lost its
+            // connection would be the worst of both.
+            if (quiet) return;
             setTrouble(e.message);
             setFiles([]);
             setMore(false);
         } finally {
-            setLoading(false);
+            if (!quiet) setLoading(false);
         }
     }, [address]);
 
-    useEffect(() => { load(); }, [load]);
+    useEffect(() => { paged.current = false; load(); }, [load]);
+
+    // ── Live, while the page sits open ───────────────────────────────────
+    //
+    //  A file arrives here by being sent in a chat and leaves by its
+    //  message being deleted, so there is no file event to listen for and
+    //  none is invented: the message events this person is already allowed
+    //  to receive are exactly the right signal. They are scoped on the
+    //  server to the conversations they may read, so a file from a team
+    //  they are not in cannot reach this screen even as a nudge to reload.
+    //
+    //  NOT WHILE THEY ARE DEEP IN THE LIST. Somebody who has pressed Show
+    //  more three times is reading, and snapping them back to the first
+    //  page because a colleague sent a picture would lose their place.
+    //  They catch up on the next filter change or when the tab comes back.
+    useEffect(() => {
+        const socket = getSocket();
+        if (!socket) return undefined;
+
+        const catchUp = () => { if (!paged.current) load(true); };
+
+        socket.on("message:new", catchUp);
+        socket.on("message:updated", catchUp);
+        socket.on("message:deleted", catchUp);
+        return () => {
+            socket.off("message:new", catchUp);
+            socket.off("message:updated", catchUp);
+            socket.off("message:deleted", catchUp);
+        };
+    }, [load]);
+
+    // And the backup, for a tab that was asleep or a socket that dropped.
+    useRefetchOnFocus(() => { if (!paged.current) load(true); });
 
     async function showMore() {
         if (!cursor || adding) return;
+        paged.current = true;
         setAdding(true);
         try {
             const search = new URLSearchParams(address);

@@ -25,7 +25,8 @@ import {
 } from "react-icons/fi";
 import { api } from "../api";
 import { useSession } from "../session";
-import { getSocket } from "../realtime";
+import { getSocket, onSetupChanged } from "../realtime";
+import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import Dropdown from "../chat/Dropdown";
 import "./Escalations.css";
 import { whenExact } from "../utils/when";
@@ -110,6 +111,10 @@ export default function Escalations() {
     }, [status]);
 
     useEffect(() => { load(); }, [load]);
+
+    // The backup, for a tab that was asleep or a socket that dropped while
+    // the laptop had its lid shut.
+    useRefetchOnFocus(() => load());
 
     // Something moved. The server is the only thing that knows what the new
     // state is, so the event is a nudge to ask rather than a payload to
@@ -792,6 +797,21 @@ function RaiseForm({ viewer, onDone }) {
     const titleRef = useRef(null);
     const confirmRef = useRef(null);
 
+    // WHO MAY BE SENT AN ESCALATION, read once when the form opens and
+    // again whenever an Admin changes the list. A form left open while
+    // somebody is added would otherwise offer yesterday's list, and the
+    // person it leaves out is the person it was opened to reach.
+    const loadRecipients = useCallback(() => {
+        api.get("/api/v1/escalations/recipients")
+            .then((answer) => {
+                setRecipients(answer.recipients || []);
+                setAlways(answer.always || []);
+            })
+            .catch(() => { setRecipients([]); setAlways([]); });
+    }, []);
+
+    useEffect(() => onSetupChanged("escalation-recipients", loadRecipients), [loadRecipients]);
+
     useEffect(() => {
         api.get("/api/v1/workspaces")
             .then((answer) => {
@@ -805,14 +825,9 @@ function RaiseForm({ viewer, onDone }) {
         // whatever arrives, so the escalation still reaches somebody and the
         // only thing lost is the chance to add anybody else. Said on screen
         // rather than silently.
-        api.get("/api/v1/escalations/recipients")
-            .then((answer) => {
-                setRecipients(answer.recipients || []);
-                setAlways(answer.always || []);
-            })
-            .catch(() => { setRecipients([]); setAlways([]); });
+        loadRecipients();
         if (titleRef.current) titleRef.current.focus();
-    }, []);
+    }, [loadRecipients]);
 
     // EVERY RESOURCE THIS PERSON MAY CHAT WITH, not one team's worth. A
     // resource escalation is about named people, so the form does not ask

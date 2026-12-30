@@ -15,7 +15,9 @@ jest.mock("../api", () => ({
     api: { get: jest.fn(), post: jest.fn() },
     downloadFile: jest.fn(),
 }));
-jest.mock("../realtime", () => ({ getSocket: () => null }));
+// onSetupChanged keeps the command centre in step with other admins.
+// Not what this file is about, so it subscribes to nothing.
+jest.mock("../realtime", () => ({ getSocket: () => null, onSetupChanged: () => () => {} }));
 
 const { api, downloadFile } = require("../api");
 

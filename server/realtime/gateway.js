@@ -58,6 +58,7 @@ const conv = require("../../src/backend_routes/utils/conversations");
 const { sameTeams } = require("../../src/backend_routes/utils/teams");
 const { getSetting } = require("../../src/backend_routes/utils/settings");
 const personPref = require("../../src/backend_routes/utils/person_pref");
+const launcher = require("../../src/backend_routes/utils/launcher");
 
 const isProd = () => process.env.NODE_ENV === "production";
 
@@ -490,12 +491,64 @@ function attach(httpServer, options = {}) {
     let stopped = false;
     let running = false;
 
+    // ── WHICH APPS THIS PERSON MAY OPEN ──────────────────────────────────
+    //
+    //  The Apps rail item and the tiles behind it come from Access Center,
+    //  which is dAdmin's own grid and is written in dAdmin's own database
+    //  by a page that never calls dChat. There is no route here to hang an
+    //  event on, so this is the one thing in rounds 1 to 3 that is noticed
+    //  rather than announced: the sweep already re-reads every connection,
+    //  so it reads the tile list at the same time and says so when it moves.
+    //
+    //  WHAT IT COSTS. One small read per signed-in employee per sweep, and
+    //  once per person however many tabs they have open, because the answer
+    //  is cached for the length of the sweep. Clients have no Access Center
+    //  row and are skipped entirely.
+    //
+    //  THE EVENT CARRIES NO ANSWER, like every other one: the browser asks
+    //  who it is again and redraws the rail from that. A payload with the
+    //  tiles in it would be this file deciding what somebody may open, and
+    //  that decision belongs to the launcher and to nothing else.
+    const readTiles = options.readTiles || ((actor) => launcher.tilesFor(actor));
+
+    const tileSignature = (tiles) => (tiles || [])
+        .map((t) => `${t.app}${t.maintenance ? "!" : ""}`)
+        .join(",");
+
+    async function checkTiles(socket, cache) {
+        const actor = socket.data.actor;
+        if (!actor || actor.kind === "client") return;
+
+        const key = conv.memberKeyOf(actor);
+        let signature = cache.get(key);
+        if (signature === undefined) {
+            signature = tileSignature(await readTiles(actor));
+            cache.set(key, signature);
+        }
+
+        // The first sweep only learns it. Emitting then would tell every
+        // browser its apps had changed a minute after it signed in, when
+        // nothing had.
+        if (socket.data.tileSig === undefined) {
+            socket.data.tileSig = signature;
+            return;
+        }
+        if (socket.data.tileSig === signature) return;
+
+        socket.data.tileSig = signature;
+        socket.emit("session:apps", { reason: "access" });
+    }
+
     async function sweep() {
         // Never two at once. If the directory is slow, overlapping sweeps
         // would multiply the queries at exactly the moment it can least
         // afford them.
         if (running || stopped) return;
         running = true;
+
+        // One answer per person for the length of this sweep, so three tabs
+        // are one read rather than three.
+        const tiles = new Map();
 
         try {
             const sockets = Array.from(io.sockets.sockets.values());
@@ -519,6 +572,14 @@ function attach(httpServer, options = {}) {
                 }
 
                 applyDecision(socket, decision);
+
+                // Never a reason to fail a sweep: the sweep's job is access
+                // and this is a rail item.
+                try {
+                    await checkTiles(socket, tiles);
+                } catch (err) {
+                    console.error("sweep could not read somebody's apps:", err.message);
+                }
             }
         } finally {
             running = false;
@@ -614,7 +675,35 @@ function attach(httpServer, options = {}) {
     // An older test injects readMailbox and knows about one setting only.
     // It keeps working, and watches that one, rather than being handed a
     // second key it would answer for the real database.
-    const ALL = ["mailbox_url", "message_max_chars", "message_edit_window_hours"];
+    // EVERY KEY A SCREEN READS, not only the three that had already caught
+    // somebody out. The rule for what belongs here: if changing it in
+    // dAdmin changes what a browser draws, offers or refuses, it is
+    // watched. If it only changes what the SERVER does - the sweep
+    // interval, how long a token lives, whether a file is scanned - it is
+    // not, because no open screen is wrong until it asks again anyway.
+    //
+    //   mailbox_url ................ the rail item, and where it goes
+    //   message_max_chars .......... the composer's counter and its refusal
+    //   message_edit_window_hours .. whether Edit is offered on a message
+    //   allow_delete_own ........... whether Delete is offered
+    //   max_file_mb ................ what the upload box says and refuses
+    //   max_files_per_message ...... the same, by count
+    //   allowed_file_types ......... which files the picker accepts
+    //   away_after_minutes ......... when a dot turns to Away
+    //
+    // A BOX THAT DISAGREES WITH THE SERVER ABOUT WHAT IT WILL ACCEPT IS
+    // WORSE THAN NO BOX AT ALL, which is the whole reason this list exists.
+    const ALL = [
+        "mailbox_url",
+        "message_max_chars",
+        "message_edit_window_hours",
+        "allow_delete_own",
+        "max_file_mb",
+        "max_files_per_message",
+        "allowed_file_types",
+        "away_after_minutes",
+    ];
+    const FILE_KEYS = ["max_file_mb", "max_files_per_message", "allowed_file_types"];
     const readSetting = options.readSetting
         || (options.readMailbox ? () => options.readMailbox() : (k) => getSetting(k));
     const WATCHED = options.readSetting || !options.readMailbox ? ALL : ["mailbox_url"];
@@ -635,9 +724,13 @@ function attach(httpServer, options = {}) {
                 const moved = WATCHED.filter((key) => now[key] !== lastSettings[key]);
                 lastSettings = now;
                 if (moved.length) {
-                    io.emit("session:settings", {
-                        what: moved.includes("mailbox_url") ? "mailbox" : "limits",
-                    });
+                    // ONE WORD, AND IT IS STILL NOT THE ANSWER. The browser
+                    // asks who it is again and redraws from that; the word
+                    // only tells a screen whether it is worth asking.
+                    let what = "limits";
+                    if (moved.includes("mailbox_url")) what = "mailbox";
+                    else if (moved.every((k) => FILE_KEYS.includes(k))) what = "files";
+                    io.emit("session:settings", { what });
                 }
             }
         } catch (e) {

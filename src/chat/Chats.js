@@ -41,6 +41,7 @@ import {
 import { api, uploadFiles } from "../api";
 import { useSession } from "../session";
 import { getSocket } from "../realtime";
+import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import Avatar from "./Avatar";
 import ConversationList from "./ConversationList";
 import MessageList from "./MessageList";
@@ -360,6 +361,14 @@ export default function Chats() {
             .catch(() => { /* a failed read marker is not worth interrupting anybody */ });
     }, [open, messages]);
 
+    // Which team the open room belongs to, kept in a ref so the socket
+    // handlers can read it without the whole socket effect depending on
+    // the conversation object and rebuilding itself on every redraw.
+    const openTeamRef = useRef(null);
+    useEffect(() => {
+        openTeamRef.current = open && open.team_id ? Number(open.team_id) : null;
+    }, [open]);
+
     // ── The socket ───────────────────────────────────────────────────────
     useEffect(() => {
         // Guarded, not assumed. A screen that crashed because the socket
@@ -409,6 +418,25 @@ export default function Chats() {
         // appear, or a team taken away takes its rooms with it.
         const onTeams = () => loadList();
 
+        // ── THE TEAM ITSELF CHANGED, NOT WHO IS IN IT ────────────────────
+        //
+        // Renamed, archived, reopened or deleted in dAdmin. Every one of
+        // these used to need a reload: a team renamed kept its old name on
+        // the row and in the header, and an archived one carried on
+        // looking open until the sweep came round.
+        //
+        // The list is re-read, and the room on screen with it when it
+        // belongs to that team, because its name, its archived marker and
+        // whether the composer is there all come from the room rather
+        // than from the row.
+        const onTeamChanged = (payload) => {
+            loadList();
+            const movedTeam = Number(payload && payload.team_id);
+            if (openId && movedTeam && Number(openTeamRef.current) === movedTeam) {
+                loadRoom(openId);
+            }
+        };
+
         // Somebody's dot changed. Kept for every key the screen has heard
         // about, so a dot stays right when a conversation is reopened.
         const onPresence = (payload) => {
@@ -457,6 +485,7 @@ export default function Chats() {
         socket.on("conversation:new", onConversation);
         socket.on("conversation:updated", onConversation);
         socket.on("session:teams", onTeams);
+        socket.on("team:changed", onTeamChanged);
         // ESCALATION EVENTS NO LONGER TOUCH THIS LIST. They used to
         // re-read it, because raising one put a marker on a chat row and
         // a count on the Escalated chip. Both are gone: an escalation
@@ -478,13 +507,23 @@ export default function Chats() {
             socket.off("conversation:new", onConversation);
             socket.off("conversation:updated", onConversation);
             socket.off("session:teams", onTeams);
+            socket.off("team:changed", onTeamChanged);
             socket.off("presence:changed", onPresence);
             socket.off("typing:changed", onTyping);
             socket.off("conversation:read", onRead);
             socket.off("attachment:played", onPlayedTick);
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [openId, thread, loadList]);
+    }, [openId, thread, loadList, loadRoom]);
+
+    // THE BACKUP, for a live event that never arrived. See
+    // utils/useRefetchOnFocus: throttled, and never while the tab is
+    // hidden. The open room is re-read too, because its name, its
+    // archived marker and its composer all come from the room.
+    useRefetchOnFocus(() => {
+        loadList();
+        if (openId) loadRoom(openId);
+    });
 
     // Expiring the typing flags. One timer for the screen rather than one
     // per person, and it only runs while somebody is actually typing.

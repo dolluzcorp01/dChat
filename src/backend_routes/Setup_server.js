@@ -169,6 +169,140 @@ function tellTeamsMoved(memberKey) {
     }
 }
 
+// ── THE TEAM ITSELF CHANGED, NOT WHO IS IN IT ────────────────────────────
+//
+//  Renamed, archived, reopened, deleted, or its lead moved. Everybody in
+//  the team is told, through the team's own socket room, and that is the
+//  whole message: a team id and one word for what sort of change it was.
+//
+//  IT CARRIES NO ANSWER, ONLY THE NEWS THAT THERE IS A NEW ONE. The
+//  browser then asks the server what it may see, which keeps that
+//  decision in one place. A payload saying "the team is now called X"
+//  would be a second place, and the day the two disagreed the browser
+//  would win, which is the wrong way round.
+//
+//  BEST EFFORT. If nobody is connected, or the socket server is not
+//  attached, nothing happens and the sixty second sweep still catches it.
+function tellTeamChanged(teamId, what) {
+    const id = Number(teamId);
+    if (!id) return;
+    try {
+        bus.toTeam(id, "team:changed", { team_id: id, what: String(what || "changed") });
+    } catch (e) {
+        console.error("setup: could not tell a team it changed:", e.message);
+    }
+}
+
+// Everybody currently in a team, by member key. Read BEFORE a change that
+// takes people out, because afterwards there is nobody left to tell.
+async function liveMemberKeys(teamId) {
+    const id = Number(teamId);
+    if (!id) return [];
+    try {
+        const rows = await q(
+            `SELECT member_key FROM team_member
+              WHERE team_id = ? AND removed_time IS NULL`,
+            [id]
+        );
+        return rows.map((r) => r.member_key).filter(Boolean);
+    } catch (e) {
+        console.error("setup: could not read who is in a team:", e.message);
+        return [];
+    }
+}
+
+// THE TEAM LIST OF THESE PEOPLE HAS MOVED. Sent to each person's own
+// socket room rather than the team's, because somebody who has just been
+// added is not in the team room yet and somebody just taken out is about
+// to leave it.
+function tellTeamsMovedMany(memberKeys) {
+    const keys = [...new Set((memberKeys || []).filter(Boolean))];
+    if (!keys.length) return;
+    try {
+        bus.toMembers(keys, "session:teams", { reason: "membership" });
+    } catch (e) {
+        console.error("setup: could not tell people their teams moved:", e.message);
+    }
+}
+
+// ── SOMETHING AN ADMIN CONTROLS HAS MOVED ────────────────────────────────
+//
+//  The invite list, the blocked addresses, the escalation recipient list,
+//  the settings. None of these belongs to one team or one person, so
+//  there is no room to address: every browser is told, and every browser
+//  asks the server for its own answer.
+//
+//  WHAT TRAVELS IS ONE WORD AND NOTHING ELSE. "invites", "blocks",
+//  "escalation-recipients", "settings". A client's browser has no screen
+//  listening for any of them and does nothing at all with it; an admin's
+//  browser re-reads the screen it has open, scoped as it always was. See
+//  the header of toEveryone in server/realtime/bus.js for why a fanout is
+//  allowed to carry news and never an answer.
+//
+//  BEST EFFORT, AND NOTHING DEPENDS ON IT. Every one of these screens also
+//  re-reads when the tab comes back, so a browser that missed the event is
+//  a tab away from being right.
+function tellSetupChanged(what) {
+    try {
+        bus.toEveryone("setup:changed", { what: String(what || "changed") });
+    } catch (e) {
+        console.error("setup: could not announce a change:", e.message);
+    }
+}
+
+// ── CUTTING SOMEBODY OFF NOW RATHER THAN WITHIN THE MINUTE ───────────────
+//
+//  Suspending a client, blocking an address and deactivating a person all
+//  already stamp sessions_revoked_at, and the sweep closes the sockets
+//  inside the minute it promises. THAT STAYS, AND IT IS THE GUARANTEE.
+//  This is only the hurry: the same people, told and disconnected in the
+//  same breath as the save, so a blocked person does not sit in an open
+//  conversation for another fifty seconds.
+//
+//  The sweep underneath is what makes this safe to let fail. If the socket
+//  server is not attached, if a key is wrong, if the emit throws, the
+//  minute still holds.
+//
+//  THE SENTENCE THEY SEE IS THE SERVER'S. The browser shows what it is
+//  handed, so these read like something a person can act on rather than
+//  like an error.
+function endSessionsFor(memberKeys, message) {
+    const keys = [...new Set((memberKeys || []).filter(Boolean))];
+    if (!keys.length) return;
+    for (const key of keys) {
+        try {
+            bus.endFor(key, message);
+        } catch (e) {
+            console.error("setup: could not close a session:", e.message);
+        }
+    }
+}
+
+// Who is signed in under a client, by member key. Read for the same reason
+// liveMemberKeys is: afterwards the rows say "blocked" and the people are
+// still connected, so the list has to be taken while it is still true.
+async function clientUserKeys(clientId, email = null) {
+    const id = idOf(clientId);
+    if (!id) return [];
+    try {
+        const rows = email
+            ? await q(
+                `SELECT client_user_id FROM client_user
+                  WHERE client_id = ? AND email = ? AND deleted_time IS NULL`,
+                [id, email]
+            )
+            : await q(
+                `SELECT client_user_id FROM client_user
+                  WHERE client_id = ? AND deleted_time IS NULL`,
+                [id]
+            );
+        return rows.map((r) => `c:${r.client_user_id}`);
+    } catch (e) {
+        console.error("setup: could not read who is signed in for a client:", e.message);
+        return [];
+    }
+}
+
 async function clientInScope(req, client_id) {
     const id = idOf(client_id);
     if (!id) return null;
@@ -493,6 +627,8 @@ router.patch("/clients/:id", handle(async (req, res) => {
 
     // A client that is no longer active must not leave its people signed in.
     const nowClosed = req.body?.status && req.body.status !== "active" && req.body.status !== client.status;
+    // Taken BEFORE the write, while the rows still say who was live.
+    const signedIn = nowClosed ? await clientUserKeys(client.client_id) : [];
     if (nowClosed) {
         await q(
             `UPDATE client_user
@@ -510,6 +646,15 @@ router.patch("/clients/:id", handle(async (req, res) => {
         client_id: client.client_id,
         summary: `${client.name}: ${changes.join("; ")}${nowClosed ? "; every session closed" : ""}`,
     });
+
+    // Out now rather than within the minute. The revoke stamp above and the
+    // sweep are the guarantee; this is the same thing without the wait.
+    if (nowClosed) {
+        endSessionsFor(
+            signedIn,
+            "Your workspace has been closed. Talk to your Dolluz contact if you think this is wrong."
+        );
+    }
 
     res.json({ client_id: client.client_id, changed: true });
 }));
@@ -781,6 +926,15 @@ router.patch("/users/:id", handle(async (req, res) => {
             ? `${who} ${status}, sessions closed`
             : `${who} reactivated`,
     });
+
+    if (ending) {
+        endSessionsFor(
+            [`c:${userId}`],
+            status === "blocked"
+                ? "Your access to dChat has been blocked. Talk to your Dolluz contact."
+                : "Your dChat account has been switched off. Talk to your Dolluz contact."
+        );
+    }
 
     res.json({ client_user_id: userId, changed: true, sessionsClosed: ending });
 }));
@@ -1192,6 +1346,12 @@ router.patch("/teams/:id", handle(async (req, res) => {
 
     if (!sets.length) return res.json({ team_id: team.team_id, changed: false });
 
+    // WHO IS IN IT NOW, read before the change rather than after. Archiving
+    // and switching leadership off both take people out, and once they are
+    // out there is nobody left to tell.
+    const movesPeople = req.body?.status !== undefined || include !== null;
+    const before = movesPeople ? await liveMemberKeys(team.team_id) : [];
+
     sets.push("updated_by = ?"); params.push(req.setupActor.emp_id);
     params.push(team.team_id);
     await q(`UPDATE team SET ${sets.join(", ")} WHERE team_id = ?`, params);
@@ -1212,6 +1372,30 @@ router.patch("/teams/:id", handle(async (req, res) => {
     );
     if (after[0]) {
         await teamChat.ensureTeamChat(after[0], `e:${req.setupActor.emp_id}`);
+    }
+
+    // ── AND NOW TELL THEM, while they are looking at the screen ──────────
+    // Until today every one of these waited for a reload or for the sweep
+    // to come round. A team renamed in dAdmin kept its old name in the
+    // chat list for up to a minute, and the Include leadership switch
+    // added and removed people who were told nothing at all.
+    // One word for what sort of change it was. The browser does not act
+    // on it, it only re-reads; the word is there so a log or a future
+    // screen can say something sensible without inventing it.
+    const changedStatus = sets.some((one) => one.startsWith("status"));
+    const changedName = sets.some((one) => one.startsWith("name"));
+    let what = "changed";
+    if (changedStatus) what = String(req.body.status) === "archived" ? "archived" : "reopened";
+    else if (include !== null) what = "members";
+    else if (changedName) what = "renamed";
+    tellTeamChanged(team.team_id, what);
+
+    if (movesPeople) {
+        // Both lists: the people who have just lost the team are not in
+        // the second, and the ones who have just gained it are not in the
+        // first.
+        const now = await liveMemberKeys(team.team_id);
+        tellTeamsMovedMany([...before, ...now]);
     }
 
     await history.record(req, {
@@ -1250,6 +1434,9 @@ router.delete("/teams/:id", handle(async (req, res) => {
         });
     }
 
+    // Read before the rows go, for the same reason as archiving.
+    const wereIn = await liveMemberKeys(team.team_id);
+
     await q(
         `UPDATE team SET deleted_time = NOW(3), updated_by = ? WHERE team_id = ?`,
         [req.setupActor.emp_id, team.team_id]
@@ -1261,6 +1448,9 @@ router.delete("/teams/:id", handle(async (req, res) => {
           WHERE team_id = ? AND removed_time IS NULL`,
         [req.setupActor.emp_id, team.team_id]
     );
+
+    tellTeamChanged(team.team_id, "deleted");
+    tellTeamsMovedMany(wereIn);
 
     await history.record(req, {
         actor: req.setupActor,
@@ -1456,6 +1646,10 @@ router.post("/teams/:id/members", handle(async (req, res) => {
 
     // Their chat list, now, without a reload.
     tellTeamsMoved(kind === "employee" ? `e:${empId}` : `c:${clientUserId}`);
+    // AND EVERYBODY ELSE'S PEOPLE PAGE. A roster that only grows when
+    // somebody reloads is a roster people stop trusting, and the person
+    // who has just arrived is the one everybody is looking for.
+    tellTeamChanged(team.team_id, "members");
 
     await history.record(req, {
         actor: req.setupActor,
@@ -1511,6 +1705,12 @@ router.patch("/teams/:id/members/:memberId", handle(async (req, res) => {
     }
 
     await q(`UPDATE team_member SET can_invite = ? WHERE team_member_id = ?`, [canInvite, memberId]);
+
+    // Only this one person: nobody else's screen changes because of it.
+    // Invite rights decide whether the New chat dialog offers to invite a
+    // colleague, so the screen has to be told rather than left offering
+    // something the server will refuse.
+    tellTeamsMoved(`c:${member.client_user_id}`);
 
     await history.record(req, {
         actor: req.setupActor,
@@ -1571,6 +1771,10 @@ router.delete("/teams/:id/members/:memberId", handle(async (req, res) => {
     tellTeamsMoved(member.member_type === "employee"
         ? `e:${member.emp_id}`
         : `c:${member.client_user_id}`);
+    // The rest of the team, whose People page still lists them. Sent to the
+    // team room, which the person just removed has already left, so they
+    // are not told twice and not told anything about a team they are out of.
+    tellTeamChanged(team.team_id, "members");
 
     const who = member.member_type === "employee"
         ? member.emp_id
@@ -1909,6 +2113,7 @@ async function createInvite(req, { client, team = null, email, resendOf = null }
         // invite had not worked.
         await teamChat.ensureTeamChat(team, `e:${req.setupActor.emp_id}`);
         tellTeamsMoved(`c:${clientUserId}`);
+        tellTeamChanged(team.team_id, "members");
     }
 
     // The email. It carries the inviter's name, the client's name and the
@@ -1931,9 +2136,14 @@ async function createInvite(req, { client, team = null, email, resendOf = null }
         // failed is better than rolling back a valid invite, because Resend
         // is right there and the person may already be expecting it.
         console.error("setup: invite email could not be sent:", e.message);
+        tellSetupChanged("invites");
         return { invite_id: result.insertId, client_user_id: clientUserId, hours, mailed: false };
     }
 
+    // THE ROW EXISTS WHETHER OR NOT THE EMAIL WENT, so the screens are told
+    // either way: an invite that was made and not mailed is exactly the one
+    // another admin most needs to see without reloading.
+    tellSetupChanged("invites");
     return { invite_id: result.insertId, client_user_id: clientUserId, hours, mailed: true };
 }
 
@@ -2893,6 +3103,7 @@ router.post("/clients/:id/users", handle(async (req, res) => {
         );
         await teamChat.ensureTeamChat(team, `e:${req.setupActor.emp_id}`);
         tellTeamsMoved(`c:${clientUserId}`);
+        tellTeamChanged(team.team_id, "members");
     }
 
     await history.record(req, {
@@ -3027,6 +3238,7 @@ router.post("/invites/:id/revoke", handle(async (req, res) => {
             + " still added and can be invited again",
     });
 
+    tellSetupChanged("invites");
     res.json({ invite_id: invite.invite_id, revoked: true });
 }));
 
@@ -3086,6 +3298,10 @@ router.post("/blocks", handle(async (req, res) => {
 // The three things blocking does, in one place so no caller can do two of
 // them and forget the third.
 async function blockAddress(req, { client_id, client_name, email, reason }) {
+    // Before the UPDATE below, for the same reason as everywhere else here:
+    // afterwards the row says blocked and the person is still connected.
+    const signedIn = await clientUserKeys(client_id, email);
+
     const already = await q(
         `SELECT block_id FROM blocked_email
           WHERE client_id = ? AND email = ? AND unblocked_time IS NULL
@@ -3119,6 +3335,13 @@ async function blockAddress(req, { client_id, client_name, email, reason }) {
         summary: `${email} blocked for ${client_name}, sessions closed`
             + (reason ? `, reason: ${reason}` : ""),
     });
+
+    endSessionsFor(
+        signedIn,
+        "Your access to dChat has been blocked. Talk to your Dolluz contact."
+    );
+    // And the Invites screen every other admin has open.
+    tellSetupChanged("invites");
 }
 
 router.post("/blocks/:id/unblock", handle(async (req, res) => {
@@ -3197,6 +3420,7 @@ router.post("/blocks/:id/unblock", handle(async (req, res) => {
                 : ", can be invited again. No account to switch back on"),
     });
 
+    tellSetupChanged("invites");
     res.json({ block_id: blockId, unblocked: true, account_restored: account });
 }));
 
@@ -3274,6 +3498,8 @@ router.put("/settings", handle(async (req, res) => {
         entity_id: keys.join(","),
         summary: changed.join("; "),
     });
+
+    tellSetupChanged("settings");
 
     res.json({ changed: keys.length });
 }));
@@ -3353,6 +3579,7 @@ router.post("/escalation-recipients", handle(async (req, res) => {
             + (person.has_app_access ? "" : ". They still need the dChat switch in Access Center"),
     });
 
+    tellSetupChanged("escalation-recipients");
     res.status(201).json({ added: person.emp_id, has_app_access: Boolean(person.has_app_access) });
 }));
 
@@ -3382,6 +3609,7 @@ router.patch("/escalation-recipients/:empId", handle(async (req, res) => {
             : `${who} is no longer included on every escalation, and can still be chosen`,
     });
 
+    tellSetupChanged("escalation-recipients");
     res.json({ emp_id: empId, always_included: always });
 }));
 
@@ -3409,6 +3637,7 @@ router.delete("/escalation-recipients/:empId", handle(async (req, res) => {
         summary: `${who} can no longer be sent new escalations. The ones they are already on are unchanged`,
     });
 
+    tellSetupChanged("escalation-recipients");
     res.json({ removed: empId });
 }));
 
