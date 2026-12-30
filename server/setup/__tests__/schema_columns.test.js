@@ -181,3 +181,236 @@ for (const file of WATCHED) {
         );
     });
 }
+
+// ── AND THE SAME CHECK FOR THE LOCAL SQL SCRIPTS ─────────────────────────
+//
+// Added after recreate_smoke_fixture.sql stopped at error 1054 in Workbench:
+// it set client.allowed_email_domain, which handover 008 dropped when domains
+// moved into a table of their own. The file was read twice, written against
+// the create table in handover 007, and nothing caught it until it was pasted
+// into Workbench with somebody waiting.
+//
+// The handover files are the schema, the scripts in sql/local are run by hand
+// against that schema, and until now nothing compared the two. A wrong column
+// in one of them should fail here, where it costs a second, rather than there,
+// where it costs a sitting and leaves a script half run.
+//
+// It reads the same way as everything above it: no database, no connection.
+
+const LOCAL = path.join(ROOT, "sql", "local");
+
+// Comments first, because a banner that names a column it is warning about
+// would otherwise read as code. The DELIMITER lines and the $$ that ends each
+// statement inside them go too, leaving the body of a guard procedure as
+// ordinary statements: those read real tables and can name a real column
+// wrongly, so they are checked like everything else.
+function statementsIn(sql) {
+    const clean = sql
+        .replace(/\r\n/g, "\n")
+        .replace(/^\s*--.*$/gm, "")
+        .replace(/^\s*DELIMITER\s+\S+\s*$/gim, "")
+        .replace(/\$\$/g, ";")
+        // An output column name is a label, not a column: SELECT x AS `Rows`.
+        .replace(/\bAS\s+`[^`]*`/gi, " ");
+    return clean.split(";").filter((s) => /\S/.test(s));
+}
+
+// Every name a statement can bring into scope: what it selects from, what it
+// joins, what it updates and what it inserts into.
+function tablesOf(statement) {
+    const bound = new Map();
+    const unknown = (alias) => bound.set(alias.toLowerCase(), null);
+
+    // A derived table is not ours to judge, and neither is anything read out
+    // of information_schema.
+    for (const m of statement.matchAll(/\)\s*(?:AS\s+)?(\w+)\b/gi)) unknown(m[1]);
+
+    const after = "(?!ON\\b|WHERE\\b|SET\\b|USING\\b|GROUP\\b|ORDER\\b|LEFT\\b|RIGHT\\b|INNER\\b|JOIN\\b|AND\\b|LIMIT\\b|HAVING\\b|VALUES\\b|SELECT\\b)";
+    for (const m of statement.matchAll(
+        new RegExp(`(?:FROM|JOIN|UPDATE|INSERT INTO)\\s+\`?(\\w+)\`?(?:\\s+(?:AS\\s+)?${after}(\\w+))?`, "gi")
+    )) {
+        const table = m[1].toLowerCase();
+        const alias = (m[2] || m[1]).toLowerCase();
+        if (table === "information_schema" || table === "dual") unknown(alias);
+        else bound.set(alias, table);
+    }
+    return bound;
+}
+
+const localFiles = fs.existsSync(LOCAL)
+    ? fs.readdirSync(LOCAL).filter((f) => f.endsWith(".sql")).sort()
+    : [];
+
+test("the local scripts were found at all", () => {
+    // The same guard as above: a reader that silently finds nothing would
+    // turn every check below into a pass.
+    assert.ok(localFiles.length > 0, "no .sql files were found in sql/local");
+});
+
+for (const file of localFiles) {
+    test(`every column sql/local/${file} names exists`, () => {
+        const sql = fs.readFileSync(path.join(LOCAL, file), "utf8");
+        const wrong = [];
+        const complain = (table, column, where) => {
+            if (!schema.has(table)) return;             // dadmin, depr, or gone
+            if (schema.get(table).has(column)) return;
+            wrong.push(`${where}: ${table} has no ${column}`);
+        };
+
+        for (const statement of statementsIn(sql)) {
+            const bound = tablesOf(statement);
+
+            // 1. The column list of an insert. This is the one that bit.
+            const insert = statement.match(
+                /INSERT\s+(?:IGNORE\s+)?INTO\s+`?(\w+)`?\s*\(([^)]*)\)/i
+            );
+            if (insert) {
+                const table = insert[1].toLowerCase();
+                for (const m of insert[2].matchAll(/`(\w+)`/g)) {
+                    complain(table, m[1].toLowerCase(), "insert");
+                }
+            }
+
+            // 2. What an update sets, where the column is written plainly.
+            //    An alias-qualified one is caught by the pass below.
+            const sets = statement.match(/\bSET\b([\s\S]*?)(?:\bWHERE\b|$)/i);
+            if (sets && /\bUPDATE\b/i.test(statement)) {
+                const target = statement.match(/UPDATE\s+`?(\w+)`?/i);
+                const table = target ? target[1].toLowerCase() : null;
+                if (table) {
+                    // Backticks optional: both `status` = and status = are
+                    // written in these scripts. A name reached through an
+                    // alias, tm.removed_time =, is left to the pass below,
+                    // because the dot says which table it belongs to.
+                    for (const m of sets[1].matchAll(/(^|[,(\s])`?(\w+)`?\s*=/g)) {
+                        complain(table, m[2].toLowerCase(), "update");
+                    }
+                }
+            }
+
+            // 3. Every alias.column anywhere in the statement. The
+            //    backticks come off first: c.`is_team_chat` and
+            //    c.is_team_chat are the same read, and both are written here.
+            const plain = statement.replace(/`(\w+)`/g, "$1");
+            for (const m of plain.matchAll(/\b(\w+)\.(\w+)\b/g)) {
+                const alias = m[1].toLowerCase();
+                if (!bound.has(alias)) continue;        // not a table here
+                const table = bound.get(alias);
+                if (!table) continue;                   // derived, or not ours
+                complain(table, m[2].toLowerCase(), "read");
+            }
+        }
+
+        assert.deepStrictEqual(
+            [...new Set(wrong)],
+            [],
+            `sql/local/${file} names columns no handover file creates: ${[...new Set(wrong)].join("; ")}`
+        );
+    });
+}
+
+// ── AND THE SAME QUESTION ASKED OF COLUMN TYPES ──────────────────────────
+//
+// Names were not enough. message_attachment.waveform was created as JSON in
+// handover 012, when the plan was an array of amplitudes. Handover 032 built
+// voice notes, decided it was a short string of digits, and wrote it as
+// VARCHAR(255) - but only added the column if it was missing, which on every
+// database that had run 012 it was not. So the column stayed JSON, the server
+// wrote digits into it, MySQL refused them as invalid JSON, and nobody could
+// send a voice note for as long as that lasted. Every name in both files was
+// right. The test above passed throughout.
+//
+// This reads the type beside every name, in file order, and complains when
+// one file declares a column that an earlier file already declared with a
+// different type. Declaring is adding or creating; a MODIFY or a CHANGE is
+// how a type is meant to be altered, so either of those settles the question
+// and clears the complaint. Handover 042 is what settles waveform.
+//
+// It knows nothing about any database. Two files disagreeing with each other
+// is the whole of what it looks for, because that disagreement is the bug.
+
+// Only real column types. Without this, a line inside a CHECK constraint -
+// "`emp_id` IS NOT NULL" - reads as a column of type IS.
+const TYPE_WORDS = new RegExp(
+    "^(TINYINT|SMALLINT|MEDIUMINT|INT|INTEGER|BIGINT|DECIMAL|NUMERIC|FLOAT|DOUBLE|BIT"
+    + "|CHAR|VARCHAR|BINARY|VARBINARY|TINYTEXT|TEXT|MEDIUMTEXT|LONGTEXT"
+    + "|TINYBLOB|BLOB|MEDIUMBLOB|LONGBLOB|ENUM|SET|JSON"
+    + "|DATE|DATETIME|TIMESTAMP|TIME|YEAR)$",
+    "i"
+);
+
+const sameType = (t) => t.replace(/\s+/g, " ").trim().toUpperCase();
+const isType = (t) => TYPE_WORDS.test(t.replace(/\(.*$/s, "").trim());
+
+function typeTrouble() {
+    const types = new Map();        // table.column -> type
+    const from = new Map();         // table.column -> the file that said so
+    const trouble = new Map();      // table.column -> what is unsettled
+
+    const note = (table, column, type, file, declaring) => {
+        if (!isType(type)) return;
+        const key = `${table.toLowerCase()}.${column.toLowerCase()}`;
+        const now = sameType(type);
+
+        if (declaring) {
+            if (types.has(key) && types.get(key) !== now) {
+                trouble.set(
+                    key,
+                    `${key}: ${from.get(key)} makes it ${types.get(key)}, `
+                    + `${file} makes it ${now}. Whichever is right, the second `
+                    + "one only runs where the column is missing, so a database "
+                    + "that ran the first keeps the first. Settle it with "
+                    + "MODIFY COLUMN in a later handover."
+                );
+                return;             // the earlier type is what a database has
+            }
+        } else {
+            // A MODIFY or a CHANGE is the one thing that reaches a database
+            // which already has the column, so it settles the argument.
+            trouble.delete(key);
+        }
+
+        types.set(key, now);
+        from.set(key, file);
+    };
+
+    const files = fs
+        .readdirSync(HANDOVER)
+        .filter((f) => f.endsWith(".sql") && f.includes("dchat"))
+        .sort();
+
+    for (const file of files) {
+        const sql = fs.readFileSync(path.join(HANDOVER, file), "utf8").replace(/\r\n/g, "\n");
+
+        for (const [, table, body] of sql.matchAll(
+            /CREATE TABLE(?:\s+IF NOT EXISTS)?\s+`(\w+)`\s*\(([\s\S]*?)\n\s*\)\s*ENGINE/gi
+        )) {
+            for (const line of body.split("\n")) {
+                const m = line.match(/^\s*`(\w+)`\s+([A-Za-z]+(?:\([^)]*\))?(?:\s+UNSIGNED)?)/);
+                if (m) note(table, m[1], m[2], file, true);
+            }
+        }
+
+        for (const [, table, verb, column, type] of sql.matchAll(
+            /ALTER TABLE\s+`(\w+)`\s*\n?\s*(ADD COLUMN|MODIFY COLUMN|MODIFY|CHANGE COLUMN|CHANGE)\s+`(\w+)`\s+([A-Za-z]+(?:\([^)]*\))?(?:\s+UNSIGNED)?)/gi
+        )) {
+            note(table, column, type, file, /^ADD/i.test(verb));
+        }
+    }
+
+    return [...trouble.values()];
+}
+
+test("no two handover files give the same column two different types", () => {
+    const trouble = typeTrouble();
+    assert.deepStrictEqual(trouble, [], trouble.join("\n"));
+});
+
+test("the type reader was reading at all", () => {
+    // The same guard as everywhere else here. A reader that finds nothing
+    // reports no trouble, and would have reported none about waveform.
+    const sql = fs.readFileSync(path.join(HANDOVER, "012_dchat_messages.sql"), "utf8");
+    assert.ok(/`waveform`\s+JSON/i.test(sql), "012 no longer declares waveform, so this test is stale");
+    assert.ok(isType("VARCHAR(255)"), "VARCHAR is not being recognised as a type");
+    assert.ok(!isType("IS"), "a CHECK constraint is being read as a column");
+});
