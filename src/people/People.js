@@ -89,13 +89,19 @@ export default function People() {
     const [endingAll, setEndingAll] = useState(false);
 
     async function forgetTrusted() {
+        // THE BUTTON SAYS DEVICES AND THE BUTTON IS RIGHT. This clears every
+        // browser you have ever trusted, not only the one you are reading
+        // this on: that is what the route does. The question used to name a
+        // single browser, in its words and on its button, which promised
+        // something smaller than it did.
         const yes = await dzConfirm({
-            title: "Ask for a code at the next sign-in?",
-            message: "This browser is trusted, so dChat signs you straight in without"
-                + " emailing a code. Forgetting it means the next sign-in emails one"
-                + " again. You stay signed in now, and your other Dolluz apps are"
-                + " not affected.",
-            confirmLabel: "Forget this browser",
+            title: "Ask for a code at the next sign-in, everywhere?",
+            message: "A trusted browser signs you straight in without emailing a"
+                + " code. This forgets all of them, on every device you have"
+                + " trusted, so the next sign-in on any of them emails a code"
+                + " again. You stay signed in now, and your other Dolluz apps"
+                + " are not affected.",
+            confirmLabel: "Forget trusted devices",
         });
         if (!yes) return;
         setForgetting(true);
@@ -411,9 +417,10 @@ export default function People() {
                                     {forgot
                                         ? "Done. The next time you sign in to dChat we will email"
                                           + " you a code. You are still signed in now."
-                                        : "If you ticked \"trust this device\", dChat signs you in"
-                                          + " without emailing a code. This asks for one again,"
-                                          + " for dChat only."}
+                                        : "If you ticked \"do not ask for a code again\" on any"
+                                          + " browser, dChat signs you in there without emailing"
+                                          + " a code. This forgets every one of them and asks for"
+                                          + " a code again, for dChat only."}
                                 </p>
                             </>
                         )}

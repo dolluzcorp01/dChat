@@ -86,6 +86,25 @@ test("forget trusted browsers forgets all of mine, not just this one", () => {
     assert.match(trust, /DELETE FROM trusted_device WHERE emp_id = \?/);
 });
 
+test("and the question it asks says all of them, like the button", () => {
+    // The button read "Forget trusted devices" while the question under
+    // it read "Forget this browser" and said "this browser is trusted".
+    // The route clears every browser, so the question was promising
+    // something smaller than it did. A person who wanted one browser
+    // forgotten would have lost the lot and only found out at the next
+    // sign-in on their phone.
+    const page = read("src/people/People.js");
+    const ask = page.slice(
+        page.indexOf("async function forgetTrusted"),
+        page.indexOf("async function signOutEverywhere")
+    );
+
+    assert.match(ask, /confirmLabel: "Forget trusted devices"/);
+    assert.match(ask, /every device you have/);
+    assert.doesNotMatch(ask, /Forget this browser/);
+    assert.doesNotMatch(ask, /This browser is trusted/);
+});
+
 // ══ 5. NO ACCOUNT ENUMERATION ════════════════════════════════════════════
 
 test("an address nobody has gets a challenge of the same shape", () => {
