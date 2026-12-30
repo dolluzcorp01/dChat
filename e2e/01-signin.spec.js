@@ -4,7 +4,10 @@
 //
 // Nothing here needs an account except the last two checks.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { staff, MISSING } = require("./accounts");
 const { settleBetweenTests } = require("./helpers");
 

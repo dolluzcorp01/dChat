@@ -36,8 +36,11 @@
 // NOT RUN UNTIL THE END OF PHASE 4. CLAUDE.md: the step is written in the
 // round that builds the thing, and the suite runs once, at the end.
 
-const { test, expect } = require("@playwright/test");
-const { STATE, settleBetweenTests, settleBeforeFile, openRoom } = require("./helpers");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
+const { STATE, settleBetweenTests, settleBeforeFile, openRoom, confirmNo } = require("./helpers");
 
 const LIVE_WAIT = 15000;
 
@@ -133,6 +136,26 @@ test.describe("People, search, the phone sheet and voice notes", () => {
             .toBeChecked({ checked: !was, timeout: LIVE_WAIT });
         await staff.locator(".dz-people-card", { hasText: "Notifications" })
             .locator("input[type=checkbox]").first().click();
+    });
+
+    // SMOKE STEP for the copy fix: the question and the button must mean
+    // the same thing. It used to offer "Forget this browser" for something
+    // that forgets all of them, and somebody would have found that out on
+    // their phone the next morning. Answered with Cancel, so this check
+    // reads the words and changes nothing.
+    test("forgetting trusted devices says it means all of them, then cancels", async () => {
+        await staff.goto("/people");
+        await staff.getByRole("button", { name: /Forget trusted devices/i }).click();
+
+        const ask = staff.getByRole("alertdialog");
+        await expect(ask).toBeVisible();
+        await expect(ask).toContainText(/every device you have/i);
+        await expect(ask.getByRole("button", { name: "Forget trusted devices" })).toBeVisible();
+        await expect(ask.getByRole("button", { name: /Forget this browser/i })).toHaveCount(0);
+
+        await confirmNo(staff);
+        // Still trusted: nothing was pressed but Cancel.
+        await expect(staff.getByRole("button", { name: /Forget trusted devices/i })).toBeEnabled();
     });
 
     test("a client sees the team and never an email address", async () => {

@@ -11,6 +11,141 @@ const { team } = require("./accounts");
 
 const CODE_WAIT = 20000;
 
+// Where the suite's own copy of the API answers. The fast runner starts one
+// on a spare port and points the built front end at it; with neither set,
+// the ordinary development port.
+const API = () => process.env.REACT_APP_API || process.env.SMOKE_API || "http://localhost:4015";
+
+// ── THE FENCE, IN DATA RATHER THAN ON THE SCREEN ─────────────────────────
+//
+// The screen fence reads a tag off a row. That works on the chat list and
+// nowhere else: a one to one chat has no tag, and the helper that opened one
+// took the first it found with a client in it, which on this account is a
+// real customer's. It opened one. Nothing was typed, because the test
+// stopped on a disabled button first, but that was luck and not a fence.
+//
+// So the teams the suite may work in are looked up once per page, by the
+// client's name, and a room is checked against that list by its team.
+//
+// A CLIENT ACCOUNT CANNOT ANSWER THIS. The workspace list is staff only. A
+// client is in exactly one team and the server will not show them another,
+// which is the same reason the screen fence skips a row with no tag, so when
+// the list cannot be read the check stands aside rather than failing.
+const fencedTeams = new WeakMap();
+
+async function smokeTeamIds(page) {
+    if (!team) return null;                       // no fence asked for
+    if (!fencedTeams.has(page)) {
+        fencedTeams.set(page, (async () => {
+            try {
+                const res = await page.request.get(`${API()}/api/v1/workspaces`);
+                if (!res.ok()) return null;       // a client, or not signed in
+                const body = await res.json();
+                const mine = (body.workspaces || [])
+                    .filter((w) => String(w.client_name || "").trim() === team)
+                    .map((w) => Number(w.team_id));
+                return mine.length ? new Set(mine) : null;
+            } catch (e) {
+                return null;
+            }
+        })());
+    }
+    return fencedTeams.get(page);
+}
+
+// One room, by id, as the server describes it. Used by the fence below and
+// by the guard that watches every page.
+async function roomById(page, id) {
+    try {
+        const res = await page.request.get(`${API()}/api/v1/conversations`);
+        if (!res.ok()) return null;
+        const body = await res.json();
+        return (body.conversations || [])
+            .find((c) => Number(c.conversation_id) === Number(id)) || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+// The name of the client a team belongs to, for the words of a refusal.
+async function clientOfTeam(page, teamId) {
+    try {
+        const res = await page.request.get(`${API()}/api/v1/workspaces`);
+        if (!res.ok()) return "another workspace";
+        const body = await res.json();
+        const hit = (body.workspaces || []).find((w) => Number(w.team_id) === Number(teamId));
+        return (hit && hit.client_name) || "another workspace";
+    } catch (e) {
+        return "another workspace";
+    }
+}
+
+// The one sentence every refusal says, so a stray room reads the same
+// wherever it was caught.
+function outsideTheFence(what, whose) {
+    return `The smoke suite may only work in "${team}", and ${what} belongs to `
+        + `"${whose}". Fix e2e/accounts.json, or the fixture, before running it `
+        + "again. Nothing was typed.";
+}
+
+// ── IS THIS ROOM ONE WE MAY BE IN? ───────────────────────────────────────
+//
+// Answers with the client's name when the room is outside the fence, and
+// with null when it is inside it, when there is no fence, when the address
+// is not a room, or when the question cannot be answered at all. Silence
+// means "nothing to report", never "it is fine": the only account that
+// cannot answer is a client, and a client cannot reach another team.
+async function strayRoomIn(page, url) {
+    if (!team) return null;
+    const hit = /\/chats\/(\d+)/.exec(String(url || ""));
+    if (!hit) return null;
+
+    const allowed = await smokeTeamIds(page);
+    if (!allowed) return null;
+
+    const room = await roomById(page, hit[1]);
+    if (!room) return null;                      // gone, or not ours to see
+    if (allowed.has(Number(room.team_id))) return null;
+
+    return await clientOfTeam(page, room.team_id);
+}
+
+// The same question, asked of the page as it stands, and thrown rather
+// than reported. openRoom calls this after the click, so a room that the
+// screen fence could not judge is still judged before a word is typed.
+async function refuseStrayRoom(page) {
+    const whose = await strayRoomIn(page, page.url());
+    if (whose) throw new Error(outsideTheFence("this room", whose));
+}
+
+// ── ANSWERING dCHAT'S OWN "ARE YOU SURE" ─────────────────────────────────
+//
+// Deleting a message, deleting a file and assigning a task all ask first,
+// and since the confirm box became dChat's own window rather than the
+// browser's, a listener for the browser's dialog event answers nothing. The
+// box sat open while the suite waited for a result behind it, and eighteen
+// checks failed on a question nobody had pressed.
+//
+// The confirm button is the last one in the dialog's foot, which is where
+// src/ui/Confirm.js puts it, whatever its words are.
+async function confirmYes(page, label) {
+    const box = page.getByRole("alertdialog").first();
+    await expect(box, "dChat did not ask before doing it").toBeVisible({ timeout: 10000 });
+    const yes = label
+        ? box.getByRole("button", { name: label }).first()
+        : box.locator(".dz-modal-foot button").last();
+    await yes.click();
+    await expect(box).toBeHidden({ timeout: 10000 });
+}
+
+// And the other answer, for the checks that cancel.
+async function confirmNo(page) {
+    const box = page.getByRole("alertdialog").first();
+    await expect(box).toBeVisible({ timeout: 10000 });
+    await box.getByRole("button", { name: "Cancel" }).first().click();
+    await expect(box).toBeHidden({ timeout: 10000 });
+}
+
 // ── Signing in ───────────────────────────────────────────────────────────
 // Staff and clients use the same card. Staff get a code after the password
 // because two-factor is on for dChat; a client who has set a password goes
@@ -60,11 +195,33 @@ async function signIn(page, person) {
         if (!code) {
             throw new Error(
                 "dChat asked for a one-time code and none could be read. "
-                + "Run the API with no SENDGRID_API_KEY so codes are written to .mail-dev, "
-                + "or use an account that does not need a code."
+                + "The fast runner starts an API of its own with no SENDGRID_API_KEY, "
+                + "which writes codes to .mail-dev; check that it came up on "
+                + `${process.env.REACT_APP_API || "the smoke API port"}.`
             );
         }
         await codeBox.fill(code);
+
+        // TRUST THIS BROWSER, so the next run is not another code.
+        //
+        // A trusted browser is one browser now, named by a cookie of its
+        // own, so ticking this is the only way an automated sign-in can
+        // ever skip the code step. The cookie is saved with the rest of
+        // the session state and put back on the next run; see
+        // rememberDevice below and e2e/auth.setup.js.
+        const trust = page.locator('.dz-check--block input[type="checkbox"]');
+        if (await trust.isVisible().catch(() => false)) {
+            // SMOKE STEP: the label has to say which browser it means.
+            // It used to promise "any browser you sign in from", which
+            // stopped being true when trust became per browser, and a
+            // sign-in screen that lies about what a tick box does is a
+            // bug whether or not anything behaves wrongly.
+            const says = (await page.locator(".dz-check--block span").first().textContent()) || "";
+            expect(says, "the trust checkbox must say it is this browser only")
+                .toMatch(/this browser only/i);
+            await trust.check().catch(() => {});
+        }
+
         await page.getByRole("button", { name: /Sign in|Continue/ }).click();
     }
 
@@ -153,20 +310,28 @@ async function openRoom(page, name) {
     // word is typed. Staff see the tag because they are in several
     // teams; a client in one team has no tag to show, and their account
     // cannot reach another team anyway.
+    //
+    // THE CLIENT TAG, NOT THE FIRST TAG. A row can carry three: the team
+    // chat marker that says "Team chat", the client's name, and "Archived".
+    // Reading the first of them refused the suite its own team chat, which
+    // is a marker and not a client. The marker has a class of its own, and
+    // "Archived" is matched by its word, so what is left is the client.
     if (team) {
-        const tag = wanted.locator(".dz-room-tag").first();
-        if (await tag.count()) {
-            const says = (await tag.textContent() || "").trim();
-            if (says !== team) {
-                throw new Error(
-                    `The smoke suite may only work in "${team}", and this room belongs to "${says}". `
-                    + "Fix e2e/accounts.json before running it again. Nothing was typed."
-                );
-            }
+        const tags = wanted.locator(".dz-room-tag:not(.dz-room-tag--team)");
+        const words = (await tags.allTextContents())
+            .map((t) => (t || "").trim())
+            .filter((t) => t && t !== "Archived");
+        if (words.length && words[0] !== team) {
+            throw new Error(outsideTheFence("this room", words[0]));
         }
     }
 
     await wanted.click();
+
+    // AND THE SAME QUESTION ASKED OF THE SERVER. The tag is only drawn for
+    // somebody in more than one workspace, so on a client's screen, or on a
+    // staff account with one team, the check above sees nothing to read.
+    await refuseStrayRoom(page);
 
     const composer = page.getByLabel("Write a message");
     await Promise.race([
@@ -216,9 +381,10 @@ function uniqueWords(what) {
     return `SMOKE ${what} ${Date.now().toString(36)}`;
 }
 
-// Deleting asks first, with the browser's own confirm box. Playwright
-// dismisses a dialog nobody is listening for, so the listener goes on
-// BEFORE the click or the message quietly survives.
+// Deleting asks first, in dChat's own window since the confirm box stopped
+// being the browser's. The listener for the browser's dialog event stays on
+// anyway: it costs nothing, and it keeps the suite honest if a plain
+// confirm() ever creeps back in somewhere.
 async function remove(page, message) {
     const answer = (d) => d.accept();
     page.on("dialog", answer);
@@ -226,6 +392,7 @@ async function remove(page, message) {
         // The bubble, not the row: see the note in 02-messages.
         await message.locator(".dz-message-main").hover();
         await message.getByRole("button", { name: "Delete", exact: true }).click();
+        await confirmYes(page, "Delete");
         await expect(page.getByText("This message was deleted.").last()).toBeVisible();
     } finally {
         page.off("dialog", answer);
@@ -282,19 +449,34 @@ const SMOKE_TITLE = /^SMOKE /;
 // because a DM is named after the other person and that name is theirs to
 // change.
 async function openClientDm(page) {
-    const api = process.env.SMOKE_API || "http://localhost:4015";
     const rooms = await page.request
-        .get(`${api}/api/v1/conversations`)
+        .get(`${API()}/api/v1/conversations`)
         .then(async (r) => (await r.json()).conversations || [])
         .catch(() => []);
 
-    const dm = rooms.find(
+    // FENCED. "The first chat with a client in it" is whichever room spoke
+    // most recently, and on the smoke staff account that is a real
+    // customer's. Only a team belonging to the smoke client will do.
+    const allowed = await smokeTeamIds(page);
+    const mine = allowed
+        ? rooms.filter((c) => allowed.has(Number(c.team_id)))
+        : rooms;
+
+    const dm = mine.find(
         (c) => c.kind === "dm" && !c.archived
             && (c.members || []).some((m) => String(m.member_key || "").startsWith("c:"))
     );
-    expect(dm, "no one to one chat with a client account to open").toBeTruthy();
+    expect(
+        dm,
+        allowed
+            ? `no one to one chat with the ${team} client account to open. `
+              + "The smoke client has to have a direct message with the smoke "
+              + "staff account before these checks can run."
+            : "no one to one chat with a client account to open"
+    ).toBeTruthy();
 
     await page.goto(`/chats/${dm.conversation_id}`);
+    await refuseStrayRoom(page);
     await expect(page.getByLabel("Write a message")).toBeVisible({ timeout: LOAD_WAIT });
     return dm;
 }
@@ -369,8 +551,52 @@ async function tidySmokeTasks(staffPage, clientPage) {
     }
 }
 
+// ── THE BROWSER THE SUITE SIGNS IN FROM ──────────────────────────────────
+// One cookie, kept between runs, so dChat recognises this browser and the
+// code step is a first-run cost rather than a per-run one. It is saved on
+// its own rather than taken out of the session state, because the session
+// expires and the trust does not.
+//
+// It holds nothing but a random value dChat issued. Losing the file costs
+// one emailed code.
+const DEVICE = path.join(__dirname, ".auth", "device.json");
+
+const DEVICE_COOKIE = "dChat_device";
+
+// Put last run's browser name back, before anybody signs in.
+async function wearKnownDevice(context) {
+    const fs = require("fs");
+    try {
+        const saved = JSON.parse(fs.readFileSync(DEVICE, "utf8"));
+        if (!Array.isArray(saved) || !saved.length) return false;
+        await context.addCookies(saved);
+        return true;
+    } catch (e) {
+        return false;               // no file yet, which is the first run
+    }
+}
+
+// And keep it for the next one.
+async function rememberDevice(context) {
+    const fs = require("fs");
+    try {
+        const all = await context.cookies();
+        const mine = all.filter((c) => c.name === DEVICE_COOKIE);
+        if (!mine.length) return false;
+        fs.mkdirSync(path.dirname(DEVICE), { recursive: true });
+        fs.writeFileSync(DEVICE, JSON.stringify(mine, null, 2));
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
 module.exports = {
     tidySmokeTasks,
+    confirmYes, confirmNo,
+    smokeTeamIds, roomById, clientOfTeam, outsideTheFence,
+    refuseStrayRoom, strayRoomIn, API,
+    wearKnownDevice, rememberDevice, DEVICE,
     openClientDm,
     pickSmokeWorkspace,
     signIn, signOut, openRoom, say, remove, uniqueWords, codeFromMailSink, refuseIfThrottled,

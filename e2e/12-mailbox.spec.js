@@ -20,14 +20,21 @@
 //
 // A client never sees it in either branch, and is never sent the address.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
+
+// The suite's own API when the fast runner started one, the developer's
+// 4015 otherwise. Never hardcoded: the fast run has its own port.
+const API = (process.env.REACT_APP_API || "").trim() || "http://localhost:4015";
 
 // What the server told this browser about the mailbox. Read through the
 // page so it carries the session cookies, and so the test is asking the
 // same question the rail asked.
 async function sessionMailbox(page) {
-    const res = await page.request.fetch("http://localhost:4015/api/v1/login/me");
+    const res = await page.request.fetch(`${API}/api/v1/login/me`);
     expect(res.ok()).toBeTruthy();
     const body = await res.json();
     return { can: Boolean(body.can && body.can.mailbox), url: body.mailboxUrl || "" };

@@ -5,7 +5,10 @@
 // test: a client being handed a shortcut into a Dolluz app is the kind of
 // mistake nobody notices until it is embarrassing.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
 
 const NEEDS_SQL =

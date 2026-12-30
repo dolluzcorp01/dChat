@@ -12,7 +12,10 @@
 // it. That is a real property of the app being tested, written down,
 // rather than an ordering nobody can explain.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { staff, MISSING } = require("./accounts");
 const { signIn, signOut, settleBetweenTests, settleBeforeFile } = require("./helpers");
 

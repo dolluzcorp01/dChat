@@ -2,7 +2,10 @@
 // it, then take it off again. Anything somebody can put in, they can take
 // out.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");

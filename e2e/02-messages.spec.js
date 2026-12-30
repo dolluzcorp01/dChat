@@ -8,7 +8,10 @@
 // machine, quite rightly; a fresh browser per check spent that budget on
 // loading the same screen four times over.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { staff, client, sharedRoom, MISSING } = require("./accounts");
 const { openRoom, say, remove, uniqueWords, STATE, settleBetweenTests } = require("./helpers");
 

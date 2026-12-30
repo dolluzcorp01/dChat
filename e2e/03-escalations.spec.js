@@ -9,7 +9,10 @@
 // rule for a record leadership is accountable for. Point the fixture at
 // a test client if the litter matters.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { staff, client, MISSING } = require("./accounts");
 const { uniqueWords, STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
 

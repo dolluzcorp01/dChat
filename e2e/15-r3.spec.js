@@ -8,7 +8,11 @@
 // escalation must not be visible to a different client. It is written
 // first in this file for the same reason the plan says to write it first.
 
-const { test, expect, request } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
+const { request } = require("@playwright/test");
 const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
 
 // In development the API is a separate origin on 4015, so a relative

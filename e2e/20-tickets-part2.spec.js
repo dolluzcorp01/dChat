@@ -23,8 +23,13 @@
 // NOT RUN UNTIL THE END OF PHASE 4. CLAUDE.md: the step is written in the
 // round that builds the thing, and the suite runs once, at the end.
 
-const { test, expect } = require("@playwright/test");
-const { STATE, settleBetweenTests, settleBeforeFile, tidySmokeTasks, pickSmokeWorkspace } = require("./helpers");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
+const {
+    STATE, settleBetweenTests, settleBeforeFile, tidySmokeTasks, pickSmokeWorkspace, confirmYes,
+} = require("./helpers");
 
 const LIVE_WAIT = 15000;
 
@@ -77,6 +82,8 @@ test.describe("Tickets, part 2: the life of a task", () => {
         await staff.getByLabel("ETA date").fill(date);
         await staff.getByLabel("ETA time").fill("15:30");
         await staff.locator(".dz-tkt-new-foot button[type=submit]").click();
+        // Assigning asks first: see the note in part 1.
+        await confirmYes(staff, "Assign the task");
         await expect(staff.locator(".dz-tkt-item", { hasText: title }))
             .toBeVisible({ timeout: LIVE_WAIT });
         return title;

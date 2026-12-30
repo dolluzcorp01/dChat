@@ -10,11 +10,24 @@ const { test: setup, expect } = require("@playwright/test");
 const fs = require("fs");
 const path = require("path");
 const { staff, client, MISSING } = require("./accounts");
-const { signIn, STATE } = require("./helpers");
+const { signIn, STATE, wearKnownDevice, rememberDevice } = require("./helpers");
 
+// THE BROWSER REMEMBERS WHICH BROWSER IT IS.
+//
+// A trusted browser is one browser: dChat names it with a cookie of its
+// own and a sign-in from anywhere else is sent a code. Playwright starts
+// with an empty profile every run, so without this every run would need a
+// code read off the disk, and the first failure of the 29 December run was
+// exactly that.
+//
+// So the name is put back before signing in, and kept again afterwards. A
+// first run still takes a code, ticks "do not ask again", and pays for
+// itself from the second run on.
 setup("sign in as the test staff account", async ({ page }) => {
     setup.skip(!staff.ready, MISSING);
+    await wearKnownDevice(page.context());
     await signIn(page, staff);
+    await rememberDevice(page.context());
     fs.mkdirSync(path.dirname(STATE.staff), { recursive: true });
     await page.context().storageState({ path: STATE.staff });
 });

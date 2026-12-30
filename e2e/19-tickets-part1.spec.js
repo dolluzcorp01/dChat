@@ -17,8 +17,13 @@
 // this suite has only two accounts and the fence needs four people in one
 // workspace to mean anything.
 
-const { test, expect } = require("@playwright/test");
-const { STATE, settleBetweenTests, settleBeforeFile, tidySmokeTasks, pickSmokeWorkspace } = require("./helpers");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
+const {
+    STATE, settleBetweenTests, settleBeforeFile, tidySmokeTasks, pickSmokeWorkspace, confirmYes,
+} = require("./helpers");
 
 // A TITLE PER TEST, NOT PER FILE.
 //
@@ -45,6 +50,10 @@ async function assignTask(page, { date = "2027-06-01", time = "15:30" } = {}) {
     await page.getByLabel("ETA date").fill(date);
     await page.getByLabel("ETA time").fill(time);
     await page.locator(".dz-tkt-new-foot button[type=submit]").click();
+    // ASSIGNING ASKS FIRST. A task lands on somebody else's list and tells
+    // them straight away, so dChat asks before it does that, and the suite
+    // answers the way a person does.
+    await confirmYes(page, "Assign the task");
     // The form closes when the server has answered, so waiting for the row
     // is waiting for the real thing rather than for a number of seconds.
     await expect(page.locator(".dz-tkt-item", { hasText: title }))
@@ -88,14 +97,18 @@ test.describe("Tickets, part 1", () => {
         await expect(page.getByRole("heading", { name: "Tickets" })).toBeVisible({ timeout: 25000 });
         await expect(page.getByRole("button", { name: /New task/i })).toBeVisible();
 
-        for (const chip of ["All my tasks", "Assigned by me", "I own", "I am working on"]) {
+        // "Assigned for me", not "I own": the phrase was changed to the one
+        // the person a task is given to already uses, and it sits beside
+        // "Assigned by me" so the pair reads as a pair.
+        for (const chip of ["All my tasks", "Assigned by me", "Assigned for me", "I am working on"]) {
             await expect(page.getByRole("button", { name: chip })).toBeVisible();
         }
-        // There is no Open. Correction 3 took it away.
-        // Exactly, because a task row whose status is In progress carries
-        // those words too and there may be forty of them on the page.
+        // Open is a status again, from handover 039: a task with no ETA and
+        // nobody working on it yet is Open, not In progress. Exactly,
+        // because a task row carries those words too and there may be forty
+        // of them on the page.
         await expect(page.getByRole("button", { name: "In progress", exact: true })).toBeVisible();
-        await expect(page.getByRole("button", { name: "Open", exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: "Open", exact: true })).toBeVisible();
     });
 
     test("New task says what it is waiting for, and never sends silently", async ({ page }) => {
@@ -115,10 +128,15 @@ test.describe("Tickets, part 1", () => {
         const options = picker.locator("option");
         await expect(options).not.toHaveCount(1);
         await picker.selectOption({ index: 1 });
-        await expect(submit).toHaveText(/Pick an ETA date/i);
+
+        // THE ETA IS OPTIONAL SINCE HANDOVER 038. A title and a person are
+        // enough, so the button is ready here rather than asking for a date
+        // next. What it still refuses is half an ETA.
+        await expect(submit).toBeEnabled();
+        await expect(submit).toHaveText(/Assign task/i);
 
         await page.getByLabel("ETA date").fill("2027-06-01");
-        await expect(submit).toHaveText(/Pick an ETA time/i);
+        await expect(submit).toHaveText(/Pick an ETA time, or clear the date/i);
 
         await page.getByLabel("ETA time").fill("15:30");
         await expect(submit).toBeEnabled();
@@ -203,8 +221,8 @@ test.describe("Tickets, part 1", () => {
         await expect(row).toBeVisible();
         expect(page.url()).toContain("mine=assigned");
 
-        // I own: it is not, because it was assigned to somebody else.
-        await page.getByRole("button", { name: "I own" }).click();
+        // Assigned for me: it is not, because it went to somebody else.
+        await page.getByRole("button", { name: "Assigned for me" }).click();
         await expect(row).toHaveCount(0);
 
         // Cancelled: nothing of ours, and the page says so rather than

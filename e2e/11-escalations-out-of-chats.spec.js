@@ -8,7 +8,10 @@
 // Also here, because they shipped in the same round: the rail order, and
 // the audit log table fitting inside its panel.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
 
 // The order Shoban set on 22 December. Tickets slots in second in R7,

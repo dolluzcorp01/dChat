@@ -6,11 +6,16 @@
 // what is checked here is the part a browser can see: that signing in
 // still works and that the cookie it sets is the length the setting says.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const ExcelJS = require("exceljs");
 const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
 
-const API = "http://localhost:4015";
+// The suite's own API when the fast runner started one, the developer's
+// 4015 otherwise. Never hardcoded: the fast run has its own port.
+const API = (process.env.REACT_APP_API || "").trim() || "http://localhost:4015";
 
 const SIZES = [
     { tag: "1920x1080", width: 1920, height: 960 },

@@ -11,7 +11,10 @@
 // test of the running app, in a browser, signed in as the one person who
 // used to be allowed.
 
-const { test, expect } = require("@playwright/test");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
 const { STATE, settleBetweenTests, settleBeforeFile } = require("./helpers");
 
 // WHERE THE API IS. The app is served from 3000 and the API answers on

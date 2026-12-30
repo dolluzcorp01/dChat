@@ -28,8 +28,14 @@
 // NOT RUN UNTIL THE END OF PHASE 4. CLAUDE.md: the step is written in the
 // round that builds the thing, and the suite runs once, at the end.
 
-const { test, expect } = require("@playwright/test");
-const { STATE, settleBetweenTests, settleBeforeFile, openRoom, say, tidySmokeTasks, pickSmokeWorkspace, openClientDm } = require("./helpers");
+// `test` comes from the suite's own module, not from Playwright: it is
+// Playwright's with the fence around it that fails a check which opens a
+// chat outside the smoke client. See e2e/smoke-test.js.
+const { test, expect } = require("./smoke-test");
+const {
+    STATE, settleBetweenTests, settleBeforeFile, openRoom, say, tidySmokeTasks,
+    pickSmokeWorkspace, openClientDm, confirmYes, uniqueWords,
+} = require("./helpers");
 
 const LIVE_WAIT = 15000;
 
@@ -74,6 +80,8 @@ test.describe("Task cards, chips and faces", () => {
         await page.getByLabel("ETA date").fill("2027-06-01");
         await page.getByLabel("ETA time").fill("15:30");
         await page.locator(".dz-tkt-new-foot button[type=submit]").click();
+        // Assigning asks first: see the note in part 1.
+        await confirmYes(page, "Assign the task");
         await expect(page.locator(".dz-tkt-item", { hasText: title }))
             .toBeVisible({ timeout: LIVE_WAIT });
         return title;
@@ -237,6 +245,14 @@ test.describe("The Send dropdown and Send later", () => {
         // A DM, because the dropdown is only drawn in one. "SMOKE"
         // matched the channel smoke-room, which has none.
         await openClientDm(page);
+
+        // SOMETHING TO MAKE A TASK OUT OF, FIRST. "Assign as task" takes
+        // the words in the box and carries them to the form, so with an
+        // empty box it is correctly disabled and says "Type what the task
+        // is first". The test used to click it anyway and wait ten seconds
+        // for a button that was never going to be pressable.
+        await page.getByLabel("Write a message").fill(uniqueWords("as task"));
+
         await page.getByRole("button", { name: /More ways to send/i }).click();
         await page.getByRole("menuitem", { name: /Assign as task/i }).click();
 
