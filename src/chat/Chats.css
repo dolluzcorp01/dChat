@@ -3898,3 +3898,50 @@ body.dz-away .dz-away-note {
 .dz-invite-when { color: var(--dz-muted); font-size: 0.82rem; }
 .dz-invite-acts { display: flex; align-items: center; gap: var(--dz-space-2); }
 .dz-invite-done { margin-top: var(--dz-space-3); }
+
+/* ---- the typo fix chip -------------------------------------------------
+   A fix nobody is told about is a rewrite. The chip names both words and
+   keeps Undo beside them, in the line above the box where the paste note
+   and the character count already live, so nothing moves on the screen
+   when it appears. It fades on its own after a few seconds. */
+
+.dz-composer-fix {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    margin: 0 0 var(--dz-space-1);
+    font-size: var(--dz-text-xs);
+    color: var(--dz-muted);
+}
+
+.dz-composer-fix-was {
+    text-decoration: line-through;
+    color: var(--dz-faint);
+}
+
+.dz-composer-fix-now {
+    font-weight: 700;
+    color: var(--dz-ink);
+}
+
+.dz-composer-fix-undo,
+.dz-composer-fix-close {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+    color: var(--dz-orange-ink);
+    font-weight: 700;
+}
+
+.dz-composer-fix-undo:hover,
+.dz-composer-fix-close:hover {
+    text-decoration: underline;
+}
+
+.dz-composer-fix-close {
+    margin-left: auto;
+    color: var(--dz-faint);
+    font-size: var(--dz-text-sm);
+}

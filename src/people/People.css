@@ -282,3 +282,82 @@
 .dz-people-link:disabled:hover {
     text-decoration: none;
 }
+
+/* ---- Writing: the typo fixer and the words it must not touch -----------
+   The card is the same shape as the ones above it. The word chips wrap
+   rather than scroll, because a list somebody has to scroll is a list
+   they stop pruning. */
+
+.dz-people-sub-title {
+    margin: var(--dz-space-4) 0 var(--dz-space-1);
+    font-size: var(--dz-text-sm);
+    font-weight: 700;
+    color: var(--dz-ink);
+}
+
+.dz-people-wordadd {
+    display: flex;
+    gap: var(--dz-space-2);
+    margin-top: var(--dz-space-2);
+}
+
+.dz-people-wordadd .dz-people-input {
+    flex: 1;
+}
+
+.dz-people-wordadd-go {
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius-md);
+    background: var(--dz-surface);
+    padding: 0 var(--dz-space-3);
+    font: inherit;
+    font-size: var(--dz-text-sm);
+    font-weight: 600;
+    color: var(--dz-ink);
+    cursor: pointer;
+}
+
+.dz-people-wordadd-go:hover:not(:disabled) {
+    border-color: var(--dz-orange);
+    color: var(--dz-orange-ink);
+}
+
+.dz-people-wordadd-go:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
+.dz-people-words {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--dz-space-1);
+    list-style: none;
+    margin: var(--dz-space-2) 0 0;
+    padding: 0;
+}
+
+.dz-people-word {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--dz-space-1);
+    padding: 2px var(--dz-space-2);
+    border: 1px solid var(--dz-line-2);
+    border-radius: 999px;
+    font-size: var(--dz-text-xs);
+    color: var(--dz-ink);
+    background: var(--dz-surface);
+}
+
+.dz-people-word button {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    line-height: 1;
+    cursor: pointer;
+    color: var(--dz-faint);
+}
+
+.dz-people-word button:hover {
+    color: var(--dz-red);
+}

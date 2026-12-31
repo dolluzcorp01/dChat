@@ -675,6 +675,17 @@ test("the view-as switch is gone, from the code and from the screen", () => {
     assert.deepEqual(offenders, [], `the view-as switch is back in: ${offenders.join(", ")}`);
 });
 
+// ONE FILE MAY TOUCH BROWSER STORAGE, and it is named here so that a
+// second one cannot arrive quietly. src/chat/autocorrect/myWords.js keeps
+// the typo fixer's on/off switch and the words somebody has told dChat
+// not to change. Pavithran, 30 December: those two are to stay out of the
+// database, and a preference is not a session.
+//
+// The allowance is narrow on purpose. The test below checks not only that
+// nothing else uses storage, but that this file stores nothing which
+// could be mistaken for who somebody is or what they may do.
+const STORAGE_IS_ALLOWED = [path.join("src", "chat", "autocorrect", "myWords.js")];
+
 test("nothing in dChat trusts the browser for who somebody is", () => {
     // The rail draws what /login/me returned. Nothing is read from storage,
     // because anything in localStorage is a value the person can edit, and a
@@ -683,12 +694,35 @@ test("nothing in dChat trusts the browser for who somebody is", () => {
     for (const file of ownJsFiles(path.join(repoRoot, "src"))) {
         if (file.includes("__tests__") || file.endsWith(".test.js")) continue;
         if (file.includes(path.join("src", "backend_routes"))) continue;
+        const here = path.relative(repoRoot, file);
+        if (STORAGE_IS_ALLOWED.includes(here)) continue;
         const code = codeOf(fs.readFileSync(file, "utf8"));
         if (/localStorage|sessionStorage/.test(code)) {
-            offenders.push(path.relative(repoRoot, file));
+            offenders.push(here);
         }
     }
     assert.deepEqual(offenders, [], `these keep session state in the browser: ${offenders.join(", ")}`);
+});
+
+test("and the one file that may use storage keeps nothing but a setting", () => {
+    const here = STORAGE_IS_ALLOWED[0];
+    const code = codeOf(fs.readFileSync(path.join(repoRoot, here), "utf8"));
+
+    // Every key it writes is its own, so it can never reach a value some
+    // other part of dChat put there.
+    assert.match(code, /const PREFIX = "dchat\.autocorrect"/);
+    const keys = [...code.matchAll(/keyFor\(([^)]*)\)/g)];
+    assert.ok(keys.length > 0, "the key builder has gone, so the prefix proves nothing");
+    assert.ok(!/(getItem|setItem|removeItem)\(\s*["'`]/.test(code),
+        "a key is being written by hand instead of through the prefix");
+
+    // And nothing it holds is an identity, a role or a credential. The
+    // person's key is used to separate two people on one laptop, never
+    // read back as proof of who they are.
+    for (const word of ["role", "tier", "token", "session", "password", "emp_id", "can_", "admin"]) {
+        assert.ok(!new RegExp(word, "i").test(code),
+            `the typo fixer is storing something that looks like ${word}`);
+    }
 });
 
 // ── The address every email link is built from ───────────────────────────

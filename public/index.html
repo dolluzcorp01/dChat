@@ -34,7 +34,21 @@
   <title>dChat</title>
 </head>
 
-<body>
+<!-- SPELLCHECK IS OFF BY DEFAULT AND ON IN ONE PLACE.
+     Browsers underline misspellings in every box they are given, which on
+     a screen full of search boxes, email addresses, sign-in codes and
+     people's names means a red underline under almost everything and no
+     meaning left in any of it. A name is not misspelt because a
+     dictionary has not heard of it.
+
+     The attribute is inherited, so switching it off here switches it off
+     on every field in dChat, including ones added later, and the box you
+     write a message in switches it back on for itself. That is the only
+     box that gets it: see src/chat/Composer.js.
+
+     This is the browser's own dictionary, running on the machine in front
+     of the person. Nothing is uploaded and no library was added. -->
+<body spellcheck="false">
   <noscript>You need to enable JavaScript to run dChat.</noscript>
   <div id="root"></div>
 </body>

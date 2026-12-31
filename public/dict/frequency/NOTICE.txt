@@ -1,0 +1,28 @@
+English words in order of how common they are, most common first.
+
+WHAT IT IS FOR
+When two real words are both one slip away from a typo, dChat used to
+give up and leave the red underline. This list breaks that tie, but only
+when the answer is not close: the word it picks must be at least ten
+times more common than the runner up. Anything closer than that is still
+left alone. See src/chat/autocorrect/rules.js.
+
+WHERE IT CAME FROM
+  most-common-words-by-language 3.0.14 on npm, the English list,
+  https://github.com/oprogramador/most-common-words-by-language
+  Licence: MIT.
+
+The package builds its lists from Wiktionary's frequency lists, which
+Wiktionary publishes under CC BY-SA 3.0. The package author released the
+result under MIT. We keep both named here so the trail is on the record,
+and the file itself is unchanged from the package.
+
+RANK, NOT COUNTS
+This list gives an order, not a number of occurrences. A rank is a good
+stand-in for a count in English, where frequency falls off roughly with
+rank, so "ten times more common" is applied as "ten times further up the
+list". Where a word is not in the top ten thousand at all it is treated
+as far down, which is the cautious reading.
+
+NOTHING LEAVES THE MACHINE, like the dictionaries beside it. It is
+fetched from our own build and used in the browser.

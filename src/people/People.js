@@ -24,10 +24,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
-    FiBell, FiCheck, FiClock, FiKey, FiLogOut, FiMessageSquare, FiShield,
-    FiSmartphone, FiUsers,
+    FiBell, FiCheck, FiClock, FiEdit3, FiKey, FiLogOut, FiMessageSquare, FiShield,
+    FiSmartphone, FiTrash2, FiUsers,
 } from "react-icons/fi";
 import { api } from "../api";
+import {
+    addWord, forgetWords, isOn, myWords, removeWord, setOn,
+} from "../chat/autocorrect/myWords";
 import Avatar from "../chat/Avatar";
 import { getSocket } from "../realtime";
 import useRefetchOnFocus from "../utils/useRefetchOnFocus";
@@ -73,6 +76,63 @@ function Row({ person }) {
 
 export default function People() {
     const { viewer, signOut } = useSession();
+
+    // ── TYPO FIXING, AND IT LIVES IN THIS BROWSER ────────────────────────
+    // Both of these are read from and written to local storage and never
+    // reach the server: see src/chat/autocorrect/myWords.js for why. The
+    // switch starts off for everybody, and the word list is wiped when
+    // this person signs out of this browser.
+    const whoKey = (viewer && viewer.member_key) || "";
+    const [fixTypos, setFixTypos] = useState(() => isOn(whoKey));
+    const [words, setWords] = useState(() => myWords(whoKey));
+    const [newWord, setNewWord] = useState("");
+    // A phone does its own correcting and dChat stays out of its way, so
+    // the switch would be a promise the screen cannot keep.
+    const onTouch = typeof window !== "undefined" && window.matchMedia
+        ? window.matchMedia("(pointer: coarse)").matches
+        : false;
+
+    useEffect(() => {
+        setFixTypos(isOn(whoKey));
+        setWords(myWords(whoKey));
+    }, [whoKey]);
+
+    // The message box is on another screen and in another part of the
+    // tree, so it is told rather than asked.
+    const tellTheBox = () => window.dispatchEvent(new Event("dchat:autocorrect"));
+
+    function toggleFixTypos(on) {
+        setOn(whoKey, on);
+        setFixTypos(on);
+        tellTheBox();
+    }
+
+    function addMyWord() {
+        const one = newWord.trim();
+        if (!one) return;
+        setWords(addWord(whoKey, one));
+        setNewWord("");
+        tellTheBox();
+    }
+
+    function dropMyWord(word) {
+        setWords(removeWord(whoKey, word));
+        tellTheBox();
+    }
+
+    async function forgetMyWords() {
+        const yes = await dzConfirm({
+            title: "Forget every word you have added?",
+            message: "dChat will go back to fixing them like any other word."
+                + " The list is only in this browser, so this cannot be undone.",
+            confirmLabel: "Forget my words",
+            danger: true,
+        });
+        if (!yes) return;
+        forgetWords(whoKey);
+        setWords([]);
+        tellTheBox();
+    }
 
     // "Ask me for a code again." Ticking "trust this device" after a code
     // means the next sign-in skips the code step and sends no email, and
@@ -428,6 +488,105 @@ export default function People() {
                                 <span>{s.label}</span>
                             </label>
                         ))}
+                    </div>
+
+                    {/* ── WRITING, which is the typo fixer and nothing
+                        else. Its own card rather than a line under
+                        Notifications, because it is the one setting here
+                        that changes what a message says. */}
+                    <div className="dz-people-card">
+                        <h3 className="dz-people-card-title">
+                            <FiEdit3 aria-hidden="true" />
+                            Writing
+                        </h3>
+
+                        <label className="dz-people-switch">
+                            <input
+                                type="checkbox"
+                                checked={fixTypos}
+                                disabled={onTouch}
+                                onChange={(e) => toggleFixTypos(e.target.checked)}
+                            />
+                            <span>Fix obvious typos as I type</span>
+                        </label>
+                        <p className="dz-people-note">
+                            {onTouch
+                                ? "Your keyboard already does this, so dChat stays out of"
+                                  + " its way. The switch is for a computer."
+                                : "On a space or a full stop, dChat fixes a word only when"
+                                  + " there is one obvious answer, and tells you what it"
+                                  + " changed with an Undo beside it. Names, capitals,"
+                                  + " links and anything it is unsure of are left with the"
+                                  + " red underline. The dictionary is your browser's own:"
+                                  + " nothing you type is sent anywhere."}
+                        </p>
+
+                        <h4 className="dz-people-sub-title">My words</h4>
+                        <p className="dz-people-note">
+                            Words dChat must never change, and words it corrects
+                            towards: once "aywo" is on the list, typing "ayw"
+                            gives you "aywo". It needs to be one slip out and
+                            match only one word here, and it never touches a word
+                            that is already spelt right. They are kept in this
+                            browser only, never on our server, and they are
+                            cleared when you sign out.
+                        </p>
+                        <div className="dz-people-wordadd">
+                            <input
+                                className="dz-people-input"
+                                type="text"
+                                value={newWord}
+                                placeholder="Add a word"
+                                spellCheck="false"
+                                maxLength={40}
+                                onChange={(e) => setNewWord(e.target.value)}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        addMyWord();
+                                    }
+                                }}
+                            />
+                            <button
+                                type="button"
+                                className="dz-people-wordadd-go"
+                                onClick={addMyWord}
+                                disabled={!newWord.trim()}
+                                title={newWord.trim() ? "Add this word" : "Type a word first"}
+                            >
+                                Add
+                            </button>
+                        </div>
+
+                        {words.length > 0 ? (
+                            <>
+                                <ul className="dz-people-words">
+                                    {words.map((w) => (
+                                        <li key={w} className="dz-people-word">
+                                            {w}
+                                            <button
+                                                type="button"
+                                                onClick={() => dropMyWord(w)}
+                                                title={`Remove ${w}`}
+                                                aria-label={`Remove ${w}`}
+                                            >
+                                                &times;
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                                <button
+                                    type="button"
+                                    className="dz-people-link"
+                                    onClick={forgetMyWords}
+                                >
+                                    <FiTrash2 aria-hidden="true" />
+                                    Forget my words
+                                </button>
+                            </>
+                        ) : (
+                            <p className="dz-people-note">You have not added any words yet.</p>
+                        )}
                     </div>
 
                     <div className="dz-people-card">

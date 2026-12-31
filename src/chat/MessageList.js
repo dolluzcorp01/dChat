@@ -78,6 +78,24 @@ function dayLabel(when) {
 // formatter is en-GB and 24 hour, like the rest of the suite.
 const clockOf = (when) => clock(when);
 
+// A BOX YOU TYPE IN IS NOT PART OF THE SHIELD.
+//
+// The scroller refuses copy, cut and the browser's right click menu, so
+// that a conversation cannot be lifted out of dChat whole and so that
+// Save image as is never offered. A field somebody is typing in is the
+// opposite case: their own words, not yet sent, and they must be able to
+// cut a line, paste it back and right click a red underlined word to see
+// what the browser suggests instead.
+//
+// Nothing of this kind sits in the scroller today, but the moment one
+// does it would arrive silently broken, and "right click does nothing"
+// is a bug nobody reports because it looks like the app being careful.
+function inABox(e) {
+    const el = e.target;
+    if (!el || !el.closest) return false;
+    return Boolean(el.closest("input, textarea, [contenteditable='true']"));
+}
+
 export default function MessageList({
     messages,
     people,
@@ -391,9 +409,9 @@ export default function MessageList({
             ref={scrollRef}
             onScroll={onScroll}
             style={shield}
-            onCopy={(e) => e.preventDefault()}
-            onCut={(e) => e.preventDefault()}
-            onContextMenu={(e) => e.preventDefault()}
+            onCopy={(e) => { if (!inABox(e)) e.preventDefault(); }}
+            onCut={(e) => { if (!inABox(e)) e.preventDefault(); }}
+            onContextMenu={(e) => { if (!inABox(e)) e.preventDefault(); }}
         >
             {/* Said out loud rather than left as a blank grey panel,
                 because a screen that has simply stopped working looks
@@ -525,6 +543,10 @@ export default function MessageList({
                                    other chat app: the same list as the
                                    three-dot button. */
                                 onContextMenu={(e) => {
+                                    // A right click inside a typing field is
+                                    // the browser's, not ours: it is where
+                                    // the spelling suggestions live.
+                                    if (inABox(e)) return;
                                     e.preventDefault();
                                     if (message.deleted) return;
                                     showTools(message.message_id);

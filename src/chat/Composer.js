@@ -31,7 +31,7 @@
 //  server checks who may hear it, so this is a nudge and not a broadcast.
 // ============================================================================
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
     FiX, FiPaperclip, FiFile, FiAlertCircle, FiChevronUp, FiClock, FiSend,
     FiCheckSquare,
@@ -40,6 +40,7 @@ import { pastedText } from "./pasteToMarkdown";
 import { sizeLabel } from "./Attachment";
 import useBottomInset from "../utils/useBottomInset";
 import { useSession } from "../session";
+import useAutocorrect from "./autocorrect/useAutocorrect";
 import SendLater from "./SendLater";
 import VoiceRecorder from "./VoiceRecorder";
 
@@ -93,6 +94,28 @@ export default function Composer({
     const maxChars = Number(session && session.messageMaxChars) || LIMIT_BEFORE_WE_KNOW;
 
     const [text, setText] = useState("");
+
+    // ── AUTOCORRECT, AND THE NAMES IT MUST NEVER TOUCH ───────────────────
+    // Everybody in this room, the team and the room's own name, broken
+    // into words. A surname is not a misspelt word and a client's name is
+    // not a typo, so the fixer is given them and leaves them alone. The
+    // list is built from what this screen already holds, it stays in
+    // memory for as long as the room is open, and it is never written
+    // anywhere: see the note in autocorrect/myWords.js about why a name
+    // in local storage is a problem.
+    const viewerKey = (session && session.viewer && session.viewer.member_key) || "";
+    const names = useMemo(() => {
+        const set = new Set();
+        const take = (value) => {
+            for (const part of String(value || "").split(/[^A-Za-z'\u2019]+/)) {
+                if (part.length >= 3) set.add(part.toLowerCase());
+            }
+        };
+        for (const m of (conversation && conversation.members) || []) take(m && m.name);
+        take(conversation && conversation.name);
+        take(conversation && conversation.team_name);
+        return set;
+    }, [conversation]);
     const [pasteNote, setPasteNote] = useState("");
     const [dragging, setDragging] = useState(false);
     const [showAll, setShowAll] = useState(false);
@@ -109,6 +132,11 @@ export default function Composer({
     const [sendMenu, setSendMenu] = useState(false);
     const [picking, setPicking] = useState(false);
     const boxRef = useRef(null);
+
+    // The fixer itself. It owns the chip and the undo; the composer only
+    // tells it when a key has landed. Off unless the switch in My profile
+    // is on, and never on a touch screen.
+    const fixer = useAutocorrect({ who: viewerKey, names, boxRef, setText });
     const pickerRef = useRef(null);
     // The whole bar, measured so a toast can float clear of it. See
     // utils/useBottomInset.
@@ -218,6 +246,10 @@ export default function Composer({
     }
 
     function onKeyDown(e) {
+        // Ctrl+Z undoes the last fix, and only while the box still holds
+        // it. After that this stands aside and Ctrl+Z is the browser's.
+        if (fixer.onKeyDown(e)) return;
+
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault();
             submit();
@@ -341,6 +373,35 @@ export default function Composer({
 
             {pasteNote && !tooLong && (
                 <p className="dz-composer-note">{pasteNote}</p>
+            )}
+
+            {/* WHAT WAS CHANGED, AND THE WAY BACK. A fix nobody is told
+                about is a rewrite, so the chip says both words out loud
+                and keeps Undo next to them. It fades after a few seconds
+                rather than sitting above the box for ever. */}
+            {fixer.chip && (
+                <p className="dz-composer-fix" role="status">
+                    <span className="dz-composer-fix-was">{fixer.chip.was}</span>
+                    {" became "}
+                    <span className="dz-composer-fix-now">{fixer.chip.now}</span>
+                    <button
+                        type="button"
+                        className="dz-composer-fix-undo"
+                        onClick={fixer.undo}
+                        title="Put the word back as you typed it (Ctrl+Z)"
+                    >
+                        Undo
+                    </button>
+                    <button
+                        type="button"
+                        className="dz-composer-fix-close"
+                        onClick={fixer.dismissChip}
+                        title="Hide this"
+                        aria-label="Hide this"
+                    >
+                        &times;
+                    </button>
+                </p>
             )}
 
             {queue.length > 0 && (
@@ -514,9 +575,28 @@ export default function Composer({
                         const next = e.target.value;
                         setText(next);
                         sayTyping(next.trim().length > 0);
+                        // AFTER the letter is in, never before: the check
+                        // waits on a dictionary and typing must not.
+                        fixer.consider(next, e.target.selectionStart);
                     }}
                     onKeyDown={onKeyDown}
                     onPaste={onPaste}
+                    // THE ONE BOX IN dChat THAT IS CHECKED, and it is this
+                    // box whether you are writing a message or editing one,
+                    // because editing happens right here. Everything else
+                    // inherits spellcheck="false" from the page: see the
+                    // note in public/index.html.
+                    //
+                    // UNDERLINE ONLY, NEVER A CORRECTION. autoCorrect is off
+                    // on purpose. A phone that quietly rewrites a word in a
+                    // clinical message is worse than a typo, because nobody
+                    // sees it happen. The red line says "look at this" and
+                    // leaves the decision to the person writing.
+                    //
+                    // The dictionary is the browser's own, on this machine.
+                    // No text is sent anywhere to be checked.
+                    spellCheck={true}
+                    autoCorrect="off"
                     aria-label="Write a message"
                 />
                 )}

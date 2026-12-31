@@ -119,6 +119,150 @@ test.describe("messages", () => {
     // The frozen screens draw a 12 hour clock: "9:42 AM", "4:10 PM". The
     // sidebar is the one exception, where a row from today is the short
     // form with no suffix, as F1 page 2 shows it.
+
+    // SPELLCHECK, 30 December. The browser underlines a misspelt word in
+    // the box you write a message in, and nowhere else. A right click in
+    // that box has to reach the browser, because that is where the
+    // suggestions are, so dChat's own message menu must not open there.
+    // AUTOCORRECT, 30 December. Off for everybody until the switch in My
+    // profile is turned on, so the first thing to prove is that a typo
+    // survives an ordinary run untouched. The suite never turns it on:
+    // every other check here types exact words and compares them.
+    test("a typo is left exactly as typed while the switch is off", async () => {
+        const box = staffPage.locator(".dz-composer-box");
+        await box.click();
+        await box.fill("");
+        // Typed a key at a time, because the fixer watches for the space
+        // and a fill would never give it one.
+        await box.pressSequentially("seperate ", { delay: 10 });
+
+        await expect(box).toHaveValue("seperate ");
+        await expect(staffPage.locator(".dz-composer-fix")).toHaveCount(0);
+
+        // And nothing was downloaded for it: the word lists are only
+        // fetched once somebody opts in.
+        const fetched = await staffPage.evaluate(() =>
+            performance.getEntriesByType("resource").filter((r) => r.name.includes("/dict/")).length);
+        expect(fetched, "the word lists were downloaded with the switch off").toBe(0);
+
+        await box.fill("");
+    });
+
+    test("My profile offers the switch, and says where the words are kept", async () => {
+        const people = await staffCtx.newPage();
+        await people.goto("/people");
+
+        const card = people.locator(".dz-people-card", { hasText: "Writing" });
+        await expect(card).toBeVisible();
+
+        const toggle = card.locator("input[type='checkbox']");
+        await expect(toggle).not.toBeChecked();
+
+        // The promise the card makes, in the card's own words.
+        await expect(card).toContainText("nothing you type is sent anywhere");
+        await expect(card).toContainText("kept in this browser only");
+        await expect(card).toContainText("cleared");
+
+        // Add is refused until there is a word to add, and says so.
+        const add = card.getByRole("button", { name: "Add" });
+        await expect(add).toBeDisabled();
+        await expect(add).toHaveAttribute("title", "Type a word first");
+
+        await people.close();
+    });
+
+    // MY WORDS CORRECT TOWARDS THEMSELVES, 31 December. The only step in
+    // the suite that turns the fixer on, and it puts the switch and the
+    // list back exactly as it found them before it leaves. Nothing is
+    // sent: the words are typed into the box and the box is emptied.
+    test("a word I added is what my typo of it becomes", async () => {
+        const people = await staffCtx.newPage();
+        await people.goto("/people");
+        const card = people.locator(".dz-people-card", { hasText: "Writing" });
+
+        // The card has to say so where the word is added, or the first
+        // fix is a surprise.
+        await expect(card).toContainText("corrects towards");
+        await expect(card).toContainText("one slip");
+
+        const toggle = card.locator("input[type='checkbox']");
+        const wasOn = await toggle.isChecked();
+        if (!wasOn) await toggle.check();
+
+        const word = "zylovex";
+        await card.locator(".dz-people-input").fill(word);
+        await card.getByRole("button", { name: "Add" }).click();
+        await expect(card.locator(".dz-people-word", { hasText: word })).toBeVisible();
+
+        try {
+            const box = staffPage.locator(".dz-composer-box");
+            await box.click();
+            await box.fill("");
+
+            // One letter out, and three letters is close enough for a word
+            // of my own where the dictionary would still need four.
+            await box.pressSequentially("zylovexx ", { delay: 10 });
+            await expect(box).toHaveValue(`${word} `);
+
+            // The chip says what changed and offers Undo, and Undo puts
+            // the typo back exactly as typed.
+            const chip = staffPage.locator(".dz-composer-fix");
+            await expect(chip).toContainText(word);
+            await chip.getByRole("button", { name: /Undo/i }).click();
+            await expect(box).toHaveValue("zylovexx ");
+
+            // A word that is spelt right is never touched, even when one
+            // of my words is a slip away from it.
+            await box.fill("");
+            await box.pressSequentially("about ", { delay: 10 });
+            await expect(box).toHaveValue("about ");
+
+            await box.fill("");
+        } finally {
+            // Back exactly as it was, whatever happened above.
+            await people.reload();
+            const back = people.locator(".dz-people-card", { hasText: "Writing" });
+            const row = back.locator(".dz-people-word", { hasText: word });
+            if (await row.count()) await row.getByRole("button").click();
+            await expect(back.locator(".dz-people-word", { hasText: word })).toHaveCount(0);
+            if (!wasOn) await back.locator("input[type='checkbox']").uncheck();
+            await people.close();
+        }
+    });
+
+    test("the message box is spellchecked and the rest of the screen is not", async () => {
+        const body = staffPage.locator("body");
+        await expect(body).toHaveAttribute("spellcheck", "false");
+
+        const box = staffPage.locator(".dz-composer-box");
+        await expect(box).toHaveAttribute("spellcheck", "true");
+        await expect(box).toHaveAttribute("autocorrect", "off");
+
+        // The search box sits under the same page attribute and must not
+        // have switched itself back on.
+        const search = staffPage.locator("input[type='search'], .dz-search input").first();
+        if (await search.count()) {
+            expect(await search.evaluate((el) => el.spellcheck), "the chat search box is spellchecked")
+                .toBe(false);
+        }
+    });
+
+    test("a right click in the message box leaves the browser its own menu", async () => {
+        const box = staffPage.locator(".dz-composer-box");
+        await box.click();
+        await box.fill(uniqueWords("teh speling"));
+        await box.click({ button: "right" });
+
+        // dChat's message menu belongs to a message. If it opens over the
+        // box, the browser's menu was taken away and with it every
+        // spelling suggestion.
+        await expect(staffPage.locator(".dz-msg-menu")).toHaveCount(0);
+
+        // And the words are still there: nothing swallowed the click.
+        await expect(box).not.toHaveValue("");
+        await box.fill("");
+        await staffPage.keyboard.press("Escape");
+    });
     test("every time on the screen is written the one way", async () => {
         const times = await staffPage.locator("article.dz-message time").allTextContents();
         for (const t of times) {

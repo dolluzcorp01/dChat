@@ -21,6 +21,7 @@ import React, {
     useState,
 } from "react";
 import { api, setSessionEndedHandler } from "./api";
+import { forgetEverything } from "./chat/autocorrect/myWords";
 import { connectRealtime, disconnectRealtime } from "./realtime";
 import useRefetchOnFocus from "./utils/useRefetchOnFocus";
 
@@ -118,6 +119,12 @@ export function SessionProvider({ children }) {
             // somebody staring at an app they believe they have left is
             // worse than showing them the sign-in screen.
         }
+        // THE WORDS SOMEBODY ADDED GO WITH THEM. A word in that list is
+        // whatever their message needed, which on a shared laptop can be
+        // a patient's surname, so it does not outlive the session. See
+        // src/chat/autocorrect/myWords.js: the list is in this browser
+        // only and there is no other copy to lose.
+        forgetEverything();
         setState({ status: "out", data: null, notice: "" });
     }, []);
 

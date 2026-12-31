@@ -204,8 +204,11 @@ test("the watermark is the viewer's own name and id and nobody else's", () => {
 test("the message list wears all three, and the composer wears none", () => {
     const list = read("src/chat/MessageList.js");
     assert.match(list, /className="dz-messages dz-shield"/);
-    assert.match(list, /onCopy=\{\(e\) => e\.preventDefault\(\)\}/);
-    assert.match(list, /onContextMenu=\{\(e\) => e\.preventDefault\(\)\}/);
+    // 30 December: each of the three now stands aside for a box somebody
+    // is typing in, so a draft keeps its cut, its paste and the browser's
+    // spelling menu. Over the messages themselves nothing has changed.
+    assert.match(list, /onCopy=\{\(e\) => \{ if \(!inABox\(e\)\) e\.preventDefault\(\); \}\}/);
+    assert.match(list, /onContextMenu=\{\(e\) => \{ if \(!inABox\(e\)\) e\.preventDefault\(\); \}\}/);
     assert.match(list, /style=\{shield\}/);
 
     // Copy is blocked for everybody, staff and clients alike, which is

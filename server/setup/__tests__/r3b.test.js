@@ -334,7 +334,11 @@ test("the three-dot button does something, and a right click does the same thing
     // Both doors, the same menu.
     const opens = [...src.matchAll(/openMenuAt\(message\.message_id, e\)/g)];
     assert.ok(opens.length >= 2, "only one of the three-dot and the right click opens the menu");
-    assert.match(src, /onContextMenu=\{\(e\) => \{\s*e\.preventDefault\(\);/);
+    // 30 December: the handler now steps aside first when the click is
+    // inside a box somebody is typing in, so the browser can offer its
+    // spelling suggestions there. Over a message it still cancels the
+    // browser's menu and opens ours, which is what this line checks.
+    assert.match(src, /onContextMenu=\{\(e\) => \{[\s\S]{0,260}?e\.preventDefault\(\);/);
 
     // AND NO COPY IN IT. Copying is blocked over the messages for everybody,
     // and the app's own menu must not be the one place that is lifted.
