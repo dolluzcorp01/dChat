@@ -158,6 +158,42 @@
     color: var(--dz-muted);
 }
 
+/* "ESC-0004 is acknowledged now, so you are looking at Acknowledged."
+   Said when the tab has moved under somebody because the row they acted on
+   left the list they were standing in. Built to match the Tickets page's
+   own line, because the two say the same kind of thing. */
+.dz-esc-told {
+    display: flex;
+    align-items: center;
+    gap: var(--dz-space-2);
+    margin: 0 0 var(--dz-space-3);
+    padding: 10px 14px;
+    border: 1px solid var(--dz-orange);
+    border-left-width: 4px;
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-orange-wash);
+    color: var(--dz-ink);
+    font-size: var(--dz-text-sm);
+}
+
+.dz-esc-told svg {
+    flex: none;
+    color: var(--dz-orange-ink);
+}
+
+/* RESOLVED IS GOOD NEWS AND LOOKS LIKE IT. Pavithran, 31 December. The
+   orange line says "something moved", which is right for acknowledged and
+   right for withdrawn. A resolution is the end of the thing, and the same
+   green the Resolved badge already wears says so at a glance. */
+.dz-esc-told.is-done {
+    border-color: var(--dz-green);
+    background: var(--dz-green-bg);
+}
+
+.dz-esc-told.is-done svg {
+    color: var(--dz-green);
+}
+
 .dz-esc-trouble {
     display: flex;
     align-items: center;

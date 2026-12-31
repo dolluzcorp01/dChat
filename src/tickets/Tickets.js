@@ -48,6 +48,7 @@ import { getSocket } from "../realtime";
 import { whenWithZone, deviceZone } from "../utils/when";
 import DateField, { deviceDay } from "../utils/DateField";
 import { dzConfirm } from "../ui/Confirm";
+import followTheRow from "../utils/followTheRow";
 import "./Tickets.css";
 
 // THE SAME FOUR FACES THE CHAT OFFERS, and deliberately the same four: a
@@ -169,10 +170,15 @@ export default function Tickets() {
         setLoading(true);
         try {
             const data = await api.get(`/api/v1/tickets?mine=${mine}&status=${status}`);
-            setTickets(Array.isArray(data.tickets) ? data.tickets : []);
+            const rows = Array.isArray(data.tickets) ? data.tickets : [];
+            setTickets(rows);
             setTrouble("");
+            // Handed back so the caller can see whether the row it just
+            // acted on is still in this list. See followTheRow.
+            return rows;
         } catch (e) {
             setTrouble(e.message || "Could not load your tasks.");
+            return null;
         } finally {
             setLoading(false);
         }
@@ -220,10 +226,55 @@ export default function Tickets() {
     };
 
     // Anything that moved a task: refresh the list and move the rail badge.
-    const afterChange = useCallback(() => {
+    // ── THE ROW YOU JUST ACTED ON DOES NOT GET TO VANISH ─────────────────
+    //
+    // The same bug the Escalations page had, found there on 31 December
+    // and the same here: mark a task done while standing on the Open chip
+    // and the row leaves the list, the detail closes with it, and the
+    // screen says there is nothing here. The tab follows the row instead,
+    // and a task that has gone from every chip says so in words. The rule
+    // is in src/utils/followTheRow.js, shared so the two pages cannot
+    // drift apart.
+    const afterChange = useCallback(async (moved) => {
         ticketsChanged();
-        load();
-    }, [load]);
+        const rows = await load();
+        if (!moved || !Array.isArray(rows)) return;
+
+        const { move, gone } = followTheRow({
+            filter: status,
+            stillThere: rows.some((t) => t.ticket_id === moved.id),
+            nextStatus: moved.status,
+            known: STATUSES.map((f) => f.value),
+        });
+
+        if (move) {
+            const chip = STATUSES.find((f) => f.value === move);
+            setTold({
+                reference: moved.reference,
+                what: `is ${chip ? chip.label.toLowerCase() : move} now, so you are looking at ${chip ? chip.label : move}`,
+                // Finished is good news and the line goes green for it,
+                // the same as a resolved escalation. Everything else keeps
+                // the orange, which means "something moved".
+                tone: move === "done" ? "done" : "",
+                at: Date.now(),
+            });
+            const next = new URLSearchParams(params);
+            next.set("status", move);
+            setParams(next, { replace: true });
+            // The detail stays open: openId is untouched, and the row is
+            // in the list we are about to show.
+        } else if (gone) {
+            setTold({
+                reference: moved.reference,
+                what: "is no longer in this view",
+                at: Date.now(),
+            });
+            setOpenId(null);
+        }
+        // `params` and `setParams` are read for the one hop and would make
+        // this run again for the change it makes itself.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [load, status]);
 
     // SOMEBODY ELSE MOVED A TASK, OR SAID SOMETHING ON ONE.
     //
@@ -305,7 +356,10 @@ export default function Tickets() {
                 the verb, never the words. It fades after nine seconds; the
                 mark on the row stays until the task is opened. */}
             {told && (
-                <p className="dz-tkt-told" role="status">
+                <p
+                    className={`dz-tkt-told${told.tone === "done" ? " is-done" : ""}`}
+                    role="status"
+                >
                     <FiBell aria-hidden="true" />
                     <strong>{told.reference}</strong> {told.what}.
                 </p>
@@ -511,14 +565,24 @@ function TicketDetail({ item, onChanged }) {
             if (data && data.ticket) setState((was) => ({ ...(was || {}), ...data }));
             else await read();
             // The list carries the status and the ETA, and the rail badge
-            // carries the count. Both move with this.
-            if (onChanged) onChanged();
+            // carries the count. Both move with this. The status goes with
+            // it so the page can follow the row if this action has just
+            // taken it off the chip somebody is standing on; null when the
+            // server did not hand one back, which still gets a word said
+            // if the row has left the list.
+            if (onChanged) {
+                onChanged({
+                    id: item.ticket_id,
+                    status: (data && data.ticket && data.ticket.status) || null,
+                    reference: item.reference,
+                });
+            }
         } catch (e) {
             setTrouble(e.message || "Could not do that.");
         } finally {
             setBusy("");
         }
-    }, [onChanged, read]);
+    }, [onChanged, read, item.ticket_id, item.reference]);
 
     // It fades. A confirmation that stays forever stops being read, and the
     // fact it confirms is on the screen beside it anyway.

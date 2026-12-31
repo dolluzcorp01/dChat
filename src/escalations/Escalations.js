@@ -26,6 +26,7 @@ import {
 import { api } from "../api";
 import { useSession } from "../session";
 import { getSocket, onSetupChanged } from "../realtime";
+import followTheRow from "../utils/followTheRow";
 import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import Dropdown from "../chat/Dropdown";
 import "./Escalations.css";
@@ -63,6 +64,10 @@ const REASON_WORD = {
     raiser: "raised it",
 };
 
+// How long the "it moved" line stays. The same nine seconds the Tickets
+// page uses, so the two pages do not feel like two products.
+const TOLD_MS = 9000;
+
 const STATUS_WORD = {
     open: "Open",
     acknowledged: "Acknowledged",
@@ -84,6 +89,15 @@ export default function Escalations() {
     const [administer, setAdminister] = useState(false);
     const [loading, setLoading] = useState(true);
     const [trouble, setTrouble] = useState("");
+    // "ESC-0004 is acknowledged now", at the top of the list, for nine
+    // seconds. Said because the tab moved underneath somebody, and a tab
+    // that moves without a word is the same surprise in the other
+    // direction.
+    // { text, tone }. The tone is "done" for a resolution, which is the
+    // one move on this page that is good news, and the line goes green
+    // for it. Pavithran, 31 December. Everything else keeps the orange,
+    // which is the colour of "something changed", not of "well done".
+    const [told, setTold] = useState(null);
 
 
     // THE OPEN CARD HAS TO MOVE AS WELL. The socket used to reload only the
@@ -99,18 +113,29 @@ export default function Escalations() {
             const search = new URLSearchParams();
             if (status !== "all") search.set("status", status);
             const answer = await api.get(`/api/v1/escalations?${search.toString()}`);
-            setList(answer.escalations || []);
+            const rows = answer.escalations || [];
+            setList(rows);
             setCounts(answer.counts || { all: 0, open: 0, acknowledged: 0, resolved: 0 });
             setAdminister(Boolean(answer.can && answer.can.administer));
             setTrouble("");
+            // Handed back so the caller can see whether the row it just
+            // acted on is still in this list. See followTheRow.
+            return rows;
         } catch (e) {
             setTrouble(e.message);
+            return null;
         } finally {
             setLoading(false);
         }
     }, [status]);
 
     useEffect(() => { load(); }, [load]);
+
+    useEffect(() => {
+        if (!told) return undefined;
+        const timer = setTimeout(() => setTold(null), TOLD_MS);
+        return () => clearTimeout(timer);
+    }, [told]);
 
     // The backup, for a tab that was asleep or a socket that dropped while
     // the laptop had its lid shut.
@@ -137,6 +162,42 @@ export default function Escalations() {
         if (!value || value === "all") next.delete(key);
         else next.set(key, String(value));
         setParams(next, { replace: true });
+    };
+
+    // ── THE ROW YOU JUST ACTED ON DOES NOT GET TO VANISH ─────────────────
+    //
+    // Acknowledge an escalation while standing on the Open chip and it is
+    // not an open escalation any more, so the list it was in is the one
+    // list it cannot be in. It used to disappear, the card closed with it
+    // and the page said "Nothing is open right now", which reads as
+    // "deleted". The tab follows the row instead, the card stays open, and
+    // a withdrawal - the one case where it really has gone - says so.
+    // The rule itself is in src/utils/followTheRow.js.
+    const afterAct = async (moved) => {
+        const rows = await load();
+        if (!moved || !Array.isArray(rows)) return;
+
+        const { move, gone } = followTheRow({
+            filter: status,
+            stillThere: rows.some((e) => e.escalation_id === moved.id),
+            nextStatus: moved.status,
+            known: FILTERS.map((f) => f.value),
+        });
+
+        const next = new URLSearchParams(params);
+        if (move) {
+            setTold({
+                text: `${moved.reference} is ${STATUS_WORD[move].toLowerCase()} now, so you are looking at ${STATUS_WORD[move]}.`,
+                tone: move === "resolved" ? "done" : "",
+            });
+            // The card is left open on purpose: `open` is untouched.
+            next.set("status", move);
+            setParams(next, { replace: true });
+        } else if (gone) {
+            setTold({ text: `${moved.reference} was withdrawn, so it is off every list.`, tone: "" });
+            next.delete("open");
+            setParams(next, { replace: true });
+        }
     };
 
     return (
@@ -190,6 +251,15 @@ export default function Escalations() {
                         ))}
                     </div>
 
+                    {told && (
+                        <p
+                            className={`dz-esc-told${told.tone === "done" ? " is-done" : ""}`}
+                            role="status"
+                        >
+                            <FiCheckCircle aria-hidden="true" /> {told.text}
+                        </p>
+                    )}
+
                     {trouble && (
                         <p className="dz-esc-trouble" role="status">
                             <FiAlertTriangle aria-hidden="true" /> {trouble}
@@ -216,7 +286,7 @@ export default function Escalations() {
                                 pulse={pulse}
                                 onToggle={() =>
                                     change("open", openId === item.escalation_id ? null : item.escalation_id)}
-                                onChanged={load}
+                                onChanged={afterAct}
                                 onOpenChat={() => {
                                     if (!item.conversation_id) return;
                                     navigate(
@@ -355,14 +425,17 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
         return () => { gone = true; };
     }, [administer, state]);
 
-    async function act(what, path, body) {
+    // `becomes` is the status this action puts the escalation into, or
+    // null for one that leaves it where it is, like setting an owner. The
+    // shell needs it to know which tab to follow the row to.
+    async function act(what, path, body, becomes) {
         if (busy) return;
         setBusy(what);
         setTrouble("");
         try {
             await api.post(`/api/v1/escalations/${id}${path}`, body || {});
             await load();
-            onChanged();
+            onChanged({ id, status: becomes || null, reference: state.escalation.reference });
         } catch (e) {
             setTrouble(e.message);
         } finally {
@@ -472,7 +545,10 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                                     setBusy("withdraw");
                                     try {
                                         await api.del(`/api/v1/escalations/${id}`);
-                                        onChanged();
+                                        // No status: a withdrawn escalation
+                                        // is on no list at all, which is the
+                                        // one case that is told in words.
+                                        onChanged({ id, status: null, reference: esc.reference });
                                     } catch (e) {
                                         setTrouble(e.message);
                                     } finally {
@@ -534,7 +610,7 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                                 type="button"
                                 className="dz-esc-primary"
                                 disabled={busy === "ack"}
-                                onClick={() => act("ack", "/acknowledge")}
+                                onClick={() => act("ack", "/acknowledge", null, "acknowledged")}
                             >
                                 <FiCheck aria-hidden="true" />
                                 {busy === "ack" ? "Acknowledging..." : "Acknowledge"}
@@ -567,7 +643,7 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                                     type="button"
                                     className="dz-esc-primary"
                                     disabled={busy === "resolve" || !resolution.trim()}
-                                    onClick={() => act("resolve", "/resolve", { resolution_note: resolution })}
+                                    onClick={() => act("resolve", "/resolve", { resolution_note: resolution }, "resolved")}
                                 >
                                     <FiCheckCircle aria-hidden="true" />
                                     {busy === "resolve" ? "Resolving..." : "Mark resolved"}
@@ -586,7 +662,7 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                                 type="button"
                                 className="dz-esc-ghost"
                                 disabled={busy === "reopen"}
-                                onClick={() => act("reopen", "/reopen")}
+                                onClick={() => act("reopen", "/reopen", null, "open")}
                             >
                                 <FiRotateCcw aria-hidden="true" /> Reopen later
                             </button>

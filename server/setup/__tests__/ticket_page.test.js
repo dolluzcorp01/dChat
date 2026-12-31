@@ -243,7 +243,10 @@ test("every event on a task is said out loud on the page", () => {
         "overdue"]) {
         assert.match(tickets, new RegExp(`${event}: "`), `nothing is said for ${event}`);
     }
-    assert.match(tickets, /<p className="dz-tkt-told" role="status">/);
+    // 31 December: the line now carries a tone as well, green when a task
+    // has been finished, so the class is built rather than written out.
+    assert.match(tickets, /className=\{`dz-tkt-told\$\{told\.tone === "done" \? " is-done" : ""\}`\}/);
+    assert.match(tickets, /role="status"/);
     assert.match(read("src/tickets/Tickets.css"), /\.dz-tkt-told \{/);
 });
 
