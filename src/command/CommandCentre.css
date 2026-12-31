@@ -16,12 +16,8 @@
     max-width: 1460px;
 }
 
-.dz-cc-grid {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 18px;
-    margin-top: 18px;
-}
+/* The two column grid went on 31 December with the second panel: the
+   overview is one panel now, a block a client, and it takes the width. */
 
 .dz-cc-panel {
     border: 1px solid var(--dz-line);
@@ -30,10 +26,6 @@
     padding: 16px 18px 18px;
     min-width: 0;
     margin-top: 18px;
-}
-
-.dz-cc-grid .dz-cc-panel {
-    margin-top: 0;
 }
 
 .dz-cc-panel-title {
@@ -93,47 +85,75 @@
     color: var(--dz-ink);
 }
 
-/* ── The client tabs ──────────────────────────────────────────────────── */
+/* The client cards that stood at the top of the overview were removed
+   on 31 December: four figures a client, and Pavithran did not want
+   them. Right now took their place, and the card rules went with them -
+   along with the pressed state of a ghost button, which only the Open
+   button on a card ever used. The row of client tabs the cards had
+   replaced went on 31 December too. */
 
-.dz-cc-clients {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 18px;
-}
-
-.dz-cc-client {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 150px;
-    padding: 10px 14px;
-    border: 1px solid var(--dz-line);
-    border-radius: var(--dz-radius);
-    background: var(--dz-surface);
-    font-family: inherit;
-    text-align: left;
-    cursor: pointer;
-    transition: border-color var(--dz-ease), background var(--dz-ease);
-}
-
-.dz-cc-client:hover {
-    border-color: var(--dz-orange-ink);
-}
-
-.dz-cc-client.is-on {
-    border-color: var(--dz-orange-ink);
-    background: var(--dz-orange-wash);
-}
-
-.dz-cc-client-name {
-    font-size: var(--dz-text-base);
-    font-weight: 600;
-    color: var(--dz-ink);
-}
-
-.dz-cc-client-sub {
+/* Read only, and it looks it: no border, no button, one line. */
+.dz-cc-archived {
+    margin: var(--dz-space-4) 0 0;
     font-size: var(--dz-text-xs);
+    color: var(--dz-faint);
+    line-height: 1.6;
+}
+
+/* Right now is one list per client rather than one client at a time. */
+/* ONE BLOCK A CLIENT, TWO OR THREE ACROSS. Stacked full width they ran
+   down a page and a half with a band of empty paper beside every name,
+   so they sit in a grid that fits as many as the window has room for:
+   three on a wide screen, two at 1366, one on a phone. auto-fit rather
+   than auto-fill so two clients fill the row instead of leaving a
+   column of nothing where a third would go. */
+.dz-cc-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+    gap: var(--dz-space-4);
+}
+
+/* Each block keeps its own outline now that they are beside each other
+   rather than under one another. */
+.dz-cc-group {
+    min-width: 0;
+    padding: var(--dz-space-3) var(--dz-space-4) var(--dz-space-4);
+    border: 1px solid var(--dz-line-2);
+    border-radius: var(--dz-radius);
+}
+
+/* The client's own open escalations, indented inside their block so it
+   is plain whose they are. */
+.dz-cc-subpanel {
+    margin-top: var(--dz-space-3);
+    padding: var(--dz-space-3);
+    border-radius: var(--dz-radius-sm);
+    background: var(--dz-paper);
+}
+
+.dz-cc-subpanel-title {
+    margin: 0 0 var(--dz-space-2);
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dz-muted);
+}
+
+.dz-cc-group-name {
+    margin: 0 0 var(--dz-space-2);
+    font-size: var(--dz-text-xs);
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dz-muted);
+}
+
+/* How long it has been waiting, on the row, because the oldest open one
+   is the one somebody wants to find. */
+.dz-cc-age {
+    font-size: var(--dz-text-xs);
+    font-weight: 600;
     color: var(--dz-muted);
 }
 
@@ -207,6 +227,13 @@
     font-size: var(--dz-text-sm);
     padding-bottom: 8px;
     border-bottom: 1px solid var(--dz-line-2);
+}
+
+/* The rule under the last one has nothing beneath it to divide, and it
+   read as a stray line across the bottom of the box. */
+.dz-cc-escalations li:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
 }
 
 .dz-cc-state {
@@ -382,26 +409,51 @@
     margin-top: 18px;
 }
 
+/* THE SAME BLOCK AS A CLIENT ON THE OVERVIEW: a quiet outline, the
+   label above in small capitals, the figure under it. The four tinted
+   boxes this replaced were the loudest thing on any of the three views
+   and made the presence report look like a different app. */
+.dz-cc-figures {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: var(--dz-space-4);
+    margin-top: 18px;
+}
+
 .dz-cc-figurecard {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    min-width: 150px;
-    padding: 12px 16px;
-    border: 1px solid var(--dz-line);
+    gap: var(--dz-space-2);
+    min-width: 0;
+    padding: var(--dz-space-3) var(--dz-space-4) var(--dz-space-4);
+    border: 1px solid var(--dz-line-2);
     border-radius: var(--dz-radius);
     background: var(--dz-surface);
 }
 
-.dz-cc-figurevalue {
-    font-size: 21px;
+.dz-cc-figurelabel {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--dz-text-xs);
     font-weight: 700;
-    color: var(--dz-orange-dark);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--dz-muted);
 }
 
-.dz-cc-figurelabel {
-    font-size: var(--dz-text-xs);
-    color: var(--dz-muted);
+/* The dot is laid out by the people list elsewhere, where it sits in a
+   grid area. Here it is just an inline mark and must hold its size. */
+.dz-cc-figurelabel .dz-dot {
+    flex: none;
+}
+
+.dz-cc-figurevalue {
+    font-family: var(--dz-font-heading);
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--dz-ink);
 }
 
 .dz-cc-tablewrap {
@@ -427,14 +479,84 @@
 
 .dz-cc-table th {
     font-size: var(--dz-text-xs);
+    font-weight: 700;
     text-transform: uppercase;
     letter-spacing: 0.7px;
     color: var(--dz-muted);
+    background: var(--dz-surface-2);
     border-bottom: 1px solid var(--dz-line);
 }
 
 .dz-cc-table tbody tr:nth-child(even) {
+    background: #FCFBF9;
+}
+
+/* Something under the pointer, so a finger tracking one person across
+   seven columns does not lose the row. Quiet: the audit log beside it
+   has no colour in its table at all. */
+.dz-cc-table tbody tr:hover {
     background: var(--dz-surface-2);
+}
+
+/* The name is what the row is about, so it is the one cell in ink. */
+.dz-cc-table td.dz-cc-td-name {
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+/* WHICH SIDE THE PERSON IS ON, as a chip rather than a word in a column
+   of words. Client is the one that matters: an admin reading this report
+   is usually checking whether a client was left waiting. */
+.dz-cc-role {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: var(--dz-radius-pill);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--dz-blue);
+    background: var(--dz-blue-bg);
+}
+
+.dz-cc-role.is-client {
+    color: var(--dz-orange-ink);
+    background: var(--dz-orange-wash);
+}
+
+/* STILL THERE AS THIS IS READ. The cell says "Online now" or "Away now"
+   rather than a time, and it gets the dot those words mean. */
+.dz-cc-live {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 600;
+}
+
+.dz-cc-livedot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+}
+
+.dz-cc-live.is-online {
+    color: var(--dz-green);
+}
+
+.dz-cc-live.is-away {
+    color: var(--dz-amber);
+}
+
+/* The hours read as figures, not as states. They were green and amber
+   down the whole table, which put more colour on this view than the
+   other two have between them. Weight tells the two apart instead. */
+.dz-cc-table td.dz-cc-td-online {
+    font-weight: 600;
+    color: var(--dz-ink);
+}
+
+.dz-cc-table td.dz-cc-td-away {
+    color: var(--dz-muted);
 }
 
 /* The sentence that says what happened. It needs the table's own
@@ -474,12 +596,6 @@
    its consent rows and the list of requests. Phase 5 removed the
    feature, so its styles went with it. */
 
-
-@media (max-width: 1040px) {
-    .dz-cc-grid {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
 
 /* The acknowledgement figure, under the list it describes. */
 .dz-cc-figure-label {

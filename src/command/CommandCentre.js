@@ -28,6 +28,9 @@ import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import useExport from "../utils/useExport";
 import Dropdown from "../chat/Dropdown";
 import DateField from "../utils/DateField";
+// The same "5h 48m" the Escalations page writes, so an age reads the
+// same on both screens.
+import { spell } from "../escalations/Escalations";
 import "./CommandCentre.css";
 import { whenExact, clock, dayShort } from "../utils/when";
 
@@ -95,7 +98,7 @@ export default function CommandCentre() {
                 ))}
             </div>
 
-            {view === "overview" && <Overview params={params} change={change} />}
+            {view === "overview" && <Overview />}
             {view === "presence" && <Presence />}
             {view === "audit" && <Audit />}
         </div>
@@ -104,22 +107,48 @@ export default function CommandCentre() {
 
 // ── Overview ─────────────────────────────────────────────────────────────
 
-function Overview({ params, change }) {
-    const [state, setState] = useState(null);
+function Overview() {
+    // ── EVERY CLIENT AT ONCE ─────────────────────────────────────────────
+    //
+    // Pavithran, 31 December, Option B. The page used to show one client:
+    // you pressed a tab, read that client, pressed the next. The question
+    // an admin actually opens this page with is "is anything on fire
+    // anywhere", and the old shape answered it one press at a time.
+    //
+    // WHY IT IS ONE REQUEST PER CLIENT. The overview route answers for one
+    // client, and this round may not change a server route. So the page
+    // asks it once for each client the admin may see, in parallel, and
+    // joins the answers here. With three clients that is three requests on
+    // a screen somebody opens once and leaves open. If the client list
+    // ever grows past a dozen, one route change - the overview answering
+    // for all of them - removes this entirely, and that is the moment to
+    // make it, not before.
+    const [first, setFirst] = useState(null);
+    const [perClient, setPerClient] = useState({});
     const [trouble, setTrouble] = useState("");
-    const client = params.get("client") || "";
 
     const load = useCallback(async () => {
         try {
-            const answer = await api.get(
-                `/api/v1/admin/overview${client ? `?client=${encodeURIComponent(client)}` : ""}`
-            );
-            setState(answer);
+            const head = await api.get("/api/v1/admin/overview");
+            setFirst(head);
             setTrouble("");
+
+            const rest = await Promise.all(
+                (head.clients || []).map((c) =>
+                    api.get(`/api/v1/admin/overview?client=${encodeURIComponent(c.client_id)}`)
+                        .then((answer) => [c.client_id, answer])
+                        // ONE CLIENT FAILING MUST NOT EMPTY THE PAGE. The
+                        // card still draws with the numbers the first
+                        // answer gave; only its people and escalations go
+                        // missing, and they go missing quietly.
+                        .catch(() => [c.client_id, null])
+                )
+            );
+            setPerClient(Object.fromEntries(rest));
         } catch (e) {
             setTrouble(e.message);
         }
-    }, [client]);
+    }, []);
 
     useEffect(() => { load(); }, [load]);
 
@@ -140,128 +169,155 @@ function Overview({ params, change }) {
     useRefetchOnFocus(() => load());
 
     if (trouble) return <p className="dz-cc-trouble" role="status">{trouble}</p>;
-    if (!state) return <p className="dz-cc-empty">Loading.</p>;
-    if (!state.clients.length) {
+    if (!first) return <p className="dz-cc-empty">Loading.</p>;
+    if (!first.clients.length) {
         return (
             <p className="dz-cc-empty">
-                You have not been granted any client. A sub admin with no grants
-                administers nothing, which is the correct starting point. Ask a super
-                admin to widen your scope in dAdmin.
+                You have not been granted any client. Ask a super admin to widen
+                your scope in dAdmin.
             </p>
         );
     }
 
+    const clients = first.clients;
+    const partOf = (id) => perClient[id] || null;
+    const peopleOf = (id) => (partOf(id) ? partOf(id).people : []);
+
+    // Every open escalation on every client the admin may see, oldest
+    // first, because the oldest is the one somebody has been waiting on.
+    const everything = [];
+    for (const c of clients) {
+        const part = partOf(c.client_id);
+        if (!part) continue;
+        for (const e of part.escalations || []) {
+            everything.push({ ...e, client_id: c.client_id, client_name: c.name });
+        }
+    }
+    everything.sort((a, b) => new Date(a.raised_time) - new Date(b.raised_time));
+
+    const minutesSince = (when) =>
+        Math.max(0, Math.round((Date.now() - new Date(when)) / 60000));
+
     return (
         <>
-            <div className="dz-cc-clients" role="group" aria-label="Client">
-                {state.clients.map((c) => (
+            {/* ONE PANEL, ONE BLOCK A CLIENT. Pavithran, 31 December:
+                the client cards went, Right now took the top of the
+                page, and then a slip of mine drew the escalation list
+                again under every client - which is the shape he wanted.
+                So that is the shape, properly: each client's own people,
+                then that client's own open escalations under them, and
+                no separate list of everybody's at the foot. An admin
+                reads one client at a time and sees who is there and what
+                is waiting on them together.
+
+                SIDE BY SIDE, two or three across. Stacked full width,
+                three clients ran down a page and a half with a band of
+                empty paper beside every name. */}
+            <section className="dz-cc-panel">
+                <h2 className="dz-cc-panel-title">
+                    Right now
                     <button
-                        key={c.client_id}
                         type="button"
-                        className={`dz-cc-client${state.chosen === c.client_id ? " is-on" : ""}`}
-                        aria-pressed={state.chosen === c.client_id}
-                        onClick={() => change("client", c.client_id)}
+                        className="dz-cc-refresh"
+                        onClick={load}
+                        title="Check again"
+                        aria-label="Check again"
                     >
-                        <span className="dz-cc-client-name">{c.name}</span>
-                        <span className="dz-cc-client-sub">
-                            {`${c.teams} team${c.teams === 1 ? "" : "s"}`}
-                            {c.open_escalations
-                                ? ` \u00b7 ${c.open_escalations} open`
-                                : ""}
-                        </span>
+                        <FiRefreshCw aria-hidden="true" />
                     </button>
-                ))}
-            </div>
-
-            <div className="dz-cc-grid">
-                <section className="dz-cc-panel">
-                    <h2 className="dz-cc-panel-title">
-                        Right now
-                        <button
-                            type="button"
-                            className="dz-cc-refresh"
-                            onClick={load}
-                            title="Check again"
-                            aria-label="Check again"
-                        >
-                            <FiRefreshCw aria-hidden="true" />
-                        </button>
-                    </h2>
-                    <ul className="dz-cc-people">
-                        {state.people.map((p) => (
-                            <li key={p.member_key}>
-                                <span className={`dz-dot dz-dot--${p.status}`} aria-hidden="true" />
-                                <span className="dz-cc-person-name">{p.name}</span>
-                                <span className="dz-cc-person-side">{p.side}</span>
-                                <span className="dz-cc-person-hours">
-                                    {p.side === "Client"
-                                        ? p.status
-                                        : (p.online_today
-                                            ? `${p.status} - ${p.online_today} today`
-                                            : p.status)}
-                                </span>
-                            </li>
-                        ))}
-                        {!state.people.length && (
-                            <li className="dz-cc-none">Nobody is mapped to this client yet.</li>
-                        )}
-                    </ul>
-                    <p className="dz-cc-note">
-                        A client never has hours here. The F1 screens promise them an
-                        online or away dot and nothing more, so no row is written.
-                    </p>
-                </section>
-
-                <section className="dz-cc-panel">
-                    <h2 className="dz-cc-panel-title">Escalations</h2>
-                    <ul className="dz-cc-escalations">
-                        {state.escalations.map((e) => (
-                            <li key={e.escalation_id}>
-                                <a className="dz-link" href={`/escalations?open=${e.escalation_id}`}>
-                                    {e.reference}
-                                </a>
-                                <span className={`dz-cc-state dz-cc-state--${e.status}`}>
-                                    {e.status}
-                                </span>
-                                {e.urgency === "urgent" && (
-                                    <span className="dz-cc-urgent">
-                                        <FiAlertTriangle aria-hidden="true" /> Urgent
-                                    </span>
+                </h2>
+                <div className="dz-cc-groups">
+                {clients.map((c) => {
+                    const rank = (pp) =>
+                        (pp.status === "online" ? 0 : pp.status === "away" ? 1 : 2);
+                    const rows = [...peopleOf(c.client_id)].sort(
+                        (a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name))
+                    );
+                    // This client's own, oldest first: the oldest is the
+                    // one somebody has been waiting on.
+                    const open = everything.filter(
+                        (e) => String(e.client_id) === String(c.client_id)
+                    );
+                    return (
+                        <div className="dz-cc-group" key={c.client_id}>
+                            <h3 className="dz-cc-group-name">{c.name}</h3>
+                            <ul className="dz-cc-people">
+                                {rows.map((pp) => (
+                                    <li key={pp.member_key}>
+                                        <span className={`dz-dot dz-dot--${pp.status}`} aria-hidden="true" />
+                                        <span className="dz-cc-person-name">{pp.name}</span>
+                                        <span className="dz-cc-person-side">{pp.side}</span>
+                                        <span className="dz-cc-person-hours">
+                                            {pp.side === "Client"
+                                                ? pp.status
+                                                : (pp.online_today
+                                                    ? `${pp.status} - ${pp.online_today} today`
+                                                    : pp.status)}
+                                        </span>
+                                    </li>
+                                ))}
+                                {!rows.length && (
+                                    <li className="dz-cc-none">Nobody is mapped to this client yet.</li>
                                 )}
-                                <span className="dz-cc-escalation-title">{e.title}</span>
-                                <span className="dz-cc-escalation-who">
-                                    {e.raised_by} in {e.team_name}
-                                </span>
-                            </li>
-                        ))}
-                        {!state.escalations.length && (
-                            <li className="dz-cc-none">Nothing open for this client.</li>
-                        )}
-                    </ul>
-                    {/* UNDER the list, and labelled. Above it, with no
-                        label, "Nothing has been acknowledged in the last
-                        30 days" read as the empty state for the list
-                        underneath, which was sitting there full. */}
-                    <p className="dz-cc-figure">
-                        <span className="dz-cc-figure-label">Time to acknowledge</span>
-                        {state.figures.avg_acknowledge_minutes === null
-                            ? "nothing acknowledged in the last 30 days"
-                            : `${state.figures.avg_acknowledge_minutes} min on average, over ${state.figures.acknowledged_count} in 30 days`}
-                    </p>
-                </section>
-            </div>
+                            </ul>
+
+                            <div className="dz-cc-subpanel">
+                                <h4 className="dz-cc-subpanel-title">Open escalations</h4>
+                                <ul className="dz-cc-escalations">
+                                    {open.map((e) => (
+                                        <li key={e.escalation_id}>
+                                            <a className="dz-link" href={`/escalations?open=${e.escalation_id}`}>
+                                                {e.reference}
+                                            </a>
+                                            <span className={`dz-cc-state dz-cc-state--${e.status}`}>
+                                                {e.status}
+                                            </span>
+                                            {e.urgency === "urgent" && (
+                                                <span className="dz-cc-urgent">
+                                                    <FiAlertTriangle aria-hidden="true" /> Urgent
+                                                </span>
+                                            )}
+                                            <span className="dz-cc-age">{spell(minutesSince(e.raised_time))}</span>
+                                            <span className="dz-cc-escalation-title">{e.title}</span>
+                                            <span className="dz-cc-escalation-who">
+                                                {e.raised_by} in {e.team_name}
+                                            </span>
+                                        </li>
+                                    ))}
+                                    {!open.length && (
+                                        <li className="dz-cc-none">Nothing is open for this client.</li>
+                                    )}
+                                </ul>
+                            </div>
+                        </div>
+                    );
+                })}
+                </div>
+                <p className="dz-cc-note">Clients never show hours here.</p>
+            </section>
+
+            {/* ARCHIVED, READ ONLY AND SAID IN ONE LINE. F2 page 6 draws a
+                count and a View archived button. dChat cannot count them
+                without a new route and must not archive anything, so the
+                line says what archiving means and points at the one place
+                it happens. */}
+            <p className="dz-cc-archived">
+                Archived teams keep their history read-only and the client loses
+                access. Teams are archived in dAdmin.
+            </p>
 
             <section className="dz-cc-panel">
                 <h2 className="dz-cc-panel-title">Setup lives in dAdmin</h2>
                 <p className="dz-cc-note">
-                    Members and alignment, clients and workspaces, invites and the
-                    dChat settings are all managed in dAdmin, which owns setup for the
-                    whole suite. dChat shows what they decided and never changes it
-                    from here, so the two can never disagree.
+                    Teams, members, invites and settings are managed in dAdmin.
                 </p>
                 <a
                     className="dz-cc-out"
-                    href={`${state.setupUrl}/dchat/teams`}
+                    // This link used to point at a lower case path with
+                    // a slash in it, which dAdmin has no route for: its
+                    // page is dChat_Teams. Found on 31 December while
+                    // giving the cards their own links out.
+                    href={`${first.setupUrl}/dChat_Teams`}
                     target="_blank"
                     rel="noreferrer"
                 >
@@ -324,9 +380,13 @@ function Presence() {
 
             {state && (
                 <>
+                    {/* The four figures, in the same block the overview
+                        draws a client in. Online carries a green dot and
+                        away an amber one: the two colours this app uses
+                        for those words everywhere else. */}
                     <div className="dz-cc-figures">
-                        <Figure label="Online, avg per day" value={state.figures.avg_online} />
-                        <Figure label="Away, avg per day" value={state.figures.avg_away} />
+                        <Figure label="Online, avg per day" value={state.figures.avg_online} tone="online" />
+                        <Figure label="Away, avg per day" value={state.figures.avg_away} tone="away" />
                         <Figure label="People" value={state.figures.people} />
                         <Figure label="Days with data" value={state.figures.days} />
                     </div>
@@ -341,21 +401,42 @@ function Presence() {
                                 </tr>
                             </thead>
                             <tbody>
-                                {state.rows.map((r) => (
-                                    <tr key={`${r.member_key}-${r.date}`}>
-                                        <td>{r.name}</td>
-                                        <td>{r.role}</td>
-                                        <td>{dayShort(r.date)}</td>
-                                        <td>{clock(r.first_online)}</td>
-                                        <td>
-                                            {typeof r.last_seen === "string" && /now$/.test(r.last_seen)
-                                                ? r.last_seen
-                                                : clock(r.last_seen)}
-                                        </td>
-                                        <td>{r.online}</td>
-                                        <td>{r.away}</td>
-                                    </tr>
-                                ))}
+                                {state.rows.map((r) => {
+                                    // "Online now" and "Away now" come down
+                                    // as words rather than a time, and they
+                                    // are the two cells in the table worth
+                                    // catching an eye: that person is there
+                                    // as the admin reads it.
+                                    const live = typeof r.last_seen === "string" && /now$/.test(r.last_seen)
+                                        ? (/^Away/.test(r.last_seen) ? "away" : "online")
+                                        : "";
+                                    return (
+                                        <tr key={`${r.member_key}-${r.date}`}>
+                                            <td className="dz-cc-td-name">{r.name}</td>
+                                            <td>
+                                                {r.role && (
+                                                    <span className={`dz-cc-role${r.role === "Client" ? " is-client" : ""}`}>
+                                                        {r.role}
+                                                    </span>
+                                                )}
+                                            </td>
+                                            <td>{dayShort(r.date)}</td>
+                                            <td>{clock(r.first_online)}</td>
+                                            <td>
+                                                {live
+                                                    ? (
+                                                        <span className={`dz-cc-live is-${live}`}>
+                                                            <i className="dz-cc-livedot" aria-hidden="true" />
+                                                            {r.last_seen}
+                                                        </span>
+                                                    )
+                                                    : clock(r.last_seen)}
+                                            </td>
+                                            <td className={hours(r.online) ? "dz-cc-td-online" : ""}>{r.online}</td>
+                                            <td className={hours(r.away) ? "dz-cc-td-away" : ""}>{r.away}</td>
+                                        </tr>
+                                    );
+                                })}
                                 {!state.rows.length && (
                                     <tr><td colSpan={7} className="dz-cc-none">
                                         No hours recorded in that range. The rollup starts
@@ -374,11 +455,30 @@ function Presence() {
     );
 }
 
-function Figure({ label, value }) {
+// Is there anything in an hours cell? Nothing, a dash and "0m" all mean
+// no time at all, and a zero painted green or amber reads as if it were
+// a figure worth noticing.
+function hours(text) {
+    const word = String(text == null ? "" : text).trim();
+    if (!word || word === "-") return false;
+    return /[1-9]/.test(word);
+}
+
+// THE SAME BLOCK THE OVERVIEW USES: a quiet outline, the label above in
+// small capitals, the figure under it. Pavithran, 31 December: the
+// presence report had to look like the other two views, and four tinted
+// boxes in a row did not. The colour that is left is the dot, which is
+// the one this app already uses for online and away.
+function Figure({ label, value, tone }) {
     return (
         <div className="dz-cc-figurecard">
+            <span className="dz-cc-figurelabel">
+                {tone === "online" || tone === "away"
+                    ? <span className={`dz-dot dz-dot--${tone}`} aria-hidden="true" />
+                    : null}
+                {label}
+            </span>
             <span className="dz-cc-figurevalue">{value}</span>
-            <span className="dz-cc-figurelabel">{label}</span>
         </div>
     );
 }

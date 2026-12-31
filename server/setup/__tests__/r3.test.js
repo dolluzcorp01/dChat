@@ -235,16 +235,34 @@ test("the counter stays out of the way until the last tenth", () => {
     assert.ok(/maxChars \* \(1 - COUNTER_WITHIN\)/.test(src));
 });
 
-test("the raise form has nothing left to open", () => {
+test("the raise form is behind a button again, and still abandonable", () => {
     const src = read("src/escalations/Escalations.js");
-    // The form used to sit behind a button that opened the same form in
-    // the same place. One click for nothing, at the worst moment.
-    assert.ok(!/setRaising/.test(src), "the open and shut state is gone");
+    // THIS TEST SAID THE OPPOSITE UNTIL 31 DECEMBER. R3 took the form out
+    // from behind a button, on the grounds that opening the same form in
+    // the same place was a click for nothing at the worst moment. That
+    // was right about the click and wrong about the place: the form sat
+    // in a 360px column of its own and took that width from the list
+    // whether anybody was raising anything or not.
+    //
+    // Pavithran, 31 December, with the screen in front of him: a button
+    // in the top right, like New task on Tickets, and the form opens as a
+    // panel across the whole page rather than in a side column. The click
+    // now buys the width back.
+    assert.ok(/setRaising/.test(src), "the raise panel has no open and shut state");
     assert.ok(/<RaiseForm/.test(src));
-    // Anything somebody can fill in they must be able to abandon, so the
-    // way out is Clear rather than a Cancel that closed the card.
+    assert.match(src, /\{raising && \(\s*\n\s*<RaiseForm/,
+        "the form is drawn whether or not somebody asked for it");
+    assert.match(src, /Raise escalation\n\s*<\/button>/,
+        "there is no Raise escalation button in the header");
+
+    // Anything somebody can fill in they must be able to abandon, and now
+    // there are three ways: Clear empties it, Close puts it away, Escape
+    // does the same as Close.
     assert.ok(/function clearForm\(/.test(src));
     assert.ok(/Nothing to clear yet/.test(src));
+    assert.match(src, /useEscapeToClose\(onClose\)/);
+    assert.match(src, /What you have typed is thrown away/,
+        "closing a form with something in it says nothing about what it costs");
 });
 
 test("the page says the team once and the leadership promise once", () => {

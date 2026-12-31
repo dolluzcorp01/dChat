@@ -21,7 +21,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
     FiAlertTriangle, FiCheck, FiCheckCircle, FiClock, FiCornerUpLeft,
-    FiMessageSquare, FiRotateCcw, FiTrash2, FiUser, FiX,
+    FiMessageSquare, FiPlus, FiRotateCcw, FiTrash2, FiUser, FiX,
 } from "react-icons/fi";
 import { api } from "../api";
 import { useSession } from "../session";
@@ -29,6 +29,7 @@ import { getSocket, onSetupChanged } from "../realtime";
 import followTheRow from "../utils/followTheRow";
 import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import Dropdown from "../chat/Dropdown";
+import useEscapeToClose from "../utils/useEscapeToClose";
 import "./Escalations.css";
 import { whenExact } from "../utils/when";
 
@@ -98,6 +99,16 @@ export default function Escalations() {
     // for it. Pavithran, 31 December. Everything else keeps the orange,
     // which is the colour of "something changed", not of "well done".
     const [told, setTold] = useState(null);
+    // THE RAISE FORM IS BEHIND A BUTTON AGAIN. Pavithran, 31 December,
+    // approved for the demo and to be confirmed with sir, because F1 page
+    // 5 draws the form as a card that is always open down the right hand
+    // side. The reason for the change: it is the only form in dChat that
+    // is always on screen, it takes a third of the width away from the
+    // list people come here to read, and on a narrow screen it pushed the
+    // one open escalation out of sight. A button in the top right is what
+    // Tickets does with New task, and it is what every other "make a new
+    // thing" in dChat does.
+    const [raising, setRaising] = useState(false);
 
 
     // THE OPEN CARD HAS TO MOVE AS WELL. The socket used to reload only the
@@ -202,40 +213,47 @@ export default function Escalations() {
 
     return (
         <div className="dz-page dz-esc">
-            <header className="dz-page-head">
-                <h1 className="dz-page-title">Escalations</h1>
-                {/* SAID ONCE ON THE PAGE. "Dolluz leadership is told" used
-                    to appear here, again in the card, and again under the
-                    form. Three times is not three reassurances, it is
-                    noise, and the one that counts is the one next to the
-                    button that does it. */}
-                <p className="dz-page-summary">
-                    Raise an issue straight to Dolluz leadership and follow it to
-                    closure. Every update appears here.
-                </p>
+            <header className="dz-page-head dz-esc-head">
+                <div>
+                    <h1 className="dz-page-title">Escalations</h1>
+                    {/* SAID ONCE ON THE PAGE. "Dolluz leadership is told"
+                        used to appear here, again in the card, and again
+                        under the form. Three times is not three
+                        reassurances, it is noise, and the one that counts
+                        is the one next to the button that does it. */}
+                    <p className="dz-page-summary">
+                        Raise an issue straight to Dolluz leadership and follow it to
+                        closure. Every update appears here.
+                    </p>
+                </div>
+                <button
+                    type="button"
+                    className="dz-button dz-button--primary dz-esc-new"
+                    onClick={() => setRaising(true)}
+                    title={raising ? "The form is already open" : "Raise an escalation"}
+                    disabled={raising}
+                >
+                    <FiPlus aria-hidden="true" /> Raise escalation
+                </button>
             </header>
 
-            {/* THE FORM IS ON THE LEFT AND THE LIST ON THE RIGHT, which is
-                the other way round from how this page shipped. Raising one
-                is what somebody comes here to do when something is wrong,
-                and on a page people reach in a hurry the thing they came
-                for should not be the thing they have to look for. The list
-                keeps the wider half, because it is the half you read.
+            {/* THE FORM OPENS ABOVE THE LIST, full width, the way the
+                New task form does on Tickets. It comes first in the
+                markup as well as on the screen, so the tab key and a
+                screen reader reach it in the order it is read. */}
+            {raising && (
+                <RaiseForm
+                    viewer={data && data.viewer}
+                    onClose={() => setRaising(false)}
+                    onDone={(made) => {
+                        setRaising(false);
+                        change("open", made.escalation_id);
+                        load();
+                    }}
+                />
+            )}
 
-                In the markup the form comes FIRST, so it is also what a
-                screen reader and the tab key reach first. Ordering this
-                with CSS alone would put them out of step. */}
             <div className="dz-esc-layout">
-                <aside className="dz-esc-side">
-                    <RaiseForm
-                        viewer={data && data.viewer}
-                        onDone={(made) => {
-                            change("open", made.escalation_id);
-                            load();
-                        }}
-                    />
-                </aside>
-
                 <div className="dz-esc-main">
                     <div className="dz-chips" role="group" aria-label="Status">
                         {FILTERS.map((f) => (
@@ -271,7 +289,7 @@ export default function Escalations() {
                     {!loading && list.length === 0 && (
                         <p className="dz-esc-empty">
                             {status === "all"
-                                ? "Nothing has been escalated yet. Raise the first one with the form on the left."
+                                ? "Nothing has been escalated yet. Press Raise escalation to raise the first one."
                                 : `Nothing is ${STATUS_WORD[status].toLowerCase()} right now.`}
                         </p>
                     )}
@@ -454,68 +472,190 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
         <div className="dz-esc-detail">
             {trouble && <p className="dz-esc-trouble" role="alert">{trouble}</p>}
 
+            {/* THE TICKETS SHAPE, 31 December. Left is what you do and
+                what happened; right is a quiet stack of facts that never
+                asks anything of you. Before this round both columns held
+                buttons, so there was nowhere on the screen that was only
+                information and nowhere that was only actions.
+
+                F2 page 2 puts Status and owner plus Internal notes down
+                the right. They move left with everything else you can
+                press, which is the one rule that makes the Tickets detail
+                readable. */}
             <div className="dz-esc-detail-grid">
-                <section className="dz-esc-panel">
-                    <h3 className="dz-esc-panel-title">Timeline</h3>
-                    <ol className="dz-esc-timeline">
-                        {state.timeline.map((line) => (
-                            <li key={line.event_id}>
-                                <span className="dz-esc-when">
-                                    {whenExact(line.created_time)}
-                                </span>
-                                <span className="dz-esc-what">{wordFor(line)}</span>
-                            </li>
-                        ))}
-                        {esc.status !== "resolved" && (
-                            <li className="dz-esc-waiting">
-                                <span className="dz-esc-when">
-                                    <FiClock aria-hidden="true" />
-                                </span>
-                                <span className="dz-esc-what">
-                                    {esc.status === "open"
-                                        ? "Waiting for acknowledgement"
-                                        : "Waiting to be resolved"}
-                                </span>
-                            </li>
-                        )}
-                    </ol>
+                <div className="dz-esc-detail-main">
+                    {/* ── WHAT YOU CAN DO ─────────────────────────────────
+                        R3b, sir's answer 5: acknowledging and resolving
+                        belong to the people the escalation was SENT to as
+                        well as to a dChat admin. Setting an owner,
+                        reopening and the internal notes stay admin only.
+                        can.act is the server's answer, not a role read
+                        here, and every button calls a route that works the
+                        permission out again. */}
+                    {(administer || canAct || state.can.withdraw || onOpenChat) && (
+                        <section className="dz-esc-panel">
+                            <h3 className="dz-esc-panel-title">What you can do</h3>
 
-                    {esc.resolution_note && (
-                        <div className="dz-esc-resolution">
-                            <strong>Resolution</strong>
-                            <p>{esc.resolution_note}</p>
-                        </div>
+                            {(administer || canAct) && (
+                                <>
+                                    <div className="dz-esc-states" role="group" aria-label="Status">
+                                        {["open", "acknowledged", "resolved"].map((st) => (
+                                            <span
+                                                key={st}
+                                                className={`dz-esc-pip${esc.status === st ? " is-on" : ""}`}
+                                            >
+                                                {STATUS_WORD[st]}
+                                            </span>
+                                        ))}
+                                    </div>
+
+                                    {administer && (
+                                        <Dropdown
+                                            id={`dz-esc-owner-${id}`}
+                                            label="Owner"
+                                            value={owner}
+                                            onChange={(value) => {
+                                                setOwner(value);
+                                                act("owner", "/owner", { owner_emp_id: value || null });
+                                            }}
+                                            options={[
+                                                { value: "", label: "Nobody yet" },
+                                                ...people.map((pp) => ({ value: String(pp.id), label: pp.name })),
+                                            ]}
+                                        />
+                                    )}
+
+                                    {esc.status === "open" && (
+                                        <button
+                                            type="button"
+                                            className="dz-esc-primary"
+                                            disabled={busy === "ack"}
+                                            onClick={() => act("ack", "/acknowledge", null, "acknowledged")}
+                                            title="Say it has been seen and is being dealt with"
+                                        >
+                                            <FiCheck aria-hidden="true" />
+                                            {busy === "ack" ? "Acknowledging..." : "Acknowledge"}
+                                        </button>
+                                    )}
+
+                                    {esc.status !== "resolved" && (
+                                        <div className="dz-esc-resolve">
+                                            {/* NOT "shared in the chat" any more. R3b
+                                                stopped the resolve route posting a
+                                                system message into the room the
+                                                escalation came from: it put the words
+                                                somebody typed about a third person in
+                                                front of everybody in that room. The
+                                                note is still required and the person
+                                                who raised it still reads it, here. */}
+                                            <label className="dz-label" htmlFor={`dz-esc-res-${id}`}>
+                                                Resolution note
+                                            </label>
+                                            <textarea
+                                                id={`dz-esc-res-${id}`}
+                                                className="dz-esc-textarea"
+                                                rows={3}
+                                                value={resolution}
+                                                onChange={(e) => setResolution(e.target.value)}
+                                                placeholder="What was done, in the words the person who raised it will read."
+                                            />
+                                            {/* THE REASON IS ON THE BUTTON, not in a
+                                                paragraph under it. 31 December: the
+                                                standing hint was on the screen from
+                                                the moment the panel opened, saying
+                                                nothing that the greyed button and its
+                                                tooltip do not. */}
+                                            <button
+                                                type="button"
+                                                className="dz-esc-primary"
+                                                disabled={busy === "resolve" || !resolution.trim()}
+                                                onClick={() => act("resolve", "/resolve", { resolution_note: resolution }, "resolved")}
+                                                title={resolution.trim()
+                                                    ? "Close it and send the note to whoever raised it"
+                                                    : "Say what was done first. The person who raised it reads this"}
+                                            >
+                                                <FiCheckCircle aria-hidden="true" />
+                                                {busy === "resolve" ? "Resolving..." : "Mark resolved"}
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    {administer && esc.status === "resolved" && (
+                                        <button
+                                            type="button"
+                                            className="dz-esc-ghost"
+                                            disabled={busy === "reopen"}
+                                            onClick={() => act("reopen", "/reopen", null, "open")}
+                                            title="Put it back to open"
+                                        >
+                                            <FiRotateCcw aria-hidden="true" /> Reopen later
+                                        </button>
+                                    )}
+                                </>
+                            )}
+
+                            {state.can.withdraw && (
+                                <button
+                                    type="button"
+                                    className="dz-esc-ghost dz-esc-ghost--warn"
+                                    disabled={busy === "withdraw"}
+                                    title="Take it back. It comes off every list"
+                                    onClick={async () => {
+                                        setBusy("withdraw");
+                                        try {
+                                            await api.del(`/api/v1/escalations/${id}`);
+                                            // No status: a withdrawn escalation is on
+                                            // no list at all, which is the one case
+                                            // that is told in words.
+                                            onChanged({ id, status: null, reference: esc.reference });
+                                        } catch (e) {
+                                            setTrouble(e.message);
+                                        } finally {
+                                            setBusy("");
+                                        }
+                                    }}
+                                >
+                                    <FiTrash2 aria-hidden="true" /> Withdraw it
+                                </button>
+                            )}
+                        </section>
                     )}
 
-                    {/* WHO IT WENT TO. R3b. Employees only: the server does
-                        not send this list to a client at all, for the same
-                        reason it never tells them an internal note exists.
-                        A row raised before R3b has no list, and says so
-                        rather than showing an empty one. */}
-                    {esc.audience_set ? (
-                        esc.sent_to && esc.sent_to.length > 0 && (
-                            <div className="dz-esc-sentto">
-                                <h3 className="dz-esc-panel-title">Sent to</h3>
-                                <ul className="dz-esc-sentto-list">
-                                    {esc.sent_to.map((p) => (
-                                        <li key={`${p.name}-${p.reason}`}>
-                                            <span className="dz-esc-person-name">{p.name}</span>
-                                            <span className="dz-esc-person-id">{REASON_WORD[p.reason] || p.reason}</span>
-                                        </li>
-                                    ))}
-                                </ul>
+                    <section className="dz-esc-panel">
+                        <h3 className="dz-esc-panel-title">Timeline</h3>
+                        <ol className="dz-esc-timeline">
+                            {state.timeline.map((line) => (
+                                <li key={line.event_id}>
+                                    <span className="dz-esc-when">
+                                        {whenExact(line.created_time)}
+                                    </span>
+                                    <span className="dz-esc-what">{wordFor(line)}</span>
+                                </li>
+                            ))}
+                            {esc.status !== "resolved" && (
+                                <li className="dz-esc-waiting">
+                                    <span className="dz-esc-when">
+                                        <FiClock aria-hidden="true" />
+                                    </span>
+                                    <span className="dz-esc-what">
+                                        {esc.status === "open"
+                                            ? "Waiting for acknowledgement"
+                                            : "Waiting to be resolved"}
+                                    </span>
+                                </li>
+                            )}
+                        </ol>
+
+                        {esc.resolution_note && (
+                            <div className="dz-esc-resolution">
+                                <strong>Resolution</strong>
+                                <p>{esc.resolution_note}</p>
                             </div>
-                        )
-                    ) : (
-                        <p className="dz-esc-card-note">
-                            This one was raised before escalations were sent to
-                            named people, so the team it belongs to can see it
-                            and a dChat admin acts on it.
-                        </p>
-                    )}
+                        )}
+                    </section>
 
                     {state.messages.length > 0 && (
-                        <>
+                        <section className="dz-esc-panel">
                             <h3 className="dz-esc-panel-title">Linked messages</h3>
                             <ul className="dz-esc-linked">
                                 {state.messages.map((m) => (
@@ -527,209 +667,163 @@ function Detail({ id, administer, pulse, onChanged, onOpenChat }) {
                                     </li>
                                 ))}
                             </ul>
-                        </>
+                        </section>
                     )}
 
-                    <div className="dz-esc-actions">
+                    {administer && (
+                        <section className="dz-esc-panel">
+                            <h3 className="dz-esc-panel-title">Internal notes</h3>
+                            <p className="dz-esc-card-note">
+                                Admins only. The client never sees these.
+                            </p>
+                            <ul className="dz-esc-notes">
+                                {state.notes.map((n) => (
+                                    <li key={n.note_id}>
+                                        <span className="dz-esc-note-who">{n.author}</span>
+                                        <span className="dz-esc-note-body">{n.body}</span>
+                                        {n.mine && (
+                                            <button
+                                                type="button"
+                                                className="dz-esc-note-remove"
+                                                title="Remove this note"
+                                                aria-label="Remove this note"
+                                                onClick={async () => {
+                                                    try {
+                                                        await api.del(`/api/v1/escalations/${id}/notes/${n.note_id}`);
+                                                        await load();
+                                                    } catch (e) {
+                                                        setTrouble(e.message);
+                                                    }
+                                                }}
+                                            >
+                                                <FiX aria-hidden="true" />
+                                            </button>
+                                        )}
+                                    </li>
+                                ))}
+                                {state.notes.length === 0 && (
+                                    <li className="dz-esc-note-none">No notes yet.</li>
+                                )}
+                            </ul>
+                            <textarea
+                                className="dz-esc-textarea"
+                                rows={2}
+                                value={noteText}
+                                onChange={(e) => setNoteText(e.target.value)}
+                                placeholder="Add a note"
+                                aria-label="Add an internal note"
+                            />
+                            <button
+                                type="button"
+                                className="dz-esc-ghost"
+                                disabled={busy === "note" || !noteText.trim()}
+                                title={noteText.trim()
+                                    ? "Save this note. Admins only"
+                                    : "Write the note first"}
+                                onClick={async () => {
+                                    if (!noteText.trim()) return;
+                                    await act("note", "/notes", { body: noteText });
+                                    setNoteText("");
+                                }}
+                            >
+                                <FiCornerUpLeft aria-hidden="true" /> Add a note
+                            </button>
+                        </section>
+                    )}
+                </div>
+
+                {/* ── THE FACTS, and nothing to press but one link ────────
+                    Who, When and Workspace, in the same order and under
+                    the same three headings as the Tickets detail, so
+                    somebody who knows one page knows the other. */}
+                <aside className="dz-esc-detail-side">
+                    <section className="dz-esc-panel">
+                        <h3 className="dz-esc-panel-title">Who</h3>
+                        <dl className="dz-esc-facts">
+                            <div>
+                                <dt>Raised by</dt>
+                                <dd>{esc.raised_by_me ? `${esc.raised_by} (you)` : esc.raised_by}</dd>
+                            </div>
+                            <div>
+                                <dt>Owner</dt>
+                                <dd>{esc.owner_name || "Nobody yet"}</dd>
+                            </div>
+                            {/* WHO IT WENT TO. R3b. Employees only: the
+                                server does not send this list to a client
+                                at all, for the same reason it never tells
+                                them an internal note exists. A row raised
+                                before R3b has no list, and says so rather
+                                than showing an empty one. */}
+                            {esc.audience_set ? (
+                                esc.sent_to && esc.sent_to.length > 0 && (
+                                    <div>
+                                        <dt>Sent to</dt>
+                                        <dd>
+                                            <ul className="dz-esc-sentto-list">
+                                                {esc.sent_to.map((pp) => (
+                                                    <li key={`${pp.name}-${pp.reason}`}>
+                                                        <span className="dz-esc-person-name">{pp.name}</span>
+                                                        <span className="dz-esc-person-id">
+                                                            {REASON_WORD[pp.reason] || pp.reason}
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </dd>
+                                    </div>
+                                )
+                            ) : (
+                                <div>
+                                    <dt>Sent to</dt>
+                                    <dd>
+                                        <span className="dz-esc-note">
+                                            Raised before escalations went to named
+                                            people, so the team sees it.
+                                        </span>
+                                    </dd>
+                                </div>
+                            )}
+                        </dl>
+                    </section>
+
+                    <section className="dz-esc-panel">
+                        <h3 className="dz-esc-panel-title">When</h3>
+                        <dl className="dz-esc-facts">
+                            <div>
+                                <dt>Raised</dt>
+                                <dd>{whenExact(esc.raised_time)}</dd>
+                            </div>
+                            <div>
+                                <dt>Acknowledged</dt>
+                                <dd>
+                                    {esc.acknowledged_time
+                                        ? `${whenExact(esc.acknowledged_time)} - after ${spell(esc.minutes_to_acknowledge)}`
+                                        : "Not yet"}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt>{esc.status === "resolved" ? "Resolved" : "Age"}</dt>
+                                <dd>
+                                    {esc.status === "resolved"
+                                        ? `${whenExact(esc.resolved_time)} - in ${spell(esc.minutes_to_resolve)}`
+                                        : `${spell(esc.minutes_open)} open so far`}
+                                </dd>
+                            </div>
+                        </dl>
+                    </section>
+
+                    <section className="dz-esc-panel">
+                        <h3 className="dz-esc-panel-title">Workspace</h3>
+                        <p className="dz-esc-desc">
+                            {esc.client_name ? `${esc.client_name} - ` : ""}{esc.team_name}
+                        </p>
                         {onOpenChat && (
                             <button type="button" className="dz-esc-ghost" onClick={onOpenChat}>
                                 <FiMessageSquare aria-hidden="true" /> Open in chat
                             </button>
                         )}
-                        {state.can.withdraw && (
-                            <button
-                                type="button"
-                                className="dz-esc-ghost dz-esc-ghost--warn"
-                                disabled={busy === "withdraw"}
-                                onClick={async () => {
-                                    setBusy("withdraw");
-                                    try {
-                                        await api.del(`/api/v1/escalations/${id}`);
-                                        // No status: a withdrawn escalation
-                                        // is on no list at all, which is the
-                                        // one case that is told in words.
-                                        onChanged({ id, status: null, reference: esc.reference });
-                                    } catch (e) {
-                                        setTrouble(e.message);
-                                    } finally {
-                                        setBusy("");
-                                    }
-                                }}
-                            >
-                                <FiTrash2 aria-hidden="true" /> Withdraw it
-                            </button>
-                        )}
-                    </div>
-                </section>
-
-                {/* R3b, sir's answer 5. THE PANEL IS NO LONGER ADMIN ONLY.
-                    Acknowledging and resolving belong to the people the
-                    escalation was SENT to - the Escalate To list and the
-                    managers dChat added - as well as to a dChat Admin.
-                    Setting an owner, reopening and the internal notes stay
-                    admin only, because none of those was asked for and a
-                    permission change nobody asked for is the kind that hands
-                    somebody a button by accident.
-
-                    can.act is the server's answer, not a role read here. */}
-                {(administer || canAct) && (
-                    <section className="dz-esc-panel">
-                        <h3 className="dz-esc-panel-title">
-                            {administer ? "Status and owner" : "What happens next"}
-                        </h3>
-
-                        <div className="dz-esc-states" role="group" aria-label="Status">
-                            {["open", "acknowledged", "resolved"].map((s) => (
-                                <span
-                                    key={s}
-                                    className={`dz-esc-pip${esc.status === s ? " is-on" : ""}`}
-                                >
-                                    {STATUS_WORD[s]}
-                                </span>
-                            ))}
-                        </div>
-
-                        {administer && (
-                            <Dropdown
-                                id={`dz-esc-owner-${id}`}
-                                label="Owner"
-                                value={owner}
-                                onChange={(value) => {
-                                    setOwner(value);
-                                    act("owner", "/owner", { owner_emp_id: value || null });
-                                }}
-                                options={[
-                                    { value: "", label: "Nobody yet" },
-                                    ...people.map((p) => ({ value: String(p.id), label: p.name })),
-                                ]}
-                            />
-                        )}
-
-                        {esc.status === "open" && (
-                            <button
-                                type="button"
-                                className="dz-esc-primary"
-                                disabled={busy === "ack"}
-                                onClick={() => act("ack", "/acknowledge", null, "acknowledged")}
-                            >
-                                <FiCheck aria-hidden="true" />
-                                {busy === "ack" ? "Acknowledging..." : "Acknowledge"}
-                            </button>
-                        )}
-
-                        {esc.status !== "resolved" && (
-                            <div className="dz-esc-resolve">
-                                {/* NOT "shared in the chat" any more. R3b
-                                    stopped the resolve route posting a system
-                                    message into the room the escalation came
-                                    from: it put the words somebody typed
-                                    about a third person in front of everybody
-                                    in that room. The note is still required
-                                    and the person who raised it still reads
-                                    it - here, where the rest of the
-                                    escalation is. */}
-                                <label className="dz-label" htmlFor={`dz-esc-res-${id}`}>
-                                    Resolution note
-                                </label>
-                                <textarea
-                                    id={`dz-esc-res-${id}`}
-                                    className="dz-esc-textarea"
-                                    rows={3}
-                                    value={resolution}
-                                    onChange={(e) => setResolution(e.target.value)}
-                                    placeholder="What was done, in the words the person who raised it will read."
-                                />
-                                <button
-                                    type="button"
-                                    className="dz-esc-primary"
-                                    disabled={busy === "resolve" || !resolution.trim()}
-                                    onClick={() => act("resolve", "/resolve", { resolution_note: resolution }, "resolved")}
-                                >
-                                    <FiCheckCircle aria-hidden="true" />
-                                    {busy === "resolve" ? "Resolving..." : "Mark resolved"}
-                                </button>
-                                {!resolution.trim() && (
-                                    <p className="dz-esc-missing">
-                                        Say what was done first. The person who raised it reads
-                                        this on the escalation.
-                                    </p>
-                                )}
-                            </div>
-                        )}
-
-                        {administer && esc.status === "resolved" && (
-                            <button
-                                type="button"
-                                className="dz-esc-ghost"
-                                disabled={busy === "reopen"}
-                                onClick={() => act("reopen", "/reopen", null, "open")}
-                            >
-                                <FiRotateCcw aria-hidden="true" /> Reopen later
-                            </button>
-                        )}
-
-                        {administer && (
-                        <>
-                        <h3 className="dz-esc-panel-title">Internal notes</h3>
-                        <p className="dz-esc-card-note">
-                            Admins only. The client never sees these.
-                        </p>
-                        <ul className="dz-esc-notes">
-                            {state.notes.map((n) => (
-                                <li key={n.note_id}>
-                                    <span className="dz-esc-note-who">{n.author}</span>
-                                    <span className="dz-esc-note-body">{n.body}</span>
-                                    {n.mine && (
-                                        <button
-                                            type="button"
-                                            className="dz-esc-note-remove"
-                                            title="Remove this note"
-                                            aria-label="Remove this note"
-                                            onClick={async () => {
-                                                try {
-                                                    await api.del(`/api/v1/escalations/${id}/notes/${n.note_id}`);
-                                                    await load();
-                                                } catch (e) {
-                                                    setTrouble(e.message);
-                                                }
-                                            }}
-                                        >
-                                            <FiX aria-hidden="true" />
-                                        </button>
-                                    )}
-                                </li>
-                            ))}
-                            {state.notes.length === 0 && (
-                                <li className="dz-esc-note-none">No notes yet.</li>
-                            )}
-                        </ul>
-                        <textarea
-                            className="dz-esc-textarea"
-                            rows={2}
-                            value={noteText}
-                            onChange={(e) => setNoteText(e.target.value)}
-                            placeholder="Add a note"
-                            aria-label="Add an internal note"
-                        />
-                        <button
-                            type="button"
-                            className="dz-esc-ghost"
-                            disabled={busy === "note" || !noteText.trim()}
-                            onClick={async () => {
-                                if (!noteText.trim()) return;
-                                await act("note", "/notes", { body: noteText });
-                                setNoteText("");
-                            }}
-                        >
-                            <FiCornerUpLeft aria-hidden="true" /> Add a note
-                        </button>
-                        {!noteText.trim() && (
-                            <p className="dz-esc-missing">Write the note first.</p>
-                        )}
-                        </>
-                        )}
                     </section>
-                )}
+                </aside>
             </div>
         </div>
     );
@@ -832,12 +926,23 @@ function wordFor(line) {
 //
 // THE FORM IS ALWAYS OPEN. It used to sit behind a "Raise an escalation"
 // button that opened the same form in the same place. One click to reach
-// a form that was already the first thing on the page is a click that
-// bought nothing, and on a page people come to in a hurry it bought it at
-// the worst moment. Clear empties the form instead, because anything
-// somebody can fill in they must be able to abandon.
-function RaiseForm({ viewer, onDone }) {
+// THE FORM IS BEHIND A BUTTON. It sat open on the page for one round,
+// after an earlier round had put it behind a button and been told the
+// click bought nothing. What changed Pavithran's mind on 31 December was
+// the screen rather than the argument: an always-open form took a third
+// of the width from the list, and on a laptop the one open escalation was
+// off to the side of it. So: a button in the top right, a panel above the
+// list, Clear to empty it and Close or Escape to put it away. Anything
+// somebody can fill in they must still be able to abandon, so both exist.
+//
+// F1 page 5 draws the form always open. This is the one place this round
+// departs from a frozen screen rather than extending it, and it is to be
+// confirmed with sir at the demo.
+function RaiseForm({ viewer, onClose, onDone }) {
     const [teams, setTeams] = useState([]);
+    // Escape puts the panel away, like every other panel in dChat. The
+    // close button says what that costs when there is something typed.
+    useEscapeToClose(onClose);
     const [teamId, setTeamId] = useState("");
     const [title, setTitle] = useState("");
     const [urgency, setUrgency] = useState("normal");
@@ -989,13 +1094,15 @@ function RaiseForm({ viewer, onDone }) {
     const team = teams.find((t) => String(t.team_id) === String(teamId));
     const teamLabel = team ? `${team.client_name} - ${team.name}` : "";
 
-    // What it is ABOUT, for the confirm step. Who it GOES TO is the line
-    // under it: see goingTo.
-    const reach = scope === "general"
-        ? "no one team and no one person: it is general"
+    // Who the escalation is FOR, in one line, for the confirm step. One
+    // row said "1 named person" and a second row under it said which
+    // person: two lines to carry one name. This is that one line. Who it
+    // GOES TO is its own row: see goingTo.
+    const forWhom = scope === "general"
+        ? "General"
         : scope === "team"
-            ? `the ${team ? team.name : "chosen"} team`
-            : `${picked.length} named ${picked.length === 1 ? "person" : "people"}`;
+            ? (teamLabel || "the chosen team")
+            : people.filter((p) => picked.includes(p.emp_id)).map((p) => p.name).join(", ");
 
     async function raise() {
         if (busy || missing) return;
@@ -1057,21 +1164,18 @@ function RaiseForm({ viewer, onDone }) {
                 <h2 className="dz-esc-card-title" id="dz-esc-confirm-title">Raise this escalation?</h2>
                 <p className="dz-esc-confirm-what">{title.trim()}</p>
                 <dl className="dz-esc-confirm-list">
-                    <div><dt>Team</dt><dd>{teamLabel}</dd></div>
-                    <div><dt>About</dt><dd>{reach}</dd></div>
+                    {forWhom && <div><dt>Escalation for</dt><dd>{forWhom}</dd></div>}
                     <div><dt>Urgency</dt><dd>{urgency === "urgent" ? "Urgent, today" : "Normal"}</dd></div>
+                    {goingTo.length > 0 && (
+                        <div>
+                            <dt>Escalate to</dt>
+                            <dd>
+                                {goingTo.map((p) => p.name).join(", ")}
+                                {scope === "resource" && ", and each named person's manager"}
+                            </dd>
+                        </div>
+                    )}
                 </dl>
-                {scope === "resource" && picked.length > 0 && (
-                    <p className="dz-esc-confirm-people">
-                        About: {people.filter((p) => picked.includes(p.emp_id)).map((p) => p.name).join(", ")}
-                    </p>
-                )}
-                {goingTo.length > 0 && (
-                    <p className="dz-esc-confirm-people">
-                        Sent to: {goingTo.map((p) => p.name).join(", ")}
-                        {scope === "resource" && ", and each named person's manager"}
-                    </p>
-                )}
                 <p className="dz-esc-card-note">
                     Dolluz leadership is told straight away and this cannot be
                     unsent. You can withdraw it afterwards, but the email will
@@ -1103,8 +1207,21 @@ function RaiseForm({ viewer, onDone }) {
     }
 
     return (
-        <form className="dz-esc-card" onSubmit={submit} noValidate>
-            <h2 className="dz-esc-card-title">Raise an escalation</h2>
+        <form className="dz-esc-card dz-esc-card--panel" onSubmit={submit} noValidate>
+            <div className="dz-esc-card-head">
+                <h2 className="dz-esc-card-title">Raise an escalation</h2>
+                <button
+                    type="button"
+                    className="dz-icon-button"
+                    onClick={onClose}
+                    title={anything
+                        ? "Close without raising it. What you have typed is thrown away"
+                        : "Close the form"}
+                    aria-label="Close the raise form"
+                >
+                    <FiX aria-hidden="true" />
+                </button>
+            </div>
             {/* THE ONE SENTENCE WORTH KEEPING from the card that used to
                 sit in front of this form. It is not a reassurance, it is
                 the rule: there is no Escalate button in a chat any more,
@@ -1152,10 +1269,10 @@ function RaiseForm({ viewer, onDone }) {
             </div>
             <p className="dz-esc-card-note dz-esc-scope-note">
                 {scope === "general"
-                    ? "The widest kind. It goes to Dolluz leadership and to nobody else."
+                    ? "Goes to Dolluz leadership and nobody else."
                     : scope === "team"
-                        ? `It is about the ${team ? team.name : "chosen"} team. Only the people you send it to see it.`
-                        : "It is about the people you pick. They do not see it: only the people you send it to do."}
+                        ? `About the ${team ? team.name : "chosen"} team.`
+                        : "About the people you pick. They are not told."}
             </p>
 
             {/* THE TEAM IS ASKED FOR ONLY WHEN THERE IS ONE TO ASK ABOUT.
@@ -1267,9 +1384,8 @@ function RaiseForm({ viewer, onDone }) {
             <span className="dz-label" id="dz-esc-to">Escalate to</span>
             {recipients.length === 0 ? (
                 <p className="dz-esc-card-note dz-esc-scope-note">
-                    Nobody else is set up to be sent escalations yet, which
-                    an admin can change in dAdmin. The promise under this
-                    card still holds: see it once, not on every field.
+                    Nobody else is set up to be sent escalations yet. An
+                    admin can change that in dAdmin.
                 </p>
             ) : (
                 <>
@@ -1359,7 +1475,15 @@ function RaiseForm({ viewer, onDone }) {
                     Raise escalation
                 </button>
             </div>
-            {missing && !trouble && <p className="dz-esc-missing">{missing}</p>}
+            {/* THE GREYED BUTTON CARRIES THE REASON, in its tooltip, and
+                this line is the second place it is said. 31 December: on
+                an untouched form it was a hint sitting on the screen
+                before anybody had done anything, which is the noise this
+                round is removing. Once somebody has started filling it
+                in, what is still missing is worth saying out loud. */}
+            {anything && missing && !trouble && (
+                <p className="dz-esc-missing">{missing}</p>
+            )}
             <p className="dz-esc-card-foot">
                 {viewer && viewer.kind === "client"
                     ? "Dolluz leadership is always told, and you see every update here. The email says only that there is an escalation, never what it says."
