@@ -50,6 +50,7 @@ const getDBConnection = require("../../config/db");
 const { verifyJWT } = require("./Login_server");
 const dadmin = require("../../server/auth/dadmin");
 const mailer = require("./utils/mailer");
+const { getSetting } = require("./utils/settings");
 const history = require("./utils/setup_history");
 
 const router = express.Router();
@@ -119,12 +120,31 @@ async function allowedDomains(clientId) {
 
 // How long a link lasts. The same setting the admin side reads, so one
 // number governs every invite in the product.
+//
+//  THIS ASKED THE SETTINGS TABLE BY HAND AND ASKED IT WRONG. The columns
+//  are setting_key and setting_value; this read `key` and `value`, which
+//  do not exist, so MySQL answered "unknown column" and the whole route
+//  turned that into a 503. The panel reads may_invite off that answer, so
+//  a client lead with the tick in dAdmin saw no "Invite people" item at
+//  all - not a refusal, nothing - and a reload changed nothing because
+//  the next call failed the same way. Found by Pavithran on 30 December.
+//
+//  So it goes through the one helper every other setting in the product
+//  is read through, which knows the column names, knows the default and
+//  caches the answer. Nothing in dChat should be writing this query a
+//  second time, and a test now says so.
+//
+//  AND IT CANNOT THROW. A number on a sentence under a box is not a
+//  reason to refuse somebody a button they have been given. If the
+//  setting cannot be read at all, the product's own default stands.
 async function inviteHours() {
-    const rows = await q(
-        `SELECT value FROM setting WHERE \`key\` = 'invite_expiry_hours' LIMIT 1`
-    );
-    const n = Number(rows[0] ? rows[0].value : NaN);
-    return Number.isFinite(n) && n >= 1 && n <= 720 ? Math.floor(n) : 72;
+    try {
+        const raw = Number(await getSetting("invite_expiry_hours"));
+        return Number.isFinite(raw) && raw >= 1 && raw <= 720 ? Math.floor(raw) : 72;
+    } catch (e) {
+        console.error("invite expiry setting could not be read:", e.message);
+        return 72;
+    }
 }
 
 // ── GET /:teamId ─────────────────────────────────────────────────────────
@@ -141,8 +161,18 @@ router.get("/:teamId", async (req, res) => {
         const me = await inviterFor(req, teamId);
         if (!me) return res.json({ may_invite: false, domains: [], invites: [], hours: 72 });
 
+        //  WHETHER THEY MAY INVITE IS ALREADY DECIDED. Everything below is
+        //  detail for the panel - which domains, how long a link lasts,
+        //  what they have sent before - and not one of those is a reason
+        //  to say no to somebody an admin has said yes to. Each is read
+        //  with its own fallback so a slow table or a missing row cannot
+        //  turn the answer into may_invite false and take the menu item
+        //  off the screen, which is exactly what used to happen.
         const [domains, hours, mine] = await Promise.all([
-            allowedDomains(me.client_id),
+            allowedDomains(me.client_id).catch((err) => {
+                console.error("invite domains could not be read:", err.message);
+                return [];
+            }),
             inviteHours(),
             q(
                 `SELECT ci.invite_id, ci.email, ci.status, ci.created_time, ci.joined_time,
@@ -156,7 +186,10 @@ router.get("/:teamId", async (req, res) => {
                   ORDER BY ci.created_time DESC
                   LIMIT 50`,
                 [`c:${req.actor.client_user_id}`, me.client_id]
-            ),
+            ).catch((err) => {
+                console.error("a lead's own invites could not be read:", err.message);
+                return [];
+            }),
         ]);
 
         res.json({
