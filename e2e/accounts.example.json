@@ -7,7 +7,9 @@
     "Leave a value empty and every check that needs it is skipped rather than failed.",
     "team: the name of the team the suite is allowed to work in. The suite refuses to run if the shared room is not in it, so a wrong fixture cannot write into a real client's workspace.",
     "dadmin: a dAdmin sign-in, used only to screenshot and check the dChat pages inside dAdmin. It needs the Admin tier, because the dChat Settings page is Admin only. Leave it empty and every dAdmin check and screenshot is skipped rather than failed.",
-    "dadmin.url: where your local dAdmin front end is running, normally http://localhost:3001. Empty means the default."
+    "dadmin.url: where your local dAdmin front end is running, normally http://localhost:3001. Empty means the default.",
+    "client_lead, client_plain, client_b: the extra fixture accounts made by sql/local/test_accounts_fixture.sql. client_lead has Can invite ON, client_plain has it OFF, and client_b belongs to a second client that shares nothing with the first, for the checks that prove one client cannot see another's work. Leave any of them empty and the checks that need it are skipped.",
+    "Every client account here gets its password written onto the fixture by: npm run smoke:set-client-password"
   ],
   "staff": {
     "email": "",
@@ -15,6 +17,21 @@
     "name": ""
   },
   "client": {
+    "email": "",
+    "password": "",
+    "name": ""
+  },
+  "client_lead": {
+    "email": "",
+    "password": "",
+    "name": ""
+  },
+  "client_plain": {
+    "email": "",
+    "password": "",
+    "name": ""
+  },
+  "client_b": {
     "email": "",
     "password": "",
     "name": ""

@@ -38,6 +38,22 @@ function personOf(which) {
 const staff = personOf("staff");
 const client = personOf("client");
 
+// THE EXTRA FIXTURE ACCOUNTS, added 30 December with
+// sql/local/test_accounts_fixture.sql. One client account cannot answer
+// "does Can invite decide who sees Invite people" and no single client can
+// answer "can one client see another's work", so there are now three more:
+//
+//   clientLead   Can invite ON, in the smoke team
+//   clientPlain  Can invite OFF, in the same team
+//   clientB      the one person at Smoke Test Client B, which shares no
+//                team, no room, no domain and no employee with the first
+//
+// Each is optional, like everything else in this file: a check that needs
+// one it has not been given is SKIPPED with the reason on screen.
+const clientLead = personOf("client_lead");
+const clientPlain = personOf("client_plain");
+const clientB = personOf("client_b");
+
 // The dAdmin sign-in, used ONLY to screenshot and check the dChat pages that
 // live inside dAdmin: the Settings page, the Teams page and the new
 // Escalation recipients list. It is kept apart from `staff` because it is a
@@ -75,4 +91,7 @@ const team = String((file && file.team) || "").trim();
 
 const MISSING = "No e2e/accounts.json. Copy e2e/accounts.example.json to e2e/accounts.json and fill in a test staff and a test client login. Nothing in that file is committed.";
 
-module.exports = { staff, client, dadmin, sharedRoom, team, MISSING, FILE };
+module.exports = {
+    staff, client, clientLead, clientPlain, clientB,
+    dadmin, sharedRoom, team, MISSING, FILE,
+};
