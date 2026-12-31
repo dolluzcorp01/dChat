@@ -39,6 +39,8 @@ const ROOT = path.join(__dirname, "..", "..", "..");
 // CRLF on Windows and LF elsewhere, and an edit can leave a file with both.
 // Every test here reads source as text and looks for shapes in it, so a
 // stray carriage return would fail a test about a rule nobody had broken.
+const { localFile } = require("./local_only");
+
 const read = (relative) =>
     fs.readFileSync(path.join(ROOT, ...relative.split("/")), "utf8").replace(/\r\n/g, "\n");
 
@@ -554,8 +556,10 @@ test("the invite right is checked fresh, and an employee can never hold it", () 
     assert.match(SETUP, /Only a client user can be given invite rights/);
 });
 
-test("the local clean-up removes the empty auto-made channels, and only those", () => {
-    const sql = read("sql/local/archive_auto_made_channels.sql");
+test("the local clean-up removes the empty auto-made channels, and only those", (t) => {
+    // Gitignored on purpose, so a fresh clone skips this: see local_only.js.
+    const sql = localFile(t, "sql/local/archive_auto_made_channels.sql");
+    if (sql === null) return;
 
     // IT DELETES NOW, IT DOES NOT ARCHIVE. Archiving left them in the chat
     // list with an "Archived" tag, which is right for a room people used

@@ -16,6 +16,8 @@ const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..", "..", "..");
 
+const { localFile } = require("./local_only");
+
 // Line endings are not part of the code: a Windows checkout has CRLF and
 // these tests look for shapes in text.
 const read = (relative) =>
@@ -241,8 +243,10 @@ test("My profile offers it to employees and not to clients", () => {
     assert.match(page, /other Dolluz apps are/);
 });
 
-test("the local script clears one person, one app, and puts the guard back", () => {
-    const sql = read("sql/local/forget_2fa_trust_dzind148.sql");
+test("the local script clears one person, one app, and puts the guard back", (t) => {
+    // Gitignored on purpose, so a fresh clone skips this: see local_only.js.
+    const sql = localFile(t, "sql/local/forget_2fa_trust_dzind148.sql");
+    if (sql === null) return;
 
     // It is a local file and says so where somebody will see it.
     const head = sql.slice(0, 400);

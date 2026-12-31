@@ -28,6 +28,7 @@ const { verifyJWT } = require("./Login_server");
 const dadmin = require("../../server/auth/dadmin");
 const bus = require("../../server/realtime/bus");
 const conv = require("./utils/conversations");
+const { clientName } = require("./utils/client_name");
 const { prefsFor } = require("./utils/person_pref");
 const presence = require("../../server/realtime/presence");
 const lastSeen = require("./utils/last_seen");
@@ -294,7 +295,7 @@ async function namesFor(memberRows) {
         } else {
             const user = byUser.get(Number(row.client_user_id));
             const name = user
-                ? (`${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email)
+                ? clientName(user)
                 : `Client user ${row.client_user_id}`;
             out.set(row.member_key, { name, side: "Client" });
         }
@@ -730,7 +731,7 @@ router.get("/:id", async (req, res) => {
                     };
                 }
                 const u = byUser.get(Number(m.client_user_id));
-                const name = u ? `${u.first_name || ""} ${u.last_name || ""}`.trim() || u.email : "";
+                const name = u ? clientName(u) : "";
                 return {
                     member_key: m.member_key, kind: "client", id: Number(m.client_user_id),
                     name, role: m.role, auto_added: Boolean(m.auto_added), side: "Client",

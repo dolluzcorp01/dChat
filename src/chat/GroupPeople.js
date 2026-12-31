@@ -28,8 +28,13 @@ import { FiX, FiUserPlus, FiUserMinus, FiEdit2 } from "react-icons/fi";
 
 import { api } from "../api";
 import { dzConfirm } from "../ui/Confirm";
+import useEscapeToClose from "../utils/useEscapeToClose";
 
 export default function GroupPeople({ open, viewerKey, onClose, onChanged, startAdding = false }) {
+    // Escape closes it. An "are you sure" box opened from in here answers
+    // itself first and leaves this dialog where it is: see the hook.
+    useEscapeToClose(onClose);
+
     const members = useMemo(() => open.members || [], [open.members]);
 
     const [adding, setAdding] = useState(Boolean(startAdding));

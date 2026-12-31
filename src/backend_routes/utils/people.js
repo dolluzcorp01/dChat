@@ -21,6 +21,7 @@
 
 const getDBConnection = require("../../../config/db");
 const conv = require("./conversations");
+const { clientName } = require("./client_name");
 const dadmin = require("../../../server/auth/dadmin");
 
 const db = () => getDBConnection(process.env.DB_NAME);
@@ -69,7 +70,8 @@ async function namerFor(keys) {
 
         const user = byUser.get(Number(split.client_user_id));
         if (!user) return "Former member";
-        return `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email;
+        // Never the raw address: see utils/client_name.js.
+        return clientName(user);
     };
 }
 

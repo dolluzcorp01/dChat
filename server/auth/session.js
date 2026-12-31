@@ -35,6 +35,7 @@ const dadmin = require("./dadmin");
 const signout = require("./signout");
 const getDBConnection = require("../../config/db");
 const { teamIdsFor } = require("../../src/backend_routes/utils/teams");
+const { clientName } = require("../../src/backend_routes/utils/client_name");
 
 const db = () => getDBConnection(process.env.DB_NAME);
 
@@ -171,7 +172,8 @@ async function gateClient(principal) {
 
     const teams = await teamIdsFor({ kind: "client", id: row.client_user_id });
 
-    const name = `${row.first_name || ""} ${row.last_name || ""}`.trim() || row.email;
+    // Never the raw address: see src/backend_routes/utils/client_name.js.
+    const name = clientName(row);
 
     const actor = {
         kind: "client",

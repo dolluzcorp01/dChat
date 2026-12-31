@@ -41,6 +41,7 @@ import {
 import { api, uploadFiles } from "../api";
 import { useSession } from "../session";
 import { getSocket } from "../realtime";
+import useEscapeToClose from "../utils/useEscapeToClose";
 import useRefetchOnFocus from "../utils/useRefetchOnFocus";
 import Avatar from "./Avatar";
 import ConversationList from "./ConversationList";
@@ -128,6 +129,10 @@ export default function Chats() {
     // checks again on the way in: this is what to draw, not permission.
     const [inviteTeam, setInviteTeam] = useState(null);
     const [mayInvite, setMayInvite] = useState({});
+    // ASKED AGAIN WHEN THE SETUP MOVES. Bumping this re-runs the effect
+    // below. See where it is bumped, under the socket, for the bug that
+    // put it here.
+    const [inviteEpoch, setInviteEpoch] = useState(0);
     const [sending, setSending] = useState(false);
     // Files picked in a composer and on their way up. One entry per file:
     // { key, where, name, size, progress, attachment_id, stored, error,
@@ -173,18 +178,30 @@ export default function Chats() {
         ? `c:${viewer.client_user_id}`
         : `e:${viewer.emp_id}`;
 
-    // ASK ONCE PER TEAM, and only for a client: a Dolluz employee never
+    // ASKED PER TEAM, and only for a client: a Dolluz employee never
     // invites anybody from inside dChat, so there is nothing to ask.
+    //
+    //  IT USED TO ASK ONCE AND REMEMBER THE ANSWER FOR EVER. An admin who
+    //  ticked "Can invite" in dAdmin while the person had the chat open saw
+    //  nothing happen on their screen: the answer was already in hand, so
+    //  nothing asked again, and only F5 brought the item out. Tested on 31
+    //  December: still missing after 73 seconds, there after one refresh.
+    //  Every other change an admin makes lands in three or four seconds,
+    //  so this was the odd one out and nobody would have guessed why.
+    //
+    //  So the answer is thrown away whenever the server says this person's
+    //  teams have moved, and asked for again. That event is already sent
+    //  the moment the tick is saved - Setup_server's tellTeamsMoved - so
+    //  nothing new had to be announced, only listened to.
     const openTeamId = open && open.is_team_chat ? Number(open.team_id) : 0;
     useEffect(() => {
-        if (viewer.kind !== "client" || !openTeamId) return;
-        if (Object.prototype.hasOwnProperty.call(mayInvite, openTeamId)) return;
+        if (viewer.kind !== "client" || !openTeamId) return undefined;
         let alive = true;
         api.get(`/api/v1/team-invites/${openTeamId}`)
             .then((r) => { if (alive) setMayInvite((was) => ({ ...was, [openTeamId]: Boolean(r.may_invite) })); })
             .catch(() => { if (alive) setMayInvite((was) => ({ ...was, [openTeamId]: false })); });
         return () => { alive = false; };
-    }, [viewer.kind, openTeamId, mayInvite]);
+    }, [viewer.kind, openTeamId, inviteEpoch]);
 
     // ── The list ─────────────────────────────────────────────────────────
     const loadList = useCallback(async () => {
@@ -416,7 +433,12 @@ export default function Chats() {
         // moment a chat app most needs to look alive. The whole fix is to
         // re-read the list when the server says the teams moved: the rooms
         // appear, or a team taken away takes its rooms with it.
-        const onTeams = () => loadList();
+        const onTeams = () => {
+            loadList();
+            // And whether this person may invite, which moves with the
+            // same event and used to be remembered for ever.
+            setInviteEpoch((n) => n + 1);
+        };
 
         // ── THE TEAM ITSELF CHANGED, NOT WHO IS IN IT ────────────────────
         //
@@ -523,7 +545,16 @@ export default function Chats() {
     useRefetchOnFocus(() => {
         loadList();
         if (openId) loadRoom(openId);
+        setInviteEpoch((n) => n + 1);
     });
+
+    // ESCAPE PUTS THE ROOM MENU AWAY. It had no way out but the three dots
+    // it came from: Escape did nothing and a click elsewhere did nothing,
+    // which is not how a menu behaves anywhere else in the app or in any
+    // other app. Only while it is open, so Escape on the chat itself still
+    // belongs to the composer, which uses it to leave an edit.
+    const closeRoomMenu = useCallback(() => setShowMenu(false), []);
+    useEscapeToClose(closeRoomMenu, showMenu);
 
     // Expiring the typing flags. One timer for the screen rather than one
     // per person, and it only runs while somebody is actually typing.

@@ -280,9 +280,38 @@ export default function People() {
                             )}
                         </div>
                     ))}
+                    {/* WHAT THIS LINE SAYS HAS TO BE WHAT THE ROWS SHOW.
+                        It used to read "You see an online or away dot
+                        only" to everybody, and the row beside it read
+                        "Dolluz - Online - 6:17 PM GMT+5:30": the word in
+                        writing and the person's own clock, neither of
+                        them a dot. Found by testing on 31 December. The
+                        rows are right and the sentence was wrong, so the
+                        sentence changed.
+
+                        WHAT A CLIENT IS ACTUALLY GIVEN, and the server
+                        decides this, not the screen: the dot, the word
+                        for it, whatever the person typed as their status,
+                        and the time where they are. No address, no
+                        employee id, no role, no last seen and no hours.
+                        See People_server.js.
+
+                        A Dolluz person sees more than that - the address
+                        and the role - so they were being told something
+                        untrue about their own screen as well. They get
+                        their own sentence. */}
                     <p className="dz-people-foot">
-                        You see an online or away dot only. Your Dolluz admin manages
-                        who is on your team.
+                        {viewer.kind === "client" ? (
+                            <>
+                                You see whether somebody is online or away and the time
+                                where they are, and nothing else about them. Your Dolluz
+                                admin manages who is on your team.
+                            </>
+                        ) : (
+                            <>
+                                Your dChat admin manages who is on each team.
+                            </>
+                        )}
                     </p>
                 </section>
 

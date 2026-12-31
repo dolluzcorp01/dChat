@@ -51,6 +51,7 @@ const { verifyJWT } = require("./Login_server");
 const dadmin = require("../../server/auth/dadmin");
 const mailer = require("./utils/mailer");
 const { getSetting } = require("./utils/settings");
+const { clientName } = require("./utils/client_name");
 const history = require("./utils/setup_history");
 
 const router = express.Router();
@@ -295,7 +296,7 @@ router.post("/:teamId", async (req, res) => {
             return res.status(400).json({ message: "This workspace has no allowed email domain yet. Ask your Dolluz contact." });
         }
         const hours = await inviteHours();
-        const myName = `${me.first_name || ""} ${me.last_name || ""}`.trim() || me.email;
+        const myName = clientName(me);
 
         const sent = [];
         const refused = [];
@@ -437,7 +438,7 @@ router.post("/:teamId/:inviteId/resend", async (req, res) => {
         const hours = await inviteHours();
         const token = crypto.randomBytes(32).toString("base64url");
         const tokenHash = crypto.createHash("sha256").update(token).digest("hex");
-        const myName = `${me.first_name || ""} ${me.last_name || ""}`.trim() || me.email;
+        const myName = clientName(me);
 
         await q(
             `UPDATE client_invite
@@ -509,7 +510,7 @@ router.post("/:teamId/:inviteId/cancel", async (req, res) => {
             [`c:${req.actor.client_user_id}`, invite.email, me.client_id]
         );
 
-        const myName = `${me.first_name || ""} ${me.last_name || ""}`.trim() || me.email;
+        const myName = clientName(me);
         await history.record(req, {
             actor: { emp_id: `c:${req.actor.client_user_id}`, name: myName },
             action: "Invite revoked",

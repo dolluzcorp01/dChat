@@ -31,13 +31,18 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..", "..", "..");
+const { localFile } = require("./local_only");
+
 const FIXTURE = path.join(ROOT, "e2e", "accounts.json");
 
 // Every local script that takes somebody out of a workspace.
 const REMOVERS = ["clear_smoke_test_leftovers.sql"];
 
-const localSql = (name) =>
-    fs.readFileSync(path.join(ROOT, "sql", "local", name), "utf8");
+// SQL/LOCAL IS GITIGNORED, so a fresh clone has none of these scripts and
+// every check that reads one skips with the reason on screen rather than
+// failing on a missing file. See local_only.js. Returns null when it is
+// not there, and the caller returns at once.
+const localSql = (t, name) => localFile(t, `sql/local/${name}`);
 
 // The fixture is gitignored and is not on a fresh clone or in CI. Its
 // absence is not a failure; it just means there is nothing to compare.
@@ -45,9 +50,10 @@ const fixture = fs.existsSync(FIXTURE)
     ? JSON.parse(fs.readFileSync(FIXTURE, "utf8"))
     : null;
 
-test("every script that removes somebody carries the smoke-account guard", () => {
+test("every script that removes somebody carries the smoke-account guard", (t) => {
     for (const name of REMOVERS) {
-        const sql = localSql(name);
+        const sql = localSql(t, name);
+        if (sql === null) return;
         assert.match(sql, /zz_smoke_account_guard/,
             `${name} removes people and has no guard against removing a smoke account`);
         // It must REFUSE, not skip. A script that quietly left one person in
@@ -61,7 +67,7 @@ test("every script that removes somebody carries the smoke-account guard", () =>
     }
 });
 
-test("the guard's hand-copied list still matches the real fixture", { skip: !fixture }, () => {
+test("the guard's hand-copied list still matches the real fixture", { skip: !fixture }, (t) => {
     // Which addresses the suite actually signs in with.
     const addresses = Object.entries(fixture)
         .filter(([, v]) => v && typeof v === "object" && typeof v.email === "string")
@@ -69,7 +75,8 @@ test("the guard's hand-copied list still matches the real fixture", { skip: !fix
     assert.ok(addresses.length >= 2, "the fixture should hold a staff and a client account");
 
     for (const name of REMOVERS) {
-        const sql = localSql(name);
+        const sql = localSql(t, name);
+        if (sql === null) return;
         for (const [role, email] of addresses) {
             // The address is written beside its employee id in a comment, so
             // the person reading the script knows who the id belongs to. If
@@ -83,14 +90,15 @@ test("the guard's hand-copied list still matches the real fixture", { skip: !fix
     }
 });
 
-test("the fixture holds no employee id the guard has not been told about", { skip: !fixture }, () => {
+test("the fixture holds no employee id the guard has not been told about", { skip: !fixture }, (t) => {
     // If somebody adds a staff account to the fixture by employee id, the
     // guard has to learn it. Written loosely on purpose: any DZ-shaped id
     // anywhere in the fixture must appear in the guard.
     const ids = [...JSON.stringify(fixture).matchAll(/\bDZ[A-Z]{3}\d{3}\b/g)]
         .map((m) => m[0]);
     for (const name of REMOVERS) {
-        const sql = localSql(name);
+        const sql = localSql(t, name);
+        if (sql === null) return;
         for (const id of new Set(ids)) {
             assert.ok(sql.includes(id),
                 `${name}'s guard does not list ${id}, which is in the fixture`);
@@ -98,18 +106,20 @@ test("the fixture holds no employee id the guard has not been told about", { ski
     }
 });
 
-test("the script no longer promises that the smoke accounts keep working", () => {
+test("the script no longer promises that the smoke accounts keep working", (t) => {
     // The promise was the bug. It is struck out in place rather than
     // deleted, so the next person reads why it was wrong instead of
     // writing it again.
-    const sql = localSql("clear_smoke_test_leftovers.sql");
+    const sql = localSql(t, "clear_smoke_test_leftovers.sql");
+    if (sql === null) return;
     assert.ok(!/^--\s+THE SMOKE ACCOUNTS KEEP WORKING\./m.test(sql),
         "the banner still makes the claim as a heading");
     assert.match(sql, /THAT WAS FALSE/);
 });
 
-test("the restore script puts back only the smoke staff, and only that removal", () => {
-    const sql = localSql("restore_smoke_staff.sql");
+test("the restore script puts back only the smoke staff, and only that removal", (t) => {
+    const sql = localSql(t, "restore_smoke_staff.sql");
+    if (sql === null) return;
     assert.match(sql, /DZIND148/);
     // DZIND002 is named only to say he stays out.
     assert.match(sql, /DZIND002 stays out/);

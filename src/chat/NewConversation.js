@@ -43,6 +43,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
+import useEscapeToClose from "../utils/useEscapeToClose";
 import Avatar from "./Avatar";
 
 const TABS = [
@@ -61,6 +62,9 @@ function subtitleFor(person, status) {
 }
 
 export default function NewConversation({ workspaces, viewer, presence = {}, onClose, onCreated }) {
+    // Escape closes it, as it does every other dialog in dChat.
+    useEscapeToClose(onClose);
+
     const [teamId, setTeamId] = useState(workspaces[0] ? workspaces[0].team_id : null);
     const [kind, setKind] = useState("dm");
     const [name, setName] = useState("");

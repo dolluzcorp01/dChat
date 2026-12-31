@@ -138,6 +138,13 @@ e2e/.auth/
 # Never committed: this repository is public.
 e2e/screens/
 
+# What a tester wrote down while going through the app by hand: role A
+# (clients), role B (staff and the command centre), role C (the dAdmin
+# pages). They name real teams, real people and real clients, and they
+# quote what was on screen at the time. This repository is public, so
+# they stay local.
+test-reports/
+
 # Working notes, not source. Paths and local details.
 PLAN.md
 

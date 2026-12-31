@@ -51,6 +51,15 @@ export function dzConfirm(options) {
     });
 }
 
+// IS ONE UP RIGHT NOW? Asked by useEscapeToClose, so that Escape while an
+// "are you sure" box is open answers that box and stops there, rather than
+// also closing the dialog underneath it. Without this, one Escape over a
+// confirm inside the group people dialog would shut both and the person
+// would be back on the chat with no idea what they just agreed to.
+export function isConfirmOpen() {
+    return Boolean(current);
+}
+
 function answer(value) {
     if (!current) return;
     const asked = current;

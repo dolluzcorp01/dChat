@@ -39,6 +39,7 @@ const jwt = require("jsonwebtoken");
 const { rateLimit } = require("express-rate-limit");
 
 const getDBConnection = require("../../config/db");
+const { clientName } = require("./utils/client_name");
 const sessionGate = require("../../server/auth/session");
 const clientToken = require("../../server/auth/client_token");
 const signout = require("../../server/auth/signout");
@@ -114,8 +115,8 @@ function initialsOf(name) {
     return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-const nameOf = (row) =>
-    `${row.first_name || ""} ${row.last_name || ""}`.trim() || row.email;
+// Never the raw address: see utils/client_name.js.
+const nameOf = (row) => clientName(row);
 
 const hashToken = (token) => crypto.createHash("sha256").update(String(token)).digest("hex");
 

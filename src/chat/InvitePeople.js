@@ -23,6 +23,7 @@ import { FiX, FiMail } from "react-icons/fi";
 
 import { api } from "../api";
 import { onSetupChanged } from "../realtime";
+import useEscapeToClose from "../utils/useEscapeToClose";
 
 // One address at a time, the same splitting a person expects: comma, space,
 // semicolon or a new line all end an address.
@@ -46,6 +47,9 @@ function domainRefusal(email, domains) {
 }
 
 export default function InvitePeople({ teamId, onClose }) {
+    // Escape closes it, as it does every other dialog in dChat.
+    useEscapeToClose(onClose);
+
     const [state, setState] = useState(null);
     const [loading, setLoading] = useState(true);
     const [typed, setTyped] = useState("");

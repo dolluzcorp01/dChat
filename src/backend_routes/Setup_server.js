@@ -28,6 +28,7 @@ const { rateLimit } = require("express-rate-limit");
 const getDBConnection = require("../../config/db");
 const gate = require("../../server/setup/gate");
 const history = require("./utils/setup_history");
+const { clientName } = require("./utils/client_name");
 const depr = require("../../server/auth/depr");
 const dadmin = require("../../server/auth/dadmin");
 const mailer = require("./utils/mailer");
@@ -784,7 +785,7 @@ router.delete("/clients/:id/domains/:domainId", handle(async (req, res) => {
             message: orphanMessage(rows[0].domain, stranded),
             users: stranded.map((u) => ({
                 client_user_id: u.client_user_id,
-                name: [u.first_name, u.last_name].filter(Boolean).join(" ") || u.email,
+                name: clientName(u),
                 email: u.email,
                 status: u.status,
             })),
@@ -839,7 +840,7 @@ router.get("/clients/:id/domains/:domainId/stranded", handle(async (req, res) =>
         message: stranded.length ? orphanMessage(rows[0].domain, stranded) : "",
         users: stranded.map((u) => ({
             client_user_id: u.client_user_id,
-            name: [u.first_name, u.last_name].filter(Boolean).join(" ") || u.email,
+            name: clientName(u),
             email: u.email,
             status: u.status,
         })),
@@ -914,7 +915,7 @@ router.patch("/users/:id", handle(async (req, res) => {
         [status, req.setupActor.emp_id, userId]
     );
 
-    const who = `${user.first_name || ""} ${user.last_name || ""}`.trim() || user.email;
+    const who = clientName(user);
 
     await history.record(req, {
         actor: req.setupActor,
@@ -1527,7 +1528,7 @@ router.get("/teams/:id/members", handle(async (req, res) => {
         const key = employee ? `e:${r.emp_id}` : `c:${r.client_user_id}`;
         const name = employee
             ? (who ? who.name : r.emp_id)
-            : ([r.first_name, r.last_name].filter(Boolean).join(" ").trim() || r.client_email);
+            : clientName(r);
         return {
             team_member_id: r.team_member_id,
             member_type: r.member_type,
@@ -1621,7 +1622,7 @@ router.post("/teams/:id/members", handle(async (req, res) => {
         if (user.status === "blocked" || user.status === "deactivated") {
             return bad(res, "That person is blocked or deactivated. Reactivate them first.");
         }
-        who = [user.first_name, user.last_name].filter(Boolean).join(" ").trim() || user.email;
+        who = clientName(user);
     }
 
     const canInvite = req.body?.can_invite ? 1 : 0;
@@ -1778,7 +1779,7 @@ router.delete("/teams/:id/members/:memberId", handle(async (req, res) => {
 
     const who = member.member_type === "employee"
         ? member.emp_id
-        : ([member.first_name, member.last_name].filter(Boolean).join(" ").trim() || member.email);
+        : clientName(member);
 
     await history.record(req, {
         actor: req.setupActor,
@@ -1843,7 +1844,7 @@ router.get("/teams/:id/candidates", handle(async (req, res) => {
     res.json({
         client_users: users.map((u) => ({
             client_user_id: u.client_user_id,
-            name: [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || u.email,
+            name: clientName(u),
             email: u.email,
             status: u.status,
             already_added: haveUser.has(Number(u.client_user_id)),
@@ -2365,7 +2366,7 @@ router.get("/invites", handle(async (req, res) => {
             key: `c:${u.client_user_id}`,
             side: "client",
             side_label: "Client",
-            name: [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || u.email,
+            name: clientName(u),
             email: u.email,
             client_id: Number(u.client_id),
             client: u.client_name,
@@ -2608,7 +2609,7 @@ router.post("/invites/preview", handle(async (req, res) => {
             if (!(await clientInScope(req, r.client_id))) continue;
             recipients.push({
                 key: `c:${r.client_user_id}`,
-                name: [r.first_name, r.last_name].filter(Boolean).join(" ").trim() || r.email,
+                name: clientName(r),
                 email: r.email,
             });
         }

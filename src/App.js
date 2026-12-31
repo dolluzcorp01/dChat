@@ -64,6 +64,31 @@ export default function App() {
     );
 }
 
+// ── AN ADDRESS THEY ARE NOT MEANT TO HAVE ────────────────────────────────
+//
+//  THE SERVER WAS ALREADY SAYING NO. Every route behind the command centre
+//  answers 404 to anybody who is not an Admin or Sub Admin, and the Apps
+//  grid is empty for somebody with no tiles. What a client typing the
+//  address got was not data, though: it was the page itself - its heading,
+//  its tabs, its explanations, the shape of a screen built for running
+//  Dolluz - with nothing in it. Found by testing on 31 December.
+//
+//  A screen that is not theirs should not draw at all, and dChat already
+//  had the right answer for this in /mailbox: send them to the chat list.
+//  So these two do the same, out of the same `can` the rail is drawn from,
+//  which keeps "who sees this" in one place rather than two.
+//
+//  THIS IS TIDINESS, NOT A FENCE. The fence is on the server and is
+//  unchanged. Somebody who forced this component to render would still get
+//  401s and 404s on every call it made.
+function OnlyIf({ able, children }) {
+    const { can } = useSession();
+    // The session is still arriving. Sending them away now would bounce
+    // somebody who is allowed in, so wait a moment instead.
+    if (!can) return <Holding />;
+    return able(can) ? children : <Navigate to="/chats" replace />;
+}
+
 function Gate() {
     const { status } = useSession();
     const navigate = useNavigate();
@@ -160,14 +185,28 @@ function Gate() {
                         bar's overflow menu reaches the same grid, and round C
                         turns it into the F1 phone sheet with the Mailbox card
                         on top. */}
-                    <Route path="/apps" element={<AppsPage />} />
+                    <Route
+                        path="/apps"
+                        element={(
+                            <OnlyIf able={(can) => can.apps}>
+                                <AppsPage />
+                            </OnlyIf>
+                        )}
+                    />
 
                     {/* The view and the chosen client live in the
                         address (?view=, ?client=). Admins only, and the
                         server answers 404 to everybody else on every route
                         behind it, so this is what is drawn rather than what
                         is allowed. */}
-                    <Route path="/command-centre" element={<CommandCentre />} />
+                    <Route
+                        path="/command-centre"
+                        element={(
+                            <OnlyIf able={(can) => can.commandCentre}>
+                                <CommandCentre />
+                            </OnlyIf>
+                        )}
+                    />
 
                     {/* An address nobody recognises goes to Chats rather than
                         a dead end. Somebody who is not signed in never reaches

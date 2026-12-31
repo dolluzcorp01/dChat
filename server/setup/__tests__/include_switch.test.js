@@ -35,6 +35,7 @@ const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..", "..", "..");
 const read = (p) => fs.readFileSync(path.join(ROOT, p), "utf8");
+const { localFile } = require("./local_only");
 
 // utils/conversations only touches the database inside its functions, so
 // requiring it and calling the pure one is safe with no MySQL anywhere.
@@ -101,8 +102,10 @@ test("the column the whole thing rests on is in a handover file", () => {
         "026 writes rows. It must only add a column.");
 });
 
-test("the local repair saves the safe-update guard and puts it back", () => {
-    const sql = read("sql/local/restore_include_switch_removals.sql");
+test("the local repair saves the safe-update guard and puts it back", (t) => {
+    // Gitignored on purpose, so a fresh clone skips this: see local_only.js.
+    const sql = localFile(t, "sql/local/restore_include_switch_removals.sql");
+    if (sql === null) return;
     assert.match(sql, /SET @zz_restore_safe = @@SQL_SAFE_UPDATES;/);
     assert.match(sql, /SET SQL_SAFE_UPDATES = 0;/);
     assert.match(sql, /SET SQL_SAFE_UPDATES = @zz_restore_safe;/);

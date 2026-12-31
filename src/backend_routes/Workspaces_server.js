@@ -29,6 +29,7 @@ const getDBConnection = require("../../config/db");
 const { verifyJWT } = require("./Login_server");
 const dadmin = require("../../server/auth/dadmin");
 const conv = require("./utils/conversations");
+const { clientName } = require("./utils/client_name");
 
 const router = express.Router();
 
@@ -115,7 +116,7 @@ router.get("/:id/members", async (req, res) => {
             const person = employee ? byEmp.get(r.emp_id) : null;
             const name = employee
                 ? (person ? person.name : r.emp_id)
-                : (`${r.first_name || ""} ${r.last_name || ""}`.trim() || r.client_email || "");
+                : clientName(r);
 
             return {
                 member_key: r.member_key,

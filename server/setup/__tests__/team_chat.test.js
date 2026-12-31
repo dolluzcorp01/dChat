@@ -137,10 +137,40 @@ test("a membership change is told to the person at once", () => {
 
 test("the chat list re-reads itself when its teams move", () => {
     const src = read("src/chat/Chats.js");
-    assert.match(src, /const onTeams = \(\) => loadList\(\);/);
+    // The handler does two things now: the list, and whether this person
+    // may invite, which moves with the same event and used to be asked
+    // once and remembered for ever. See the check below this one.
+    assert.match(src, /const onTeams = \(\) => \{[\s\S]{0,400}?loadList\(\);/);
     assert.match(src, /socket\.on\("session:teams", onTeams\)/);
     assert.match(src, /socket\.off\("session:teams", onTeams\)/,
         "the listener is never taken off again");
+});
+
+// ── "CAN INVITE" IS NEWS, NOT A FACT TO REMEMBER ─────────────────────────
+//
+//  Found by testing on 31 December. A client lead with the chat open saw
+//  no "Invite people" item after an admin ticked the box in dAdmin, and
+//  no amount of waiting changed it: the menu asked the server once per
+//  team and kept the answer for the life of the page. Only F5 helped,
+//  while every other change an admin makes shows in three or four
+//  seconds. The server was already announcing it - Setup_server calls
+//  tellTeamsMoved the moment the tick is saved - so the fix was to stop
+//  remembering, not to announce anything new.
+test("whether somebody may invite is asked again when their teams move", () => {
+    const src = read("src/chat/Chats.js");
+
+    // The answer is no longer kept for ever: nothing short-circuits the
+    // ask on the grounds that this team has been asked about before.
+    assert.ok(!/hasOwnProperty\.call\(mayInvite, openTeamId\)/.test(src),
+        "the invite answer is cached again and will go stale");
+
+    // The same event that re-reads the list throws the answer away.
+    assert.match(src, /setInviteEpoch\(\(n\) => n \+ 1\)/);
+    assert.match(src, /\}, \[viewer\.kind, openTeamId, inviteEpoch\]\);/,
+        "the effect does not re-run when the answer is thrown away");
+
+    // And the backup, for an event that never arrived.
+    assert.match(src, /useRefetchOnFocus\(\(\) => \{[\s\S]{0,300}?setInviteEpoch/);
 });
 
 // ── 3. Nobody makes a room inside dChat, and nobody runs the team chat ───

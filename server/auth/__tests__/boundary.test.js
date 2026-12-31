@@ -55,6 +55,20 @@ function ownJsFiles(dir, out = []) {
     return out;
 }
 
+// ── THE EXEMPTION THAT WAS HERE IS GONE, AND SO IS THE FILE ─────────────
+//
+//  scripts/set-test-staff-password.js used to be excused from the two rules
+//  below, on the grounds that it was local tooling rather than the app.
+//  That was the wrong answer. The rules are not only about tidiness: dChat's
+//  database user is granted SELECT on twenty-four employee columns and
+//  account_pass is deliberately not one of them, so every statement in that
+//  script would have been refused on any machine with the handover grants
+//  applied. It only appeared to work on a laptop connecting as root.
+//
+//  The script and the SQL fixture beside it now live in the dAdmin
+//  repository, which owns the employee table, and these rules apply to
+//  everything here with no exceptions again. Moved 31 December.
+//
 // ── 1. Nobody else may open these two pools ─────────────────────────────
 test("only the two coupling modules open the dadmin and depr pools", () => {
     const allowed = new Set([
@@ -343,7 +357,25 @@ test("local encrypts without checking the certificate, production verifies it", 
     }
 });
 
-test("server.js refuses to start as the MySQL root user", () => {
+test("server.js refuses to start as the MySQL root user", (t) => {
+    // IT HAS TO BOOT THE REAL SERVER, so it needs the real .env, which is
+    // gitignored. Without one, server.js stops a step earlier, for the
+    // missing secrets, and the check fails saying "it exited, but not for
+    // the right reason" - which tells a new person their clone is broken
+    // when it is behaving exactly as designed. Found on 31 December by
+    // building the commit in an empty worktree.
+    //
+    // It is the same rule as the local SQL checks: a thing that is
+    // deliberately not in the repository is a skip, not a failure. See
+    // server/setup/__tests__/local_only.js.
+    if (!fs.existsSync(path.join(repoRoot, ".env"))) {
+        t.skip("there is no .env on this machine, which is the normal state of a"
+            + " fresh clone. server.js cannot be booted without one, so this"
+            + " check is skipped rather than failed. Copy .env.example to .env"
+            + " and it runs.");
+        return;
+    }
+
     const { spawnSync } = require("node:child_process");
     const run = spawnSync(
         process.execPath,

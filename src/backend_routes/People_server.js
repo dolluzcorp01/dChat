@@ -36,6 +36,7 @@ const { rateLimit } = require("express-rate-limit");
 const getDBConnection = require("../../config/db");
 const { verifyJWT } = require("./Login_server");
 const conv = require("./utils/conversations");
+const { clientName } = require("./utils/client_name");
 const personPref = require("./utils/person_pref");
 const presence = require("../../server/realtime/presence");
 const bus = require("../../server/realtime/bus");
@@ -166,7 +167,7 @@ router.get("/", handle(async (req, res) => {
                 const person = employee ? byEmp.get(r.emp_id) : null;
                 const name = employee
                     ? (person ? person.name : r.emp_id)
-                    : (`${r.first_name || ""} ${r.last_name || ""}`.trim() || r.client_email || "");
+                    : clientName(r);
                 const note = notes[r.member_key] || {};
                 return {
                     member_key: r.member_key,
@@ -239,7 +240,7 @@ async function profileOf(req) {
             [Number(req.actor.client_user_id)]
         );
         const person = rows[0];
-        name = person ? `${person.first_name || ""} ${person.last_name || ""}`.trim() : "";
+        name = person ? clientName(person) : "";
         email = person ? person.email : "";
         org = person ? (person.client_name || "") : "";
     }

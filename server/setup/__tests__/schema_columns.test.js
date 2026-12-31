@@ -26,6 +26,20 @@ const HANDOVER = path.join(ROOT, "sql", "handover");
 // ── The tables, as the handover files build them ─────────────────────────
 // Only dChat's own database. The dadmin and depr files build tables dChat
 // reads through its own helpers, and those are somebody else's schema.
+// TABLES dCHAT CREATES, as opposed to tables it only adds a column to.
+//
+//  dadmin.employee is in the handover files, because handover 009 adds
+//  app_dChat to it. That one ALTER was enough to put "employee" into the
+//  map below with a single column in it, and from then on any script that
+//  named a real dAdmin column - emp_id, emp_mail_id, anything - was
+//  reported as naming a column that does not exist. It does exist; dChat
+//  simply does not own the table and has never been told its shape.
+//
+//  So the checks below judge only the tables a handover file CREATEs.
+//  Everything else - dadmin's tables, dEpr's - is left alone, which is
+//  the same answer the rest of this file already gives for them.
+const created = new Set();
+
 function schemaFromHandover() {
     const tables = new Map();
     const add = (table, column) => {
@@ -48,6 +62,7 @@ function schemaFromHandover() {
             /CREATE TABLE(?:\s+IF NOT EXISTS)?\s+`(\w+)`\s*\(([\s\S]*?)\n\s*\)\s*ENGINE/gi
         );
         for (const [, table, body] of creates) {
+            created.add(table.toLowerCase());
             for (const line of body.split("\n")) {
                 const m = line.match(/^\s*`(\w+)`\s+[A-Za-z]/);
                 if (m) add(table, m[1]);
@@ -122,6 +137,16 @@ const WATCHED = [
     "src/backend_routes/Tickets_server.js",
     "src/backend_routes/Scheduled_server.js",
     "src/backend_routes/People_server.js",
+    // ADDED 30 DECEMBER, after the Invite people panel never appeared for
+    // a client lead who had been given the tick. The route read the
+    // settings table with columns called `key` and `value`, which do not
+    // exist, and turned the resulting error into a 503 that the menu read
+    // as "no". None of these files was watched, so nothing noticed.
+    "src/backend_routes/TeamInvites_server.js",
+    "src/backend_routes/Workspaces_server.js",
+    "src/backend_routes/Escalations_server.js",
+    "src/backend_routes/Admin_server.js",
+    "src/backend_routes/Setup_server.js",
 ];
 
 const schema = schemaFromHandover();
@@ -163,9 +188,13 @@ for (const file of WATCHED) {
             .map((piece) => piece.replace(/\$\{[^}]*\}/g, " "))
             .join("\n");
 
-        for (const m of text.matchAll(/\b(\w+)\.(\w+)\b/g)) {
-            const alias = m[1].toLowerCase();
-            const column = m[2].toLowerCase();
+        // NOT A CSS SELECTOR. The command centre's export builds a page
+        // with a stylesheet in it, and ".m.reply" there is two class
+        // names, not the message table. A dot in front of the alias says
+        // this is a selector or part of a longer path, so it is skipped.
+        for (const m of text.matchAll(/(^|[^\w.$-])(\w+)\.(\w+)\b/g)) {
+            const alias = m[2].toLowerCase();
+            const column = m[3].toLowerCase();
             if (!bound.has(alias)) continue;          // not a table here
             const table = bound.get(alias);
             if (!table) continue;                      // derived, or not ours
@@ -237,13 +266,22 @@ function tablesOf(statement) {
     return bound;
 }
 
+const { why } = require("./local_only");
+
 const localFiles = fs.existsSync(LOCAL)
     ? fs.readdirSync(LOCAL).filter((f) => f.endsWith(".sql")).sort()
     : [];
 
-test("the local scripts were found at all", () => {
-    // The same guard as above: a reader that silently finds nothing would
-    // turn every check below into a pass.
+test("the local scripts were found at all", (t) => {
+    // SKIPPED ON A FRESH CLONE, FAILED ANYWHERE ELSE. sql/local is
+    // gitignored, so a clone genuinely has none and this is not a fault.
+    // A machine that HAS the folder and finds nothing in it is a fault:
+    // a reader that silently finds nothing would turn every check below
+    // into a pass. See local_only.js.
+    if (!fs.existsSync(LOCAL)) {
+        t.skip(why("sql/local"));
+        return;
+    }
     assert.ok(localFiles.length > 0, "no .sql files were found in sql/local");
 });
 
@@ -252,7 +290,9 @@ for (const file of localFiles) {
         const sql = fs.readFileSync(path.join(LOCAL, file), "utf8");
         const wrong = [];
         const complain = (table, column, where) => {
-            if (!schema.has(table)) return;             // dadmin, depr, or gone
+            // dadmin, depr, gone, or a table dChat only adds a column
+            // to and therefore does not know the shape of.
+            if (!schema.has(table) || !created.has(table)) return;
             if (schema.get(table).has(column)) return;
             wrong.push(`${where}: ${table} has no ${column}`);
         };
